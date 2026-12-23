@@ -9,8 +9,8 @@ use crate::model::{Candidate, Card, Target, Title, Viewer};
 use facts::{Facts, Speech, Subtitles};
 use text::Role;
 
-/// The most cards a list shows; a fight night may add its prelims.
-const MAX_CARDS: usize = 8;
+/// The most cards a list shows.
+const MAX_CARDS: usize = 4;
 
 /// Everything that can play, best first.
 #[derive(Debug, Default)]
@@ -30,17 +30,19 @@ pub fn rank(viewer: &Viewer, target: &Target, title: &Title, candidates: Vec<Can
     rank_all(viewer, target, title, candidates).shown
 }
 
-/// The cards of a ranked list. Only a whole list knows which card is the
-/// recommended one ("▶ Afspil") and which is the lighter copy ("Mindre fil").
+/// The cards of a ranked list. Only a whole list knows which card is first
+/// ("▶ Førstevalg") and which is the lighter copy ("Mindre fil").
 pub fn cards(viewer: &Viewer, target: &Target, title: &Title, ranked: &[Candidate]) -> Vec<Card> {
     let facts: Vec<Facts> = ranked.iter().map(|c| Facts::read(viewer, target, title, c)).collect();
-    let roles = order::roles(&facts.iter().zip(ranked).collect::<Vec<_>>(), viewer, target);
+    let roles = order::roles(&facts.iter().zip(ranked).collect::<Vec<_>>(), target, viewer.person.profile.children());
     let mut cards: Vec<Card> =
         ranked.iter().zip(&facts).zip(roles).map(|((candidate, facts), role)| write(viewer, target, candidate, facts, role)).collect();
-    if order::has_preference(viewer)
-        && let Some(first) = cards.first_mut()
-    {
-        first.name = text::join(" · ", ["▶ Førstevalg", &first.name]);
+    for (i, card) in cards.iter_mut().enumerate() {
+        if i == 0 {
+            card.name = text::join(" · ", ["▶ Førstevalg", &card.name]);
+        } else if card.name.is_empty() {
+            card.name = "Ukendt kvalitet".into();
+        }
     }
     cards
 }

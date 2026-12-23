@@ -135,7 +135,7 @@ fn a_library_card_looks_as_it_always_has() {
     let mut file = copy("Film (2013) [1080p] BluRay Remux.mkv").gb(20).library().measured(&["en", "es"], &["da", "en"]);
     file.measured.as_mut().unwrap().audio_format = Some("ac3".into());
     let card = card(&adult(), &film(), &english(), &file);
-    assert_eq!(card.name, "⚡ Starter med det samme · 1080p");
+    assert_eq!(card.name, "⚡ Klar · 1080p");
     assert_eq!(
         card.title,
         "I dit bibliotek · Engelsk og spansk tale · Danske undertekster\nDolby Digital · Blu-ray i fuld kvalitet · 20 GB"

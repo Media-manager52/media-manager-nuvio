@@ -1,6 +1,6 @@
 //! The words on a card. The owner's Nuvio badge rules (`badges.json`) look for
-//! these exact words, so a change here loses a badge on the TV: "▶ Afspil",
-//! "Førstevalg", "Starter med det samme", "Ligger klar", "I dit bibliotek",
+//! these exact words, so a change here loses a badge on the TV: "▶ Førstevalg",
+//! "⚡ Klar", "Starter med det samme", "I dit bibliotek",
 //! "Dansk tale", "Danske undertekster" (capital D only when reported or
 //! measured), "Atmos", "Dolby Vision", "Blu-ray i fuld kvalitet", "Mindre fil"
 //! and the season-pack words.
@@ -12,14 +12,15 @@ use crate::model::{Candidate, Target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Plain,
+    /// The best of what the search found.
     Recommended,
-    /// Starts at once.
+    /// Starts at once, and says so in its name.
     Ready,
     /// A lighter 1080p copy for a slow connection.
     Smaller,
 }
 
-/// The bold line, e.g. "▶ Afspil · 4K Dolby Vision".
+/// The bold line, e.g. "⚡ Klar · 4K Dolby Vision".
 pub fn name(facts: &Facts, role: Role, kids: bool) -> String {
     let mut picture = join(" ", [facts.picture.shown(), facts.range]);
     if picture.is_empty() && role == Role::Plain {
@@ -34,9 +35,8 @@ pub fn name(facts: &Facts, role: Role, kids: bool) -> String {
     };
     let part = ["", "🥊 Prelims", "🥊 Early Prelims"][facts.fight_part as usize];
     let (before, after) = match role {
-        Role::Plain => ("", ""),
-        Role::Recommended => ("▶ Afspil", ""),
-        Role::Ready => ("⚡ Starter med det samme", ""),
+        Role::Plain | Role::Recommended => ("", ""),
+        Role::Ready => ("⚡ Klar", ""),
         Role::Smaller => ("", "Mindre fil"),
     };
     join(" · ", [part, before, speech, &picture, after])
@@ -46,9 +46,8 @@ pub fn name(facts: &Facts, role: Role, kids: bool) -> String {
 pub fn body(target: &Target, c: &Candidate, facts: &Facts, role: Role, kids: bool) -> String {
     let lead = match role {
         _ if c.library => "I dit bibliotek",
-        Role::Ready => "Ligger klar",
+        Role::Ready => "", // the name says it
         _ if c.ready.is_some() => "Starter med det samme",
-        Role::Smaller => "God hvis nettet driller",
         _ => "",
     };
     let danish = facts.speech >= Speech::Claimed;
@@ -65,7 +64,9 @@ pub fn body(target: &Target, c: &Candidate, facts: &Facts, role: Role, kids: boo
         _ if danish => "",
         Subtitles::Tagged => "Sandsynligvis danske undertekster",
         Subtitles::Conflicting => "Måske danske undertekster",
-        Subtitles::Unknown | Subtitles::No => "",
+        // A lighter copy can have less Danish than the one it stands beside.
+        _ if role == Role::Smaller => "Dansk tekst ikke bekræftet",
+        _ => "",
     };
     let (three_d, dolby_vision) = match facts.unwanted {
         Unwanted::ThreeD => ("3D-udgave, kræver 3D-tv", ""),

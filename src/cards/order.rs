@@ -8,56 +8,81 @@ use super::{
 };
 use crate::model::{Candidate, Kind, Target, Title, Viewer};
 
-type Entry = (Facts, Candidate);
+struct Row {
+    facts: Facts,
+    copy: Candidate,
+    role: Role,
+    /// Its place before the list was cut to what a TV shows.
+    place: usize,
+}
 
 pub fn rank(viewer: &Viewer, target: &Target, title: &Title, candidates: Vec<Candidate>) -> Ranking {
     let kids = viewer.person.profile.children();
-    let mut entries: Vec<Entry> = candidates.into_iter().map(|c| (Facts::read(viewer, target, title, &c), c)).collect();
+    let mut rows: Vec<Row> = candidates
+        .into_iter()
+        .map(|copy| Row { facts: Facts::read(viewer, target, title, &copy), copy, role: Role::Plain, place: 0 })
+        .collect();
     // A TV without Dolby Vision shows these in purple and green.
-    let wrong_colours = |e: &Entry| e.0.unwanted == Unwanted::DolbyVisionOnly;
-    if viewer.person.dolby_vision == Some(false) && !entries.iter().all(wrong_colours) {
-        entries.retain(|e| !wrong_colours(e));
+    let wrong_colours = |r: &Row| r.facts.unwanted == Unwanted::DolbyVisionOnly;
+    if viewer.person.dolby_vision == Some(false) && !rows.iter().all(wrong_colours) {
+        rows.retain(|r| !wrong_colours(r));
     }
-    entries.sort_by_cached_key(|e| Reverse(key(e, target, kids)));
-    let (mut entries, same) = merge(entries);
+    let by_key = |r: &Row| Reverse(key(&r.facts, &r.copy, target, kids));
+    rows.sort_by_cached_key(by_key);
+    let (mut rows, same) = merge(rows);
     // The copy that was kept can say less than the one that gave it its place.
-    entries.sort_by_cached_key(|e| Reverse(key(e, target, kids)));
+    rows.sort_by_cached_key(by_key);
+    let roles = roles(&rows.iter().map(|r| (&r.facts, &r.copy)).collect::<Vec<_>>(), target, kids);
+    for (row, role) in rows.iter_mut().zip(roles) {
+        row.role = role;
+    }
     if !kids {
-        promote(&mut entries, target);
+        rows.sort_by_key(|r| match r.role {
+            Role::Ready if r.facts.unwanted == Unwanted::No => 0,
+            Role::Recommended => 1,
+            Role::Smaller => 2,
+            _ => 3,
+        });
     }
-    let roles = roles(&entries.iter().map(|(f, c)| (f, c)).collect::<Vec<_>>(), viewer, target);
-    let mut entries: Vec<(Entry, Role)> = entries.into_iter().zip(roles).collect();
     if has_preference(viewer) {
-        entries.sort_by_cached_key(|(e, _)| Reverse(preference(e, viewer)));
+        rows.sort_by_cached_key(|r| Reverse(preference(r, viewer)));
     }
-    let mut ranking = trim(entries, target, kids);
-    ranking.rest.splice(0..0, same);
-    ranking
+    for (place, row) in rows.iter_mut().enumerate() {
+        row.place = place;
+    }
+    let (mut shown, mut rest) = trim(rows, target, kids);
+    keep_hd(&mut shown, kids);
+    rest.extend(shown.split_off(shown.len().min(MAX_CARDS)));
+    rest.sort_by_key(|r| r.place);
+    let copies = |rows: Vec<Row>| rows.into_iter().map(|r| r.copy);
+    Ranking { shown: copies(shown).collect(), rest: same.into_iter().chain(copies(rest)).collect() }
 }
 
 /// The whole order in one key; the first difference decides, bigger is first.
-fn key((f, c): &Entry, target: &Target, kids: bool) -> [i64; 19] {
-    let series = target.kind == Kind::Series;
-    let ready = c.ready.is_some();
-    let not_without_danish = f.subtitles != Subtitles::No || f.speech >= Speech::Claimed;
+fn key(f: &Facts, c: &Candidate, target: &Target, kids: bool) -> [i64; 21] {
+    let child = |value: i64| if kids { value } else { 0 };
+    let series = |value: i64| if target.kind == Kind::Series { value } else { 0 };
+    let subtitles = f.subtitles as i64;
     [
-        // A child gets Danish speech first, measured before claimed.
-        if kids { danish_speech(f) } else { 0 },
+        // A child gets Danish speech first, read in this very file before the rest.
+        child(spoken(f, kids)),
         -(f.unwanted as i64),
-        // What is already here: the library, and the season pack in use.
-        (c.library || series && ready && f.good_pack) as i64,
+        // What is already here: the season pack in use, then the library.
+        leads(f, c, target),
+        child((f.speech == Speech::Measured) as i64),
+        c.ready.is_some() as i64,
         !f.several_seasons as i64,
         -(f.fight_part as i64),
-        if kids { f.speech as i64 } else { 0 },
-        (f.picture.rank >= WATCHABLE) as i64,
-        f.danish() as i64,
+        child(f.speech as i64),
+        series(f.danish() as i64),
+        series(subtitles),
         // One grab covers the season and makes the next episode start at once,
         // but never at the cost of Danish.
-        (series && not_without_danish) as i64,
-        (series && f.good_pack) as i64,
-        !(series && f.several_episodes) as i64,
+        series(f.good_pack as i64),
+        series(!f.several_episodes as i64),
         f.picture.rank as i64,
-        not_without_danish as i64,
+        f.danish() as i64,
+        (f.subtitles != Subtitles::No) as i64,
         f.source as i64,
         match f.range {
             "Dolby Vision" => 3,
@@ -66,16 +91,18 @@ fn key((f, c): &Entry, target: &Target, kids: bool) -> [i64; 19] {
             _ => 1,
         },
         f.sound_rank as i64,
-        ready as i64,
-        c.measured.is_some() as i64,
         c.release.size as i64,
+        c.measured.is_some() as i64,
+        subtitles,
     ]
 }
 
-fn danish_speech(f: &Facts) -> i64 {
+/// Danish speech as a card shows it: 2 with the tick children's cards have,
+/// 1 without, 0 none.
+fn spoken(f: &Facts, kids: bool) -> i64 {
     match f.speech {
-        Speech::Measured => 2,
-        Speech::Claimed => 1,
+        Speech::Measured if kids && !f.inherited => 2,
+        Speech::Measured | Speech::Claimed => 1,
         _ => 0,
     }
 }
@@ -83,9 +110,9 @@ fn danish_speech(f: &Facts) -> i64 {
 /// One card per file: the same file is posted under several names, and only
 /// the overhead of the upload differs. The copy that is here or was read is
 /// kept, else the one with the best Danish. Returns the copies left out.
-fn merge(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Candidate>) {
-    let (mut kept, mut same): (Vec<Entry>, Vec<Candidate>) = Default::default();
-    let known = |(_, c): &Entry| (c.library, c.ready.is_some(), c.measured.is_some());
+fn merge(entries: Vec<Row>) -> (Vec<Row>, Vec<Candidate>) {
+    let (mut kept, mut same): (Vec<Row>, Vec<Candidate>) = Default::default();
+    let known = |Row { copy: c, .. }: &Row| (c.library, c.ready.is_some(), c.measured.is_some());
     for mut entry in entries {
         match kept.iter_mut().find(|k| same_file(k, &entry)) {
             None => kept.push(entry),
@@ -93,14 +120,14 @@ fn merge(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Candidate>) {
                 if known(&entry) > known(old) {
                     std::mem::swap(old, &mut entry);
                 }
-                same.push(entry.1);
+                same.push(entry.copy);
             }
         }
     }
     (kept, same)
 }
 
-fn same_file((fa, a): &Entry, (fb, b): &Entry) -> bool {
+fn same_file(Row { facts: fa, copy: a, .. }: &Row, Row { facts: fb, copy: b, .. }: &Row) -> bool {
     if a.facts.season_pack != b.facts.season_pack || fa.several_seasons != fb.several_seasons || fa.several_episodes != fb.several_episodes
     {
         return false;
@@ -124,34 +151,67 @@ fn same_file((fa, a): &Entry, (fb, b): &Entry) -> bool {
         && (la.is_empty() || lb.is_empty() || la == lb)
 }
 
-fn leads(f: &Facts, c: &Candidate, target: &Target) -> bool {
-    c.library || target.kind == Kind::Series && c.ready.is_some() && f.good_pack
-}
-
-/// Right after the recommended copy: up to two that start at once and the
-/// lighter copy, so that they are never below the fold.
-fn promote(entries: &mut Vec<Entry>, target: &Target) {
-    let views: Vec<(&Facts, &Candidate)> = entries.iter().map(|(f, c)| (f, c)).collect();
-    let Some(pick) = views.iter().position(|(f, c)| !leads(f, c, target)) else { return };
-    let ready = |i: &usize| views[*i].1.ready.is_some() && views[*i].0.unwanted == Unwanted::No;
-    let mut up: Vec<usize> = (pick + 1..views.len()).filter(ready).take(2).collect();
-    up.extend(smaller(&views, pick, target));
-    for (offset, from) in up.iter().enumerate() {
-        // Those already moved came from above or below; count what shifted.
-        let from = from + up[..offset].iter().filter(|other| **other > *from).count();
-        let entry = entries.remove(from);
-        entries.insert(pick + 1 + offset, entry);
+/// 2 a prepared season pack, 1 a library file, 0 everything else.
+fn leads(f: &Facts, c: &Candidate, target: &Target) -> i64 {
+    let pack = (c.facts.season_pack || f.several_seasons) && !f.several_episodes;
+    match () {
+        _ if c.library => 1,
+        _ if target.kind == Kind::Series && c.ready.is_some() && pack && f.unwanted == Unwanted::No => 2,
+        _ => 0,
     }
 }
 
-/// The smallest good 1080p copy that is clearly lighter than the recommended
-/// one, with the same Danish; beside a 4K copy one without Danish will do.
-fn smaller(list: &[(&Facts, &Candidate)], pick: usize, target: &Target) -> Option<usize> {
-    let (best, copy) = list[pick];
-    let is_4k = best.picture.rank >= 6;
+/// The best of what the search found: Danish first, but never for a poor
+/// picture; then a season pack; then resolution. For a child the list's own
+/// order already is that.
+fn best(list: &[(&Facts, &Candidate)], target: &Target, kids: bool) -> Option<usize> {
+    let worth = |f: &Facts| {
+        let series = target.kind == Kind::Series;
+        [
+            -(f.unwanted as i64),
+            (!f.several_seasons && f.fight_part == 0) as i64,
+            (f.picture.rank >= WATCHABLE) as i64,
+            f.danish() as i64,
+            if series { f.subtitles as i64 } else { 0 },
+            (series && f.good_pack) as i64,
+            f.picture.rank as i64,
+        ]
+    };
+    let mut found = list.iter().enumerate().filter(|(_, (f, c))| leads(f, c, target) == 0);
+    if kids { found.next() } else { found.min_by_key(|(_, (f, _))| Reverse(worth(f))) }.map(|(i, _)| i)
+}
+
+/// What each card of a list is for.
+pub fn roles(list: &[(&Facts, &Candidate)], target: &Target, kids: bool) -> Vec<Role> {
+    let best = best(list, target, kids);
+    let mut ready = 0;
+    let mut roles: Vec<Role> = list
+        .iter()
+        .enumerate()
+        .map(|(i, (f, c))| match () {
+            _ if leads(f, c, target) > 0 => Role::Ready,
+            _ if Some(i) == best => Role::Recommended,
+            _ if f.starts_at_once(c) && (kids || ready < 2) => {
+                ready += 1;
+                Role::Ready
+            }
+            _ => Role::Plain,
+        })
+        .collect();
+    if let Some(light) = best.filter(|_| !kids).and_then(|best| smaller(list, &roles, best, target)) {
+        roles[light] = Role::Smaller;
+    }
+    roles
+}
+
+/// The smallest good 1080p copy that is clearly lighter than the best one,
+/// with the same Danish; beside a 4K copy one without Danish will do.
+fn smaller(list: &[(&Facts, &Candidate)], roles: &[Role], best: usize, target: &Target) -> Option<usize> {
+    let (top, copy) = list[best];
+    let is_4k = top.picture.rank >= 6;
     // The size of a season says nothing about one episode.
     let pack = |f: &Facts, c: &Candidate| c.facts.season_pack || f.several_seasons || f.several_episodes;
-    if copy.release.size == 0 || pack(best, copy) || !is_4k && list.len() < 4 {
+    if copy.release.size == 0 || pack(top, copy) || !is_4k && list.len() < 4 {
         return None;
     }
     let floor = if target.kind == Kind::Series { 400 << 20 } else { 2 << 30 };
@@ -163,46 +223,29 @@ fn smaller(list: &[(&Facts, &Candidate)], pick: usize, target: &Target) -> Optio
             && f.unwanted == Unwanted::No
             && f.fight_part == 0
             && !pack(f, c)
-            && c.ready.is_none()
-            && !c.library
     };
     list.iter()
         .enumerate()
-        .filter(|(i, (f, c))| *i != pick && light(f, c) && (is_4k || f.danish() >= best.danish()))
+        .filter(|(i, (f, c))| roles[*i] == Role::Plain && light(f, c) && (is_4k || f.danish() >= top.danish()))
         .max_by_key(|(_, (f, c))| (f.danish(), Reverse(c.release.size)))
         .map(|(i, _)| i)
 }
 
-/// What each card of a ranked list is for.
-pub fn roles(list: &[(&Facts, &Candidate)], viewer: &Viewer, target: &Target) -> Vec<Role> {
-    let pick = list.iter().position(|(f, c)| !leads(f, c, target));
-    let light = pick.filter(|_| !viewer.person.profile.children()).and_then(|p| smaller(list, p, target));
-    list.iter()
-        .enumerate()
-        .map(|(i, (f, c))| match i {
-            // With a wish of their own the very first card is marked instead.
-            _ if Some(i) == pick && !has_preference(viewer) => Role::Recommended,
-            _ if f.starts_at_once(c) => Role::Ready,
-            _ if Some(i) == light => Role::Smaller,
-            _ => Role::Plain,
-        })
-        .collect()
-}
-
-pub fn has_preference(viewer: &Viewer) -> bool {
+fn has_preference(viewer: &Viewer) -> bool {
     matches!(viewer.person.device.as_str(), "4k" | "hd" | "mobile")
         || matches!(viewer.person.language.as_str(), "danish_audio" | "danish_subtitles")
 }
 
 /// The person's own language and TV come before the common order.
-fn preference((f, c): &Entry, viewer: &Viewer) -> [i64; 6] {
+fn preference(Row { facts: f, copy: c, .. }: &Row, viewer: &Viewer) -> [i64; 6] {
+    let kids = viewer.person.profile.children();
+    let speech = spoken(f, kids);
     let language = match viewer.person.language.as_str() {
-        "danish_audio" => danish_speech(f),
+        "danish_audio" => speech,
         "danish_subtitles" if f.subtitles == Subtitles::Yes => 2,
-        "danish_subtitles" if matches!(f.subtitles, Subtitles::Tagged | Subtitles::Conflicting) && danish_speech(f) == 0 => 1,
+        "danish_subtitles" if matches!(f.subtitles, Subtitles::Tagged | Subtitles::Conflicting) && speech == 0 => 1,
         _ => 0,
     };
-    let kids = if viewer.person.profile.children() { danish_speech(f) } else { 0 };
     let hd = matches!(f.picture.rank, 3 | 4);
     let one_file = !(c.facts.season_pack || f.several_seasons || f.several_episodes) && c.release.size > 0;
     let device = viewer.person.device.as_str();
@@ -221,32 +264,63 @@ fn preference((f, c): &Entry, viewer: &Viewer) -> [i64; 6] {
         "hd" | "mobile" => [matches!(f.picture.rank, 1 | 2) as i64, i64::MIN, 0, 0],
         _ => [0; 4],
     };
-    [language, kids, picture, light, hdr, sound]
+    [language, if kids { speech } else { 0 }, picture, light, hdr, sound]
 }
 
-/// A short list: a few of each resolution, and one of those that would look
-/// the same on the screen. The first card of each part of a fight night stays.
-fn trim(entries: Vec<(Entry, Role)>, target: &Target, kids: bool) -> Ranking {
-    let mut out = Ranking::default();
+/// One of those that would look the same on the screen, and a few of each
+/// resolution. The first card of each part of a fight night stays.
+fn trim(rows: Vec<Row>, target: &Target, kids: bool) -> (Vec<Row>, Vec<Row>) {
     let mut looks: HashMap<String, usize> = HashMap::new();
     let mut tiers = [0; 7];
     let mut parts = [false; 3];
-    for ((facts, candidate), role) in entries {
+    rows.into_iter().partition(|Row { facts, copy, role, .. }| {
         let first_part = !std::mem::replace(&mut parts[facts.fight_part as usize], true);
-        let mut unsized_copy = candidate.clone();
-        unsized_copy.release.size = 0;
-        let look = text::name(&facts, role, kids) + "|" + &text::body(target, &unsized_copy, &facts, role, kids);
+        let mut without_size = copy.clone();
+        without_size.release.size = 0;
+        let look = text::name(facts, *role, kids) + "|" + &text::body(target, &without_size, facts, *role, kids);
         let look = looks.entry(look).or_default();
         let tier = &mut tiers[facts.picture.rank as usize];
         let cap = if matches!(facts.picture.rank, 4 | 6) { 4 } else { 2 };
-        let room = role != Role::Plain || *look == 0 && *tier < cap;
-        if first_part || out.shown.len() < MAX_CARDS && room {
+        let keep = *role != Role::Plain || first_part || *look == 0 && *tier < cap;
+        if keep {
             *look += 1;
-            *tier += (role == Role::Plain) as usize;
-            out.shown.push(candidate);
-        } else {
-            out.rest.push(candidate);
+            *tier += (*role == Role::Plain) as usize;
         }
+        keep
+    })
+}
+
+/// When 4K fills the few places, the best HD copy moves up to second place, so
+/// that a TV which cannot play the first card has another. Danish speech is
+/// never pushed out for it, and a copy of unknown quality does not count.
+fn keep_hd(list: &mut [Row], kids: bool) {
+    let hd = |r: &Row| matches!(r.facts.picture.label, "1080p" | "1080i" | "720p");
+    let higher = |r: &Row| matches!(r.facts.picture.label, "2160p" | "1440p");
+    let seen = &list[..list.len().min(MAX_CARDS)];
+    if list.len() < 2 || !seen.iter().any(higher) || seen.iter().any(hd) && !higher(&list[0]) {
+        return;
     }
-    out
+    let speech = |r: &Row| spoken(&r.facts, kids);
+    let small = |r: &Row| r.role == Role::Smaller;
+    let good = |r: &Row| hd(r) && r.facts.fight_part == 0 && r.facts.unwanted == Unwanted::No && !r.facts.cam;
+    let worth = |r: &Row| (speech(r), r.facts.subtitles == Subtitles::Yes, r.facts.picture.label == "1080p", !small(r));
+    let candidates = list.iter().enumerate().skip(1).filter(|(_, r)| good(r));
+    let Some((from, _)) = candidates.min_by_key(|(_, r)| Reverse(worth(r))) else { return };
+    let last = MAX_CARDS - 1;
+    if from > last && speech(&list[last]) > speech(&list[from]) {
+        return;
+    }
+    let to = (1..from).find(|at| speech(&list[*at]) <= speech(&list[from])).unwrap_or(from);
+    list[to..=from].rotate_right(1);
+    if to != 1 || list.len() <= last || small(&list[to]) {
+        return;
+    }
+    // The light copy takes the last place, unless a better one is there.
+    if let Some(light) = (2..list.len()).find(|i| small(&list[*i]))
+        && light != last
+        && speech(&list[last]) == speech(&list[light])
+        && list[last].copy.ready.is_none()
+    {
+        list.swap(light, last);
+    }
 }
