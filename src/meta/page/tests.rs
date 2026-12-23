@@ -304,7 +304,7 @@ fn children_find_only_their_own_titles() {
     let rows = vec![item("tt0000010", 10, "movie"), item("tt0000099", 99, "movie"), item("tt1844141", 1844141, "movie")];
     let catalog = Snapshot { catalogs: [("børn".to_string(), rows)].into(), ..Default::default() };
     // The teen film is in the shared file, but this child may not open it.
-    let may_open = |id: &str| id == "tt0000010" || id == "tt0000099";
+    let may_open = |id: &str| ["tt0000010", "tmdb:10", "tt0000099"].contains(&id);
     let films = find::for_children(find::hits(Kind::Movie, &susan(), None), Kind::Movie, &catalog, may_open);
     assert_eq!(films, [json!({"id": "tt0000010", "type": "movie", "name": "Susan Film", "moviedb_id": 10})]);
     // Film 99 and series 99 are two titles.
@@ -313,7 +313,7 @@ fn children_find_only_their_own_titles() {
 
 /// The whole way for an adult, over the network code of the other parts.
 #[tokio::test]
-#[ignore = "needs meta::{tmdb,tvdb,cinemeta}, people and catalog::data"]
+#[ignore = "needs the finished meta::{tmdb,tvdb,cinemeta} and catalog::data"]
 async fn a_whole_page_and_a_search() {
     let server = MockServer::start().await;
     for (path, answer) in [

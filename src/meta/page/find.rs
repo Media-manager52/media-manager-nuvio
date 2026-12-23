@@ -118,19 +118,17 @@ pub fn from_cinemeta(kind: Kind, imdb: &str, meta: &Value) -> Option<Value> {
     Some(Value::Object(card))
 }
 
-/// Only what the children's catalog holds, under the id it has there: that is
-/// the id they may open.
+/// Only what the children's catalog holds, under the id it has there, so the
+/// title gets the same page and streams as from its row.
 pub fn for_children(hits: Vec<Value>, kind: Kind, catalog: &Snapshot, may_open: impl Fn(&str) -> bool) -> Vec<Value> {
     let known = |number: u64| {
         let mut items = catalog.catalogs.values().flatten();
-        items.find(|i| u64::from(i.tmdb_id) == number && (i.r#type.is_empty() || i.r#type == kind.as_str()) && may_open(&i.id))
+        items.find(|i| u64::from(i.tmdb_id) == number && i.r#type == kind.as_str() && may_open(&i.id)).map(|i| i.id.clone())
     };
     hits.into_iter()
         .filter_map(|mut hit| {
-            if hit["id"].as_str().is_some_and(&may_open) {
-                return Some(hit);
-            }
-            hit["id"] = known(hit["moviedb_id"].as_u64()?)?.id.clone().into();
+            let own = || hit["id"].as_str().filter(|id| may_open(id)).map(str::to_string);
+            hit["id"] = hit["moviedb_id"].as_u64().and_then(known).or_else(own)?.into();
             Some(hit)
         })
         .collect()
