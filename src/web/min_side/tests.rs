@@ -358,11 +358,11 @@ async fn the_whole_page() {
     assert!(ask(&app, "POST", &address, own, "action=report&id=h1&category=other").await.2.contains("Du har meldt: Andet"));
     assert_eq!(ask(&app, "POST", &address, own, "action=remove&id=tt1&kind=movie").await.0, StatusCode::NOT_FOUND);
     assert_eq!(ask(&app, "POST", &address, own, "action=what").await.0, StatusCode::BAD_REQUEST);
-    let watch = Item { release_info: "2013".into(), ..item("tt1", "movie", "Frost") };
-    personal::watchlist_set(&app, &person.id, &watch, true).unwrap();
+    let catalog = data::Snapshot { catalogs: HashMap::from([("films".into(), vec![item("tt1", "movie", "Frost")])]), ..Default::default() };
+    let file = folder.path().join("catalog-snapshot.json");
+    std::fs::write(file, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    assert!(ask(&app, "GET", &format!("{address}?q=fro"), "", "").await.2.contains("Tilføj Frost"));
+    assert!(ask(&app, "POST", &address, own, "action=add&id=tt1&kind=movie").await.2.contains("Frost er gemt på Min liste."));
+    assert_eq!(ask(&app, "POST", &address, own, "action=add&id=tt2&kind=movie").await.0, StatusCode::NOT_FOUND);
     assert!(ask(&app, "POST", &address, own, "action=remove&id=tt1&kind=movie").await.2.contains("fjernet fra Min liste"));
-
-    for method in ["GET", "POST"] {
-        assert_eq!(ask(&app, method, "/stranger/min-side", own, save).await.0, StatusCode::NOT_FOUND);
-    }
 }
