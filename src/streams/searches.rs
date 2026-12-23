@@ -18,8 +18,10 @@ use crate::{
 
 const LIMIT: Duration = Duration::from_secs(45);
 const KEEP: Duration = Duration::from_secs(5 * 60);
-/// A missing indexer is often back at the next look.
-const KEEP_INCOMPLETE: Duration = Duration::from_secs(30);
+/// An indexer that failed is left alone for about this long anyway.
+const KEEP_INCOMPLETE: Duration = Duration::from_secs(90);
+/// The slow indexer has most often answered at the next look.
+const KEEP_LOADING: Duration = Duration::from_secs(30);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -136,7 +138,11 @@ impl Searches {
             let outcome = tokio::time::timeout(LIMIT, work).await.unwrap_or_else(|_| Err(anyhow::anyhow!("took too long")));
             let end = match outcome {
                 Ok(found) => {
-                    let keep = if found.complete && !found.candidates.is_empty() { KEEP } else { KEEP_INCOMPLETE };
+                    let keep = match () {
+                        _ if found.loading || found.candidates.is_empty() => KEEP_LOADING,
+                        _ if !found.complete => KEEP_INCOMPLETE,
+                        _ => KEEP,
+                    };
                     End { found: Some(Arc::new(found)), until: Instant::now() + keep }
                 }
                 Err(error) => {

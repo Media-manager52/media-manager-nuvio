@@ -134,7 +134,9 @@ pub struct Found {
     /// Matched, with name facts, same upload merged; not ranked. The ids are
     /// new in every answer, also when the uploads were already known.
     pub candidates: Vec<Candidate>,
-    /// False when an indexer was slow, failed or has more pages coming; such a list is kept briefly.
+    /// An indexer is still answering: the next `find` has more.
+    pub loading: bool,
+    /// Every indexer that can be asked these minutes has answered in full.
     pub complete: bool,
 }
 
@@ -182,8 +184,19 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
     };
     let usable = |u: &Upload| !used_up.contains(u.release.indexer.as_str()) && !avoid.covers(u);
     let search = Search { target: target.clone(), background, ask, read };
-    let (uploads, complete) = gather(&app.search, &indexers, search, &LIMITS, usable).await?;
-    Ok(Found { candidates: merge::merge(uploads, |indexer| resting.contains(indexer)), complete: complete && used_up.is_empty() })
+    let (uploads, gaps) = gather(&app.search, &indexers, search, &LIMITS, usable).await?;
+    // One that has used its day adds nothing by being asked again soon.
+    let soon = crate::db::now() + LIMITS.keep.as_secs() as i64;
+    let away: HashSet<String> = indexers::budget::usage(app)
+        .into_iter()
+        .filter(|u| {
+            let most = indexers.iter().find(|i| i.name == u.indexer).map_or(0, |i| i.searches_per_day);
+            u.cooling_down_until.is_some_and(|until| until > soon) || most > 0 && u.searches_today >= most
+        })
+        .map(|u| u.indexer)
+        .collect();
+    let complete = !gaps.loading && gaps.failed.iter().all(|name| away.contains(name));
+    Ok(Found { candidates: merge::merge(uploads, |indexer| resting.contains(indexer)), loading: gaps.loading, complete })
 }
 
 /// What to ask for, how to ask one indexer (its uploads, and whether that is
@@ -196,15 +209,24 @@ struct Search<A, R> {
     read: R,
 }
 
+/// What a list lacks.
+#[derive(Debug, Default, PartialEq)]
+struct Gaps {
+    /// An indexer is still answering or has more pages coming.
+    loading: bool,
+    /// Indexers that gave no answer.
+    failed: Vec<String>,
+}
+
 /// The usable uploads of every indexer that answered in time, in the order of
-/// `indexers`, and whether all of them did.
+/// `indexers`, and what is missing.
 async fn gather<A, F, R>(
     state: &State,
     indexers: &[Indexer],
     search: Search<A, R>,
     limits: &'static Limits,
     usable: impl Fn(&Upload) -> bool,
-) -> Result<(Vec<Upload>, bool)>
+) -> Result<(Vec<Upload>, Gaps)>
 where
     A: Fn(Indexer) -> F + Clone + Send + 'static,
     F: Future<Output = Result<(Vec<Release>, bool)>> + Send + 'static,
@@ -243,14 +265,17 @@ where
     if statuses.iter().all(|s| matches!(s, Status::Failed)) {
         bail!("no indexer could answer");
     }
-    let complete = statuses.iter().all(|s| matches!(s, Status::Found { whole: true, .. }));
+    let gaps = Gaps {
+        loading: statuses.iter().any(|s| matches!(s, Status::Running | Status::Found { whole: false, .. })),
+        failed: indexers.iter().zip(&statuses).filter(|(_, s)| matches!(s, Status::Failed)).map(|(i, _)| i.name.clone()).collect(),
+    };
     let mut all = Vec::new();
     for status in &statuses {
         if let Status::Found { uploads, .. } = status {
             all.extend(uploads.iter().filter(|u| usable(u)).cloned());
         }
     }
-    Ok((all, complete))
+    Ok((all, gaps))
 }
 
 /// The query of each indexer: the known or running one, else a new one.

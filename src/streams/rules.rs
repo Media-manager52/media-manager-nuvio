@@ -1,6 +1,6 @@
-//! What may stand in for what, and what is worth waiting for or measuring. Pure.
+//! What may stand in for what, and what is worth waiting for. Pure.
 //! It reads a candidate the way `cards` does.
-use std::{cmp::Reverse, sync::LazyLock, time::Duration};
+use std::{sync::LazyLock, time::Duration};
 
 use regex::Regex;
 
@@ -106,7 +106,7 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
     // Dolby Vision has its own rule here: whose TV it is is not known.
     let mut anybody = Viewer::default();
     anybody.person.dolby_vision = Some(true);
-    let last_resort = |c: &Choice| cards::last_resort(&anybody, &c.target, &c.title, &c.candidate);
+    let last_resort = |c: &Candidate| cards::last_resort(&anybody, &chosen.target, &chosen.title, c);
     let limit = picture(a);
     let fits = matches!(limit, Resolution::Unknown | Resolution::P2160) || picture(b) != Resolution::Unknown && picture(b) <= limit;
     chosen.target == other.target
@@ -115,7 +115,7 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
         && (!danish_speech(a) || danish_speech(b))
         && danish_subtitles(b) >= danish_subtitles(a)
         && (needs_dolby_vision(a) || !needs_dolby_vision(b))
-        && (last_resort(chosen) || !last_resort(other))
+        && (last_resort(a) || !last_resort(b))
         && fight_part(&a.release.name) == fight_part(&b.release.name)
         && !several_seasons(b)
 }
@@ -137,37 +137,4 @@ pub fn early_answer(children: bool, local: &[Candidate]) -> Option<(Vec<Candidat
         _ => 300,
     };
     Some((ready, Duration::from_millis(delay)))
-}
-
-/// The one upload worth preparing and measuring while the person reads the
-/// list. None when something good can start already.
-pub fn worth_preparing<'a>(viewer: &Viewer, choices: &'a [Choice]) -> Option<&'a Choice> {
-    let children = viewer.person.profile.children();
-    let good = |c: &Choice| !c.candidate.facts.cam && !cards::last_resort(viewer, &c.target, &c.title, &c.candidate);
-    let covered = |c: &Choice| {
-        let file = &c.candidate;
-        if children { file.ready.is_some() && measured_danish(file) } else { file.library || file.ready.is_some() && good(c) }
-    };
-    if choices.iter().any(covered) {
-        return None;
-    }
-    let wanted = |c: &&Choice| {
-        let file = &c.candidate;
-        good(c)
-            && file.ready.is_none()
-            && !file.library
-            && !file.release.password
-            // Treasure-maps takes such grabs for abuse and changes the key.
-            && !file.release.indexer.to_lowercase().contains("treasure")
-            && !several_seasons(file)
-            && fight_part(&file.release.name) < 2
-            // Measured but gone: only worth it again when it was right.
-            && (file.measured.is_none() || !children || measured_danish(file))
-    };
-    choices.iter().filter(wanted).min_by_key(|c| {
-        let file = &c.candidate;
-        let pack = file.facts.season_pack && !file.facts.partial_season;
-        // A season pack covers the whole season with one file.
-        Reverse((file.measured.is_some(), file.facts.nordic_audio, pack))
-    })
 }

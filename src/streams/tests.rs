@@ -144,7 +144,6 @@ fn a_refused_person_gets_the_reason_as_the_only_card() {
 }
 
 #[tokio::test]
-#[ignore = "needs catalog::data, which another part writes"]
 async fn a_child_gets_nothing_outside_the_catalog_and_nobody_searches() {
     let (_folder, app) = app(|_| {});
     for profile in [Profile::Kids, Profile::Teen] {
@@ -204,7 +203,7 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
             answer.context("offline")
         })
     };
-    let found = |complete, count| Found { candidates: vec![upload("A", "Film"); count], complete };
+    let found = |complete, count| Found { candidates: vec![upload("A", "Film"); count], complete, loading: false };
     // The one who started it leaves; the others still get the answer.
     assert!(searches.open(&movie()).is_none());
     drop(start(&movie(), Some(found(true, 1))));
@@ -220,8 +219,15 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
     assert_eq!(list(&adult), list(&adult));
     assert!(list(&adult) != list(&child) && list(&adult) != list(&viewer(Profile::Main, Some(false))));
 
-    for (n, (answer, seconds)) in
-        [(Some(found(true, 1)), 300), (Some(found(false, 1)), 30), (Some(found(true, 0)), 30), (None, 0)].into_iter().enumerate()
+    for (n, (answer, seconds)) in [
+        (Some(found(true, 1)), 300),
+        (Some(found(false, 1)), 90),
+        (Some(Found { loading: true, ..found(false, 1) }), 30),
+        (Some(found(true, 0)), 30),
+        (None, 0),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let target = Target { id: format!("tt{n}"), ..movie() };
         let search = start(&target, answer);
@@ -440,53 +446,4 @@ fn only_an_equal_copy_replaces_a_choice() {
     }
     let one = option("a", 1, nothing);
     assert!(!rules::may_replace(&one, &one));
-}
-
-#[test]
-fn prepares_the_most_useful_unknown_upload() {
-    let plain = |id: &str| option(id, 1, |_| {});
-    let read = |id: &str, languages: &[&str], ready: bool| {
-        option(id, 1, |c| {
-            let audio = languages.iter().map(|l| l.to_string()).collect();
-            c.candidate.measured = Some(Measured { audio, ..Default::default() });
-            c.candidate.ready = ready.then(|| "/nuvio/x.mkv".into());
-        })
-    };
-    let treasure = option("treasure", 1, |c| c.candidate.release.indexer = "Treasure-Maps".into());
-    let cam = option("cam", 1, |c| c.candidate.facts.cam = true);
-    let series = option("series", 1, |c| c.candidate.facts.seasons = vec![1, 2, 3]);
-    let nordic = option("nordic", 1, |c| c.candidate.facts.nordic_audio = true);
-    let pack = option("pack", 1, |c| c.candidate.facts.season_pack = true);
-    let library = option("library", 1, |c| c.candidate.library = true);
-    for (children, list, want) in [
-        (false, vec![plain("a"), plain("b")], Some("a")),
-        (false, vec![treasure, cam, series, plain("a")], Some("a")),
-        // A pack covers the season; NORDiC.ENG may hold Danish speech.
-        (false, vec![plain("a"), pack.clone()], Some("pack")),
-        (true, vec![plain("a"), pack, nordic], Some("nordic")),
-        // Something good can start already.
-        (false, vec![plain("a"), read("ready", &["en"], true)], None),
-        (false, vec![plain("a"), library.clone()], None),
-        // For a child only Danish speech is good enough.
-        (true, vec![plain("a"), read("ready", &["en"], true), library], Some("a")),
-        (true, vec![plain("a"), read("ready", &["da"], true)], None),
-        // Measured, but the file is gone.
-        (true, vec![plain("a"), read("gone", &["en"], false)], Some("a")),
-        (true, vec![plain("a"), read("gone", &["da"], false)], Some("gone")),
-        (false, vec![], None),
-    ] {
-        let got = rules::worth_preparing(&viewer(if children { Profile::Kids } else { Profile::Main }, None), &list)
-            .map(|c| c.candidate.id.as_str());
-        assert_eq!(got, want, "children {children}: {:?}", ids(&list));
-    }
-}
-
-#[test]
-fn a_title_is_prepared_once_in_half_an_hour() {
-    let (state, now) = (ahead::State::default(), std::time::Instant::now());
-    let after = |minutes: u64| now + Duration::from_secs(minutes * 60);
-    assert!(state.claim(false, &movie(), now));
-    assert!(!state.claim(false, &movie(), after(29)));
-    assert!(state.claim(true, &movie(), after(29)));
-    assert!(state.claim(false, &movie(), after(31)));
 }

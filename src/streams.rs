@@ -1,5 +1,4 @@
 //! `/stream`: puts library, prepared files and search together into cards.
-mod ahead;
 mod choices;
 mod rules;
 mod searches;
@@ -22,7 +21,7 @@ use crate::{
     cards::{self, Ranking},
     library, measure, meta,
     model::{Candidate, Card, Target, Title, Viewer},
-    names, people,
+    names, nightly, people,
     playback::live,
     search, sports,
 };
@@ -38,7 +37,6 @@ const KEPT: usize = 20;
 #[derive(Default)]
 pub struct State {
     searches: Searches,
-    ahead: ahead::State,
 }
 
 #[derive(Clone, Debug)]
@@ -142,15 +140,15 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
         return List::default();
     }
     // A list that misses a slow indexer can miss the Danish upload: preparing
-    // its first card could be the wrong file.
-    if found.is_some_and(|f| f.complete) {
-        ahead::prepare(&app, &viewer, &list.choices);
+    // from it could be the wrong file.
+    if found.is_some_and(|f| !f.loading) {
+        nightly::list_opened(&app, &viewer, &list.choices);
     }
     list
 }
 
-/// Ranked choices without cards, for the nightly preparation. They are not
-/// saved. An error means the search failed and nothing is ready either.
+/// Ranked choices without cards, for the preparations: `ready` and `measured`
+/// are filled in and avoided uploads left out. They are not saved. An error means the search failed and nothing is ready either.
 pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: bool) -> Result<Vec<Choice>> {
     if !people::may_open(app, viewer.person.profile, target) {
         return Ok(Vec::new());

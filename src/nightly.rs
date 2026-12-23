@@ -14,7 +14,7 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
-// Called by `streams::list` and `playback::live`.
+// `next_episode` and `well_into` are for `playback::live`.
 #[allow(unused_imports)]
 pub use ahead::{list_opened, next_episode, well_into};
 
