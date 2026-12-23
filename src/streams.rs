@@ -21,7 +21,9 @@ use crate::{
     app::App,
     cards, library, measure, meta,
     model::{Candidate, Card, Target, Title, Viewer},
-    names, people, search, sports,
+    names, people,
+    playback::live,
+    search, sports,
 };
 
 /// AltMount's folder is a network mount: a hanging one must not hold the TV.
@@ -77,6 +79,9 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     if !people::may_open(app, viewer.person.profile, target) {
         return Vec::new();
     }
+    if let Some(text) = live::refusal(app, viewer, target) {
+        return vec![refusal_card(viewer, text)];
+    }
     let started = Instant::now();
     let search = start(app, target);
     let local = local_files(app, target).await;
@@ -92,6 +97,16 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     let mut cards: Vec<Card> = list.choices[..list.shown].iter().map(|c| cards::card(viewer, target, &c.title, &c.candidate)).collect();
     mark_first(&mut cards);
     cards
+}
+
+/// Players show no errors, so the reason is a card that plays a short video.
+fn refusal_card(viewer: &Viewer, text: String) -> Card {
+    Card {
+        name: "Media Manager".into(),
+        title: text,
+        url: format!("{}/besked", viewer.base_url),
+        hints: serde_json::json!({ "notWebReady": false }),
+    }
 }
 
 /// Only the place in the finished list decides which card is the first choice.

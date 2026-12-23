@@ -113,6 +113,28 @@ fn the_first_card_says_so_once() {
 }
 
 #[test]
+fn a_refused_person_gets_the_reason_as_the_only_card() {
+    let viewer = Viewer { base_url: "https://addon.test/token".into(), ..Default::default() };
+    let card = serde_json::to_value(refusal_card(&viewer, "Der ses allerede på 2 skærme".into())).unwrap();
+    let want = serde_json::json!({
+        "name": "Media Manager", "title": "Der ses allerede på 2 skærme",
+        "url": "https://addon.test/token/besked", "behaviorHints": { "notWebReady": false },
+    });
+    assert_eq!(card, want);
+}
+
+#[tokio::test]
+#[ignore = "needs catalog::data, which another part writes"]
+async fn a_child_gets_nothing_outside_the_catalog_and_nobody_searches() {
+    let (_folder, app) = app(|_| {});
+    for profile in [Profile::Kids, Profile::Teen] {
+        assert!(list(&app, &viewer(profile, None), &movie()).await.is_empty());
+        assert!(ranked(&app, &viewer(profile, None), &movie(), false).await.unwrap().is_empty());
+    }
+    assert!(app.streams.searches.open(&movie()).is_none());
+}
+
+#[test]
 fn waits_only_as_long_as_the_ready_files_deserve() {
     let (hd, uhd, unknown) = (ready("hd", &["da"], 1920), ready("uhd", &["en"], 3840), ready("x", &[], 0));
     let mut name_only = ready("DANISH", &[], 0);
