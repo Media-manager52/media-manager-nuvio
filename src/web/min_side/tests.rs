@@ -116,7 +116,7 @@ fn everything_is_escaped() {
     (other.release_info, other.poster) = (evil.into(), "javascript:alert(1)".into());
     let mut view = view(vec![seen, watched("known", "tt2", "Frost", 50, 0)]);
     view.viewer.person.name = evil.into();
-    view.reported.insert("known".into(), evil.into());
+    view.reported.insert(("known".into(), "Frost.2013".into()), evil.into());
     view.list = vec![other.clone()];
     view.results = vec![Item { id: "tt9".into(), ..other }];
     view.query = evil.into();
@@ -216,9 +216,11 @@ fn a_report_hides_only_this_upload_for_this_title() {
     let saved = problems(&app).unwrap();
     assert_eq!((saved.len(), saved[0].hidden, saved[0].category.as_str()), (1, true, "Forkert film eller afsnit"));
     assert_eq!((saved[0].message.as_str(), saved[0].release_name.as_str()), ("Kun <engelsk>", "Frost.2013"));
-    // Once per playback.
+    // Once per playback, but the next upload of the same evening counts too.
     assert!(send(&app, &frost, "stutters").1.contains("allerede"));
     assert_eq!(problems(&app).unwrap().len(), 1);
+    send(&app, &Watched { release_name: "Frost.Other".into(), ..frost }, "stutters");
+    assert_eq!(problems(&app).unwrap().len(), 2);
 }
 
 #[test]
@@ -292,6 +294,33 @@ async fn ask(app: &App, method: &str, path: &str, origin: &str, body: &str) -> (
     (status, headers, String::from_utf8_lossy(&body).into())
 }
 
+#[tokio::test]
+async fn a_strangers_address_looks_like_no_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    for method in ["GET", "POST"] {
+        let (status, headers, body) = ask(&app, method, "/stranger/min-side", "https://addon.test", "action=settings").await;
+        assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, ""));
+        assert!(!headers.contains_key(header::CONTENT_SECURITY_POLICY));
+    }
+}
+
+#[test]
+fn saving_choices_never_changes_the_profile() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    let teen = people::add(&app, "Maja", Profile::Teen, None).unwrap();
+    // As on an `uden-unge` address.
+    let mut shown = Person { profile: Profile::Kids, ..teen.clone() };
+    let form = form(&[("device", "hd"), ("dolby_vision", "no"), ("language", "danish_audio")]);
+    assert!(save_choices(&app, &mut shown, &form).0.is_success());
+    let saved = people::by_token(&app, &teen.token).unwrap();
+    assert_eq!((saved.profile, saved.device.as_str(), saved.dolby_vision), (Profile::Teen, "hd", Some(false)));
+    assert_eq!((shown.profile, shown.device.as_str()), (Profile::Kids, "hd"));
+    people::remove(&app, &teen.id).unwrap();
+    assert!(!save_choices(&app, &mut shown, &form).0.is_success());
+}
+
 /// `/{token}/{*rest}` only answers GET, so 403 (not 405) means this page won.
 #[tokio::test]
 async fn the_page_wins_over_the_general_address() {
@@ -302,7 +331,7 @@ async fn the_page_wins_over_the_general_address() {
 }
 
 #[tokio::test]
-#[ignore = "needs people, history, catalog and watchlist; run when they are in"]
+#[ignore = "needs history, catalog and watchlist; run when they are in"]
 async fn the_whole_page() {
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |_, _| {});

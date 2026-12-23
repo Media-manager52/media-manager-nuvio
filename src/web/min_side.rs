@@ -168,7 +168,7 @@ async fn handle(
     let status = said.as_ref().map_or(StatusCode::OK, |(status, _)| *status);
     let html = page(&View {
         seen: seen(history::recent(&app, &viewer.person.id, 300), now, |target| people::may_open(&app, profile, target)),
-        reported: problems(&app).unwrap_or_default().into_iter().map(|p| (p.id, p.category)).collect(),
+        reported: problems(&app).unwrap_or_default().into_iter().map(|p| ((p.id, p.release_name), p.category)).collect(),
         list: own_list(&app, &viewer.person),
         results: match query.chars().count() {
             0 | 1 => Vec::new(),
@@ -355,8 +355,9 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
         let tx = c.transaction()?;
         let saved: Option<String> = tx.query_row("SELECT value FROM settings WHERE key=?1", [PROBLEMS], |r| r.get(0)).optional()?;
         let mut all: Vec<Problem> = saved.map(|text| serde_json::from_str(&text).map_err(json)).transpose()?.unwrap_or_default();
-        if all.iter().any(|p| p.id == watched.id) {
-            return Ok(note(StatusCode::OK, "Du har allerede meldt den afspilning."));
+        // Another upload tried the same evening continues the same playback.
+        if all.iter().any(|p| p.id == watched.id && p.release_name == watched.release_name) {
+            return Ok(note(StatusCode::OK, "Du har allerede meldt den udgave."));
         }
         if all.iter().filter(|p| p.person_id == person.id && p.at > now - DAY).count() >= REPORTS_PER_DAY {
             return Ok(note(StatusCode::TOO_MANY_REQUESTS, "Du har sendt mange beskeder i dag. Prøv igen i morgen."));
@@ -453,8 +454,8 @@ fn danish_day(at: i64, now: i64) -> String {
 struct View {
     viewer: Viewer,
     seen: Vec<Watched>,
-    /// Playback id to what was wrong.
-    reported: HashMap<String, String>,
+    /// Playback id and release to what was wrong.
+    reported: HashMap<(String, String), String>,
     list: Vec<Item>,
     query: String,
     results: Vec<Item>,
@@ -507,7 +508,7 @@ fn watched_row(view: &View, watched: &Watched, with_report: bool) -> String {
     };
     let detail = [episode(watched), progress, danish_day(watched.last_at, view.now)];
     let detail: Vec<_> = detail.into_iter().filter(|part| !part.is_empty()).collect();
-    let report = match view.reported.get(&watched.id) {
+    let report = match view.reported.get(&(watched.id.clone(), watched.release_name.clone())) {
         _ if !with_report => String::new(),
         Some(category) => format!(r#"<p class="dim">Du har meldt: {}</p>"#, esc(category)),
         None => {
