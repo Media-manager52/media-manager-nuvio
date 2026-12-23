@@ -79,8 +79,15 @@ async fn person_page(
             }
         }
         ["meta", kind, id] => match meta::page::page(&app, &viewer, kind, id.trim_end_matches(".json")).await {
-            Some(value) => json_answer(value, 3600),
-            None => not_found(),
+            Ok(Some(value)) => json_answer(value, 3600),
+            Ok(None) => not_found(),
+            // Not 404: the app asks its next addon, and this one again later.
+            Err(error) => {
+                tracing::warn!("title page {kind} {id}: {error:#}");
+                let mut answer = json_answer(json!({ "err": "meta unavailable" }), 0);
+                *answer.status_mut() = StatusCode::BAD_GATEWAY;
+                answer
+            }
         },
         ["stream", kind, id] => match Target::parse(kind, id) {
             Some(target) if people::may_open(&app, viewer.person.profile, &target) => {
