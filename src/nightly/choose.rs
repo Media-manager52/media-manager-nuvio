@@ -19,6 +19,11 @@ pub fn good(measured: &Measured, need_danish: bool) -> bool {
     shows_everywhere(measured) && (!need_danish || danish(&measured.audio))
 }
 
+/// Can the file have Danish speech that nobody can read out of it?
+pub fn speech_unknown(measured: &Measured) -> bool {
+    !danish(&measured.audio) && (measured.unnamed_audio || measured.audio.is_empty())
+}
+
 /// Can this file start at once and is it right for the viewer? A child needs
 /// measured Danish speech; a claim in a name is not enough.
 pub fn covers(c: &Candidate, need_danish: bool) -> bool {
@@ -29,10 +34,6 @@ pub fn covers(c: &Candidate, need_danish: bool) -> bool {
             Some(measured) => good(measured, need_danish),
             None => c.library && !need_danish,
         }
-}
-
-pub fn upload_key(c: &Candidate) -> String {
-    format!("{} {}", c.release.indexer, c.release.guid)
 }
 
 /// AltMount would have to register every season.
@@ -134,7 +135,7 @@ pub fn pick<'a>(
             || whole_series(c)
             || nothing_to_learn
             || only_for_people(&c.release.indexer)
-            || skip.contains(&upload_key(c))
+            || skip.contains(&c.release.upload_key())
             || c.ready.is_none() && held.contains(&c.release.indexer))
     });
     if !need_danish {
@@ -275,7 +276,7 @@ pub mod tests {
         let name = |skip: HashSet<String>, held: HashSet<String>, choices: &[Choice]| {
             pick(choices, true, &skip, &held, true).map(|c| c.candidate.release.name.clone()).unwrap_or_default()
         };
-        assert_eq!(name(set("One F.DKDUB.1080p-A"), HashSet::new(), &choices), "F.DKDUB.720p-B");
+        assert_eq!(name(set("One|F.DKDUB.1080p-A"), HashSet::new(), &choices), "F.DKDUB.720p-B");
         assert_eq!(name(HashSet::new(), set("One"), &choices), "F.DKDUB.720p-B");
         choices[0].candidate.ready = Some("/a.mkv".into());
         assert_eq!(name(HashSet::new(), set("One"), &choices), "F.DKDUB.1080p-A", "ready needs no download");
@@ -296,6 +297,12 @@ pub mod tests {
         assert!(!covers(&unmeasured, true) && !covers(&unmeasured, false));
         unmeasured.candidate.library = true;
         assert!(!covers(&unmeasured, true) && covers(&unmeasured, false));
+        let mut unnamed = measured(choice("F"), &["en"], true).candidate.measured.unwrap();
+        assert!(!speech_unknown(&unnamed));
+        unnamed.unnamed_audio = true;
+        assert!(speech_unknown(&unnamed) && !good(&unnamed, true) && good(&unnamed, false), "unknown is not Danish");
+        unnamed.audio.push("da".into());
+        assert!(!speech_unknown(&unnamed) && good(&unnamed, true));
         let mut purple = measured(choice("F"), &["da"], true);
         purple.candidate.measured.as_mut().unwrap().dolby_vision = Some(5);
         assert!(!covers(&purple, true) && !covers(&purple, false));

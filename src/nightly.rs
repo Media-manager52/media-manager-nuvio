@@ -14,6 +14,8 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
+// Called by `streams::list` and `playback::live`.
+#[allow(unused_imports)]
 pub use ahead::{list_opened, next_episode, well_into};
 
 use crate::{
@@ -23,7 +25,7 @@ use crate::{
     db::now,
     indexers::budget,
     library, measure,
-    model::{Candidate, Kind, Measured, Person, Profile, Target, Viewer},
+    model::{Candidate, Measured, Person, Profile, Target, Viewer},
     playback::live,
     streams::{self, Choice},
 };
@@ -53,8 +55,10 @@ pub struct Report {
     pub finished_at: i64,
     /// Titles that got a ready upload tonight, measured and right for whom it is for.
     pub measured: u32,
-    /// Children's titles where the measured upload has no Danish speech, or does not say.
+    /// Children's titles where the measured uploads have no Danish speech.
     pub without_danish: u32,
+    /// Children's titles where a measured upload does not say all its languages.
+    pub speech_unknown: u32,
     pub failed: u32,
     /// Ready already, or waiting after earlier nights.
     pub skipped: u32,
@@ -67,6 +71,7 @@ enum Outcome {
     Ready,
     Measured,
     WithoutDanish,
+    SpeechUnknown,
     Failed(String),
     /// Nothing is wrong with the title; it is tried again the next night.
     Later(&'static str),
@@ -120,21 +125,28 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         let mut note = notes.remove(&key).unwrap_or_default();
         let outcome = one(app, job, &mut note, end, &mut guesses).await;
         silent = if matches!(outcome, Outcome::Silent(_)) { silent + 1 } else { 0 };
-        let (result, reason) = match outcome {
+        let (result, reason) = match &outcome {
             Outcome::Ready => (&mut report.skipped, "already ready".to_string()),
             Outcome::Measured => (&mut report.measured, "measured".into()),
             Outcome::WithoutDanish => {
                 note.failed("Ingen målt dansk tale", now(), job.longest_pause_days());
                 (&mut report.without_danish, "no Danish speech measured".into())
             }
-            Outcome::Failed(reason) => {
-                note.failed(&reason, now(), job.longest_pause_days());
-                (&mut report.failed, reason)
+            Outcome::SpeechUnknown => {
+                note.failed("Lydsprogene er ikke oplyst i filen", now(), job.longest_pause_days());
+                (&mut report.speech_unknown, "speech unknown".into())
             }
-            Outcome::Later(reason) => (&mut report.skipped, reason.into()),
-            Outcome::Silent(reason) => (&mut report.failed, reason.into()),
+            Outcome::Failed(reason) => {
+                note.failed(reason, now(), job.longest_pause_days());
+                (&mut report.failed, reason.clone())
+            }
+            Outcome::Later(reason) => (&mut report.skipped, reason.to_string()),
+            Outcome::Silent(reason) => (&mut report.failed, reason.to_string()),
         };
         *result += 1;
+        if matches!(outcome, Outcome::Ready | Outcome::Measured) {
+            note = Note::default();
+        }
         tracing::info!(title = %job.target.stremio_id(), result = reason, "nightly");
         if note.worth_keeping(now()) {
             notes.insert(key, note);
@@ -203,13 +215,13 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         return Outcome::Ready;
     }
     let mut skip = note.skipped_uploads(now());
-    let (mut without_danish, mut guessed, mut failure) = (false, false, None);
+    let (mut without_danish, mut unknown, mut guessed, mut failure) = (false, false, false, None);
     for _ in 0..MAX_TRIES {
         let usage = budget::usage(app);
         let held = plan::held_back(&app.config.indexers, &usage, now());
         let may_guess = !guessed && *guesses < MAX_GUESSES;
         let Some(choice) = choose::pick(&choices, danish, &skip, &held, may_guess) else {
-            if !without_danish && failure.is_none() {
+            if !without_danish && !unknown && failure.is_none() {
                 if choose::pick(&choices, danish, &skip, &HashSet::new(), may_guess).is_some() {
                     return Outcome::Later("the good uploads are at indexers saved for people");
                 }
@@ -226,13 +238,16 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
             guessed = true;
             *guesses += 1;
         }
-        let upload = choose::upload_key(&choice.candidate);
+        let upload = choice.candidate.release.upload_key();
         skip.insert(upload.clone());
         match prepare_and_measure(app, choice, true).await {
             Ok(found) if choose::good(&found, danish) => return Outcome::Measured,
+            Ok(found) if choose::speech_unknown(&found) && danish => unknown = true,
             Ok(found) if choose::shows_everywhere(&found) => without_danish = true,
             Ok(_) => failure = Some("Kræver et tv med Dolby Vision"),
             Err(Trouble::Silent) => return Outcome::Silent("no answer while preparing"),
+            // Ready now, so measuring it another night costs no download.
+            Err(Trouble::NotMeasured) => return Outcome::Failed("Klargjort, men kunne ikke måles".into()),
             Err(Trouble::Upload { reason, days }) => {
                 note.skip_upload(upload, now(), days);
                 failure = Some(reason);
@@ -240,6 +255,7 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         }
     }
     match failure {
+        _ if unknown => Outcome::SpeechUnknown,
         _ if without_danish => Outcome::WithoutDanish,
         Some(reason) => Outcome::Failed(reason.into()),
         None => Outcome::Failed(if choices.is_empty() { "Ingen udgaver fundet" } else { "Ingen egnet udgave" }.into()),
@@ -249,6 +265,8 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
 enum Trouble {
     /// AltMount or the indexer does not answer; nothing is known about the upload.
     Silent,
+    /// Prepared, but measuring failed for a reason that says nothing about the upload.
+    NotMeasured,
     /// This upload is not tried again by itself for `days`. A person still can.
     Upload { reason: &'static str, days: i64 },
 }
@@ -266,6 +284,44 @@ async fn prepare_and_measure(app: &App, choice: &Choice, background: bool) -> Re
     };
     match timeout(MEASURE_WAIT, measure::measure(app, target, candidate, &prepared.path)).await {
         Ok(Ok(measured)) => Ok(measured),
-        _ => Err(Trouble::Upload { reason: "Klargjort, men kunne ikke måles", days: 2 }),
+        Ok(Err(error)) if error.downcast_ref::<measure::Unplayable>().is_some() => {
+            if let Err(error) = avoid(app, candidate, &error.to_string()) {
+                tracing::warn!(%error, "nightly: could not save a bad upload");
+            }
+            Err(Trouble::Upload { reason: "Filen kan ikke afspilles", days: 7 })
+        }
+        _ => Err(Trouble::NotMeasured),
+    }
+}
+
+/// The file itself is bad, so nobody is offered this upload for a week.
+fn avoid(app: &App, candidate: &Candidate, reason: &str) -> Result<()> {
+    let release = &candidate.release;
+    app.db.with(|c| {
+        c.execute(
+            "INSERT INTO avoid(upload, name, reason, until) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(upload, title_id) DO UPDATE SET reason=excluded.reason, until=max(until, excluded.until)",
+            rusqlite::params![release.upload_key(), release.name, reason, now() + 7 * 24 * 3600],
+        )
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_file_is_avoided_for_every_title() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        let bad = choose::tests::choice("F.1080p-A").candidate;
+        avoid(&app, &bad, "no video").unwrap();
+        avoid(&app, &bad, "encrypted").unwrap();
+        let read = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+        let row: (String, String, String, i64) =
+            app.db.with(|c| c.query_row("SELECT upload, title_id, reason, until FROM avoid", [], read)).unwrap();
+        assert_eq!((row.0.as_str(), row.1.as_str(), row.2.as_str()), ("One|F.1080p-A", "", "encrypted"));
+        assert!((row.3 - now() - 7 * 24 * 3600).abs() < 60);
     }
 }

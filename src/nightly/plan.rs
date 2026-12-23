@@ -9,7 +9,7 @@ use crate::{
     catalog::{data::Snapshot, settings::Settings},
     config::Indexer,
     indexers::budget::Usage,
-    model::{Kind, Profile, Target},
+    model::{Profile, Target},
 };
 
 /// Titles of each row that are on the screen before anybody scrolls.
@@ -63,20 +63,13 @@ pub fn front_page(settings: &Settings, snapshot: &Snapshot, profile: Profile, mo
 }
 
 /// The first place counts. A series somebody is in the middle of is not also
-/// prepared from its first episode, and a children's title is not done twice.
+/// prepared from its first episode. A title in both catalogs stays in both: when
+/// no Danish speech is found, adults still get a file that starts at once.
 pub fn each_once(jobs: Vec<Job>) -> Vec<Job> {
-    let mut seen: HashSet<(Kind, String)> = HashSet::new();
-    let tonight: HashSet<_> = jobs.iter().filter(|j| j.tonight).map(|j| j.target.clone()).collect();
-    let mut done = HashSet::new();
-    jobs.into_iter()
-        .filter(|job| {
-            let title = (job.target.kind, job.target.id.clone());
-            // Two people can be at different episodes of one series.
-            let new = if job.tonight && tonight.contains(&job.target) { done.insert(job.target.clone()) } else { !seen.contains(&title) };
-            seen.insert(title);
-            new
-        })
-        .collect()
+    let title = |job: &Job| (job.target.kind, job.target.id.clone());
+    let tonight: HashSet<_> = jobs.iter().filter(|j| j.tonight).map(title).collect();
+    let mut seen = HashSet::new();
+    jobs.into_iter().filter(|j| (j.tonight || !tonight.contains(&title(j))) && seen.insert(j.key())).collect()
 }
 
 /// 07:00 in Denmark. A run that starts by day (the server was off at night)
@@ -205,8 +198,9 @@ mod tests {
             job("series", "tt1:1:1", Profile::Kids, false),
             job("movie", "tt2", Profile::Kids, false),
             job("movie", "tt2", Profile::Main, false),
+            job("movie", "tt2", Profile::Teen, false),
         ];
-        assert_eq!(ids(&each_once(jobs)), ["tt1:2:5", "tt1:3:1", "da tt2"]);
+        assert_eq!(ids(&each_once(jobs)), ["tt1:2:5", "tt1:3:1", "da tt2", "tt2"]);
     }
 
     #[test]

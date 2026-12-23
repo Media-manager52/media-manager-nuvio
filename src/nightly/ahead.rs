@@ -134,6 +134,7 @@ async fn first_that_works(app: &App, order: &[Choice], background: bool) {
         match prepare_and_measure(app, choice, background).await {
             Ok(_) => return tracing::info!(title, "prepared ahead"),
             Err(Trouble::Silent) => return tracing::info!(title, "could not prepare ahead: no answer"),
+            Err(Trouble::NotMeasured) => return tracing::info!(title, "prepared ahead, but not measured"),
             Err(Trouble::Upload { reason, .. }) => tracing::info!(title, reason, "could not prepare ahead"),
         }
     }
