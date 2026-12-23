@@ -7,7 +7,7 @@ use futures::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 use tokio::time::{Instant, timeout_at};
 
-use super::{HOUR, imdb_of, list, number, picture, put, section, text, tmdb, word};
+use super::{HOUR, imdb_of, list, not_found, number, picture, put, section, text, tmdb, word};
 use crate::{app::App, model::Kind};
 
 /// A show with more seasons keeps its English episodes: fetching them all
@@ -21,16 +21,20 @@ pub async fn detail(app: &App, kind: Kind, imdb: &str, known: Option<u32>) -> Re
         let query = [("language", "da-DK"), ("append_to_response", "images,external_ids"), ("include_image_language", "da,en,null")];
         tmdb::get(app, &format!("/{}/{id}", section(kind)), &query, 24 * HOUR).await
     };
-    if let Some(id) = known
-        && let Ok(detail) = ask(id.into()).await
-        && imdb_of(&detail) == Some(imdb)
-    {
-        return Ok(Some(detail));
+    if let Some(id) = known {
+        match ask(id.into()).await {
+            Ok(detail) if imdb_of(&detail) == Some(imdb) => return Ok(Some(detail)),
+            Err(error) if !not_found(&error) => return Err(error),
+            _ => {}
+        }
     }
-    let found = tmdb::get(app, &format!("/find/{imdb}"), &[("external_source", "imdb_id")], 6 * HOUR).await?;
-    match found[format!("{}_results", section(kind))][0]["id"].as_u64() {
-        Some(id) => ask(id).await.map(Some),
-        None => Ok(None),
+    match tmdb::find(app, kind, imdb).await {
+        Ok(found) => match found.and_then(|entry| entry["id"].as_u64()) {
+            Some(id) => ask(id).await.map(Some),
+            None => Ok(None),
+        },
+        Err(error) if not_found(&error) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -41,9 +45,7 @@ pub fn name(kind: Kind, detail: &Value) -> &str {
         Kind::Movie => ("title", "original_title"),
         Kind::Series => ("name", "original_name"),
     };
-    let nordic = ["da", "sv", "no", "nb", "nn"].contains(&word(&detail["original_language"]).to_ascii_lowercase().as_str());
-    let original = word(&detail[original]);
-    if nordic && !original.is_empty() { original } else { word(&detail[local]) }
+    tmdb::search_name(word(&detail[local]), word(&detail[original]), word(&detail["original_language"]))
 }
 
 pub fn apply(meta: &mut Map<String, Value>, kind: Kind, detail: &Value) {

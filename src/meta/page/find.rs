@@ -37,8 +37,8 @@ pub async fn search(app: &App, viewer: &Viewer, kind: &str, typed: &str) -> Vec<
     });
     if let Some(imdb) = imdb_in(typed).filter(|_| hits.is_empty()) {
         // A new IMDb title that TMDB has not linked yet.
-        if let Ok(answer) = within(PATIENCE, cinemeta::meta(app, kind, &imdb)).await {
-            hits.extend(from_cinemeta(kind, &imdb, if answer["meta"].is_object() { &answer["meta"] } else { &answer }));
+        if let Ok(answer) = cinemeta::meta(app, kind, &imdb).await {
+            hits.extend(from_cinemeta(kind, &imdb, &answer));
         }
     }
     let profile = viewer.person.profile;

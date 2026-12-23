@@ -4,18 +4,26 @@ use anyhow::{Context, Result, bail};
 use futures::{StreamExt, TryStreamExt, stream};
 use serde_json::{Map, Value, json};
 
-use super::{HOUR, danish::logo, list, number, picture, put, released, section, tmdb, tmdb_number, word, year};
+use super::{HOUR, danish::logo, list, not_found, number, picture, put, released, section, tmdb, tmdb_number, word, year};
 use crate::{app::App, model::Kind};
 
-pub async fn page(app: &App, kind: Kind, id: &str) -> Result<Map<String, Value>> {
+/// None when TMDB answered that it does not know the title.
+pub async fn page(app: &App, kind: Kind, id: &str) -> Result<Option<Map<String, Value>>> {
+    match load(app, kind, id).await {
+        Err(error) if not_found(&error) => Ok(None),
+        answer => answer,
+    }
+}
+
+async fn load(app: &App, kind: Kind, id: &str) -> Result<Option<Map<String, Value>>> {
     let show = match tmdb_number(id) {
         Some(number) => number.into(),
         None => {
-            let found = tmdb::get(app, &format!("/find/{id}"), &[("external_source", "imdb_id")], HOUR).await?;
+            let found = tmdb::get(app, &format!("/find/{id}"), &[("external_source", "imdb_id")], 24 * HOUR).await?;
             // Two titles behind one id: a wrong page is worse than none.
             match list(&found[format!("{}_results", section(kind))]) {
                 [one] => one["id"].as_u64().context("TMDB's match has no id")?,
-                _ => bail!("TMDB has no single match"),
+                _ => return Ok(None),
             }
         }
     };
@@ -42,18 +50,24 @@ pub async fn page(app: &App, kind: Kind, id: &str) -> Result<Map<String, Value>>
         seasons = stream::iter(numbers)
             .map(|n| {
                 let path = format!("{path}/season/{n}");
-                async move { Ok::<_, anyhow::Error>((n, tmdb::get(app, &path, &[("language", "da-DK")], HOUR).await?)) }
+                async move {
+                    match tmdb::get(app, &path, &[("language", "da-DK")], HOUR).await {
+                        // Listed, but without a page of its own: no episodes yet.
+                        Err(error) if not_found(&error) => Ok((n, Value::Null)),
+                        answer => answer.map(|answer| (n, answer)),
+                    }
+                }
             })
             .buffered(4)
             .try_collect()
             .await?;
     }
-    build(kind, id, show, &detail, &english, &date, &seasons).context("TMDB has no name for the title")
+    build(kind, id, show, &detail, &english, &date, &seasons).context("TMDB has no name for the title").map(Some)
 }
 
 /// The search list can know a date the title itself lacks.
 async fn date_in_search(app: &App, kind: Kind, id: u64, name: &str) -> String {
-    let query = [("query", name), ("language", "da-DK"), ("include_adult", "false"), ("page", "1")];
+    let query = [("query", name), ("language", "da-DK")];
     let found = tmdb::get(app, &format!("/search/{}", section(kind)), &query, HOUR).await.unwrap_or_default();
     let hit = list(&found["results"]).iter().find(|r| r["id"].as_u64() == Some(id));
     hit.map(|r| word(&r[date_field(kind)]).to_string()).unwrap_or_default()

@@ -10,14 +10,14 @@ mod tmdb_only;
 
 use std::{future::Future, time::Duration};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use tokio::time::{Instant, timeout};
 
-use super::{cinemeta, tmdb};
+use super::{cinemeta, not_found, tmdb, tvdb};
 use crate::{
     app::App,
-    catalog, db,
+    catalog::{self, data::Item},
     model::{Kind, Profile, Target, Viewer},
     people, sports,
 };
@@ -26,45 +26,26 @@ const HOUR: i64 = 3600;
 /// How long a person waits for one service before the page does without it.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// `/meta/{kind}/{id}` for Stremio and Nuvio, in Danish.
-pub async fn page(app: &App, viewer: &Viewer, kind: &str, id: &str) -> Option<Value> {
+/// `/meta/{kind}/{id}` for Stremio and Nuvio, in Danish. None: there is no such
+/// title for this person. An error: a service is down, so nobody knows.
+pub async fn page(app: &App, viewer: &Viewer, kind: &str, id: &str) -> Result<Option<Value>> {
     let profile = viewer.person.profile;
     if let Some(event) = Target::parse(kind, id).filter(|t| !t.id.starts_with("tt") && !t.id.starts_with("tmdb:")) {
         if !people::may_open(app, profile, &event) {
-            return None;
+            return Ok(None);
         }
-        let page = sports::page(app, &event.id).await?;
-        return Some(if page["meta"].is_object() { page } else { json!({ "meta": page }) });
+        let page = sports::page(app, &event.id).await;
+        return Ok(page.map(|page| if page["meta"].is_object() { page } else { json!({ "meta": page }) }));
     }
     let kind = match kind {
         "movie" => Kind::Movie,
         "series" => Kind::Series,
-        _ => return None,
+        _ => return Ok(None),
     };
-    if !(is_imdb(id) || tmdb_number(id).is_some()) || !may_open(app, profile, kind, id).await {
-        return None;
+    if !(is_imdb(id) || tmdb_number(id).is_some()) || !may_open(app, profile, kind, id).await? {
+        return Ok(None);
     }
-    let mut meta = None;
-    if is_imdb(id) {
-        match cinemeta_page(app, profile, kind, id).await {
-            Ok(found) => meta = Some(found),
-            Err(error) => tracing::info!("title page {id}: Cinemeta: {error:#}"),
-        }
-    }
-    if meta.is_none() {
-        meta = match within(Duration::from_secs(25), tmdb_only::page(app, kind, id)).await {
-            Ok(found) => Some(found),
-            Err(error) => {
-                tracing::warn!("title page {id}: TMDB: {error:#}");
-                // A series without its episodes cannot be played, a film can.
-                (kind == Kind::Movie).then(|| catalog::data::lookup(app, profile, kind, id)).flatten().map(|i| catalog_page(&i))
-            }
-        };
-    }
-    let mut meta = meta?;
-    meta.insert("id".into(), id.into());
-    meta.insert("type".into(), kind.as_str().into());
-    Some(json!({ "meta": meta }))
+    title_page(app, kind, id, catalog::data::lookup(app, profile, kind, id).as_ref()).await
 }
 
 /// The search row: `kind` and what the person typed.
@@ -72,38 +53,66 @@ pub async fn search(app: &App, viewer: &Viewer, kind: &str, text: &str) -> Vec<V
     find::search(app, viewer, kind, text).await
 }
 
-/// Children: what their catalog holds. It lists IMDb ids, so a `tmdb:` id is
-/// looked up first; when that fails the answer is no.
-async fn may_open(app: &App, profile: Profile, kind: Kind, id: &str) -> bool {
-    let allowed = |id: &str| people::may_open(app, profile, &Target { kind, id: id.into(), season: 0, episode: 0 });
-    if allowed(id) {
-        return true;
+/// `item` is what the catalog knows about the title.
+async fn title_page(app: &App, kind: Kind, id: &str, item: Option<&Item>) -> Result<Option<Value>> {
+    let mut cinemeta_down = None;
+    let mut meta = None;
+    if is_imdb(id) {
+        match cinemeta_page(app, kind, id, item).await {
+            Ok(found) => meta = Some(found),
+            Err(error) if not_found(&error) => {}
+            Err(error) => {
+                tracing::info!("title page {id}: Cinemeta: {error:#}");
+                cinemeta_down = Some(error);
+            }
+        }
     }
-    let Some(number) = tmdb_number(id) else { return false };
-    let path = format!("/{}/{number}", section(kind));
-    let detail = within(PATIENCE, tmdb::get(app, &path, &[("append_to_response", "external_ids")], 24 * HOUR)).await;
-    detail.is_ok_and(|d| imdb_of(&d).is_some_and(allowed))
+    if meta.is_none() {
+        let found = within(Duration::from_secs(25), tmdb_only::page(app, kind, id)).await;
+        // A series without its episodes cannot be played, a film can.
+        let from_catalog = || item.filter(|_| kind == Kind::Movie).map(catalog_page);
+        meta = match found {
+            Ok(Some(found)) => Some(found),
+            Ok(None) => match (from_catalog(), cinemeta_down) {
+                // Only TMDB answered: Cinemeta may well know the title.
+                (None, Some(error)) => return Err(error.context("Cinemeta")),
+                (page, _) => page,
+            },
+            Err(error) => Some(from_catalog().ok_or_else(|| error.context("TMDB"))?),
+        };
+    }
+    let Some(mut meta) = meta else { return Ok(None) };
+    meta.insert("id".into(), id.into());
+    meta.insert("type".into(), kind.as_str().into());
+    Ok(Some(json!({ "meta": meta })))
 }
 
-async fn cinemeta_page(app: &App, profile: Profile, kind: Kind, imdb: &str) -> Result<Map<String, Value>> {
-    let known = catalog::data::lookup(app, profile, kind, imdb).map(|i| i.tmdb_id).filter(|n| *n > 0);
+/// Children: what their catalog holds. A row can list a title by its IMDb id
+/// alone, so TMDB is asked which one a `tmdb:` id is.
+async fn may_open(app: &App, profile: Profile, kind: Kind, id: &str) -> Result<bool> {
+    let allowed = |id: &str| people::may_open(app, profile, &Target { kind, id: id.into(), season: 0, episode: 0 });
+    if allowed(id) {
+        return Ok(true);
+    }
+    let Some(number) = tmdb_number(id) else { return Ok(false) };
+    let path = format!("/{}/{number}", section(kind));
+    match tmdb::get(app, &path, &[("append_to_response", "external_ids")], 24 * HOUR).await {
+        Ok(detail) => Ok(imdb_of(&detail).is_some_and(allowed)),
+        Err(error) if not_found(&error) => Ok(false),
+        Err(error) => Err(error.context("TMDB")),
+    }
+}
+
+async fn cinemeta_page(app: &App, kind: Kind, imdb: &str, item: Option<&Item>) -> Result<Map<String, Value>> {
+    let known = item.map(|i| i.tmdb_id).filter(|n| *n > 0);
     // Both run while Cinemeta answers.
     let (app2, imdb2) = (app.clone(), imdb.to_string());
     let danish = tokio::spawn(async move { within(PATIENCE, danish::detail(&app2, kind, &imdb2, known)).await });
     let (app2, imdb2) = (app.clone(), imdb.to_string());
     let newest = (kind == Kind::Series && !app.config.keys.tvdb.is_empty())
-        .then(|| tokio::spawn(async move { within(PATIENCE, episodes::tvdb_episodes(&app2, &imdb2)).await }));
+        .then(|| tokio::spawn(async move { within(PATIENCE, tvdb::episodes(&app2, &imdb2)).await }));
 
-    let mut meta = match within(PATIENCE, cinemeta::meta(app, kind, imdb)).await? {
-        Value::Object(mut answer) => match answer.remove("meta") {
-            Some(Value::Object(meta)) => meta,
-            _ => answer,
-        },
-        _ => Default::default(),
-    };
-    if text(&meta, "name").is_empty() {
-        return Err(anyhow!("no such title"));
-    }
+    let Value::Object(mut meta) = cinemeta::meta(app, kind, imdb).await? else { bail!("the answer is not a title") };
     let danish = danish.await?.unwrap_or_else(|error| {
         tracing::warn!("title page {imdb}: no Danish text: {error:#}");
         None
@@ -126,12 +135,7 @@ async fn cinemeta_page(app: &App, profile: Profile, kind: Kind, imdb: &str) -> R
     if let Some(newest) = newest {
         match newest.await? {
             Ok(list) => {
-                episodes::add_missing(
-                    &mut meta,
-                    imdb,
-                    &list,
-                    chrono::DateTime::from_timestamp(db::now(), 0).unwrap_or_default().date_naive(),
-                );
+                episodes::add_missing(&mut meta, imdb, &list, chrono::Utc::now().date_naive());
             }
             // Cinemeta's list is still a complete answer.
             Err(error) => tracing::info!("title page {imdb}: TVDB: {error:#}"),
@@ -149,7 +153,7 @@ async fn cinemeta_page(app: &App, profile: Profile, kind: Kind, imdb: &str) -> R
 }
 
 /// What the catalog itself knows about a film when nobody else answers.
-fn catalog_page(item: &catalog::data::Item) -> Map<String, Value> {
+fn catalog_page(item: &Item) -> Map<String, Value> {
     let mut meta = Map::new();
     for (key, value) in
         [("name", &item.name), ("poster", &item.poster), ("description", &item.description), ("releaseInfo", &item.release_info)]
