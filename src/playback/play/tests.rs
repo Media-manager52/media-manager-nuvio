@@ -98,7 +98,23 @@ fn an_unplayable_upload_is_known_until_it_is_forgotten() {
 }
 
 // The rest needs streams::choice, streams::alternatives, altmount::on_mount,
-// altmount::ready_for, altmount::prepare (reuse of a prepared file) and live.
+// altmount::ready_for, altmount::prepare (reuse of a prepared file) and cards.
+
+/// Through a real connection: the server adds `Content-Length: 0` by itself.
+#[tokio::test]
+async fn head_does_not_call_an_unprepared_film_empty() {
+    let app = home().app;
+    let answer = move || {
+        let app = app.clone();
+        async move { about(&app, &choice("cold", 1, "A", "Rings.S01E04"), &HeaderMap::new()).await }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/", axum::routing::get(answer))).await });
+    let answer = reqwest::Client::new().head(address).send().await.unwrap();
+    assert_eq!((answer.status().as_u16(), &answer.headers()[header::ACCEPT_RANGES]), (200, &header::HeaderValue::from_static("bytes")));
+    assert!(!answer.headers().contains_key(header::CONTENT_LENGTH), "{:?}", answer.headers());
+}
 
 struct Home {
     folder: tempfile::TempDir,
@@ -141,7 +157,7 @@ impl Home {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams, altmount and cards"]
 async fn plays_a_library_file_and_prepares_without_playing() {
     let home = home();
     home.library("film", 1);
@@ -158,7 +174,7 @@ async fn plays_a_library_file_and_prepares_without_playing() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams, altmount and cards"]
 async fn head_never_prepares_and_does_not_call_the_film_empty() {
     let home = home();
     home.save(&choice("cold", 1, "A", "Rings.S01E04"));
@@ -168,7 +184,7 @@ async fn head_never_prepares_and_does_not_call_the_film_empty() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams and catalog::data"]
 async fn children_open_nothing_outside_their_catalog() {
     let home = home();
     home.library("film", 1);
@@ -184,7 +200,7 @@ async fn children_open_nothing_outside_their_catalog() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams, altmount and cards"]
 async fn another_file_takes_over_and_stays_for_seeks() {
     let home = home();
     home.library("gone", 1);
@@ -208,7 +224,7 @@ async fn another_file_takes_over_and_stays_for_seeks() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams, altmount and cards"]
 async fn another_episode_never_takes_over() {
     let home = home();
     home.library("gone", 1);
@@ -220,7 +236,7 @@ async fn another_episode_never_takes_over() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and live"]
+#[ignore = "needs streams, altmount and cards"]
 async fn the_first_replacement_is_kept_when_two_requests_meet() {
     let home = home();
     let (a, b, c) = (choice("a", 1, "A", "a"), choice("b", 2, "B", "b"), choice("c", 3, "C", "c"));
@@ -251,4 +267,28 @@ async fn a_stopped_film_does_not_come_back_as_another_upload() {
         assert!(headers[header::CONTENT_TYPE] == "video/mp4" || body.contains("afsluttet"), "{id}");
         assert_ne!(body, "0123456789");
     }
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and cards"]
+async fn a_dead_upload_gives_way_to_a_prepared_one() {
+    let home = home();
+    let (dead, cold, ready) = (choice("dead", 1, "A", "a"), choice("cold", 2, "B", "b"), choice("ready", 3, "C", "c"));
+    for choice in [&dead, &cold, &ready] {
+        home.save(choice);
+    }
+    avoid(&home.app, &dead, "dead", "", UNPLAYABLE);
+    // No indexer in this test can deliver, so nothing plays and it says so.
+    let (status, _, body) = home.ask(Profile::Main, "cold", false, &[("x-mm-prepare", "1")]).await;
+    assert_eq!((status, body.is_empty()), (503, false));
+    // Prepared since the list was shown.
+    std::fs::create_dir(home.folder.path().join("mount/c")).unwrap();
+    home.file("c/c.mkv", "0123456789");
+    let candidate = serde_json::json!(ready.candidate).to_string();
+    let row = params![ready.candidate.release.upload_key(), candidate, now()];
+    let sql = "INSERT INTO prepared VALUES(?1, 1, 4, 'tt7631058', 'c', ?2, '/c/c.mkv', 10, ?3)";
+    home.app.db.with(|db| db.execute(sql, row)).unwrap();
+    let (status, _, body) = home.ask(Profile::Main, "dead", false, &[("range", "bytes=2-4")]).await;
+    assert_eq!((status, body.as_str()), (206, "234"));
+    assert_eq!(replacement(&home.app, &dead).unwrap().candidate.id, "ready");
 }
