@@ -27,6 +27,7 @@ use crate::{
     library, measure,
     model::{Candidate, Measured, Person, Profile, Target, Viewer},
     playback::live,
+    sports,
     streams::{self, Choice},
 };
 use plan::{Job, Note};
@@ -81,6 +82,9 @@ enum Outcome {
 pub async fn run(app: &App) -> Result<Report> {
     let _only_one = app.nightly.running.try_lock().map_err(|_| anyhow!("Natkørslen er allerede i gang"))?;
     let mut report = Report::default();
+    if let Err(error) = sports::nightly(app).await {
+        tracing::warn!("sports lists: {error:#}");
+    }
     report.stopped_because = match timeout(Duration::from_secs(30), altmount::status(app)).await {
         Ok(Ok(_)) => night(app, plan::end_time(Utc::now()), &mut report).await?,
         _ => "AltMount svarer ikke".into(),

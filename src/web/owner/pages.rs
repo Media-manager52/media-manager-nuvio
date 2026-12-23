@@ -9,6 +9,7 @@ use super::health::{Check, Facts, Indexer, Job, Level};
 use crate::{
     model::{Person, Profile, Target},
     playback::{history::Watched, live::Playing},
+    web::min_side::Problem,
 };
 
 const STYLE: &str = include_str!("../../../assets/owner.css");
@@ -115,6 +116,8 @@ pub fn done(code: &str) -> &'static str {
         "fjernet" => "Personen er fjernet, og adressen virker ikke længere.",
         "stoppet" => "Afspilningen er stoppet.",
         "slut" => "Den afspilning var allerede slut.",
+        "vist" => "Udgaven er ikke længere skjult for den titel.",
+        "meldt" => "Meldingen er fjernet.",
         "job" => "Sat i kø. Jobbet starter, når der ikke kører et andet.",
         _ => "",
     }
@@ -196,7 +199,7 @@ pub fn login(error: &str) -> String {
     )
 }
 
-pub fn overview(facts: &Facts, playing: &[Playing], now: i64) -> String {
+pub fn overview(facts: &Facts, playing: &[Playing], reports: Result<usize, String>, now: i64) -> String {
     let all = || facts.checks.iter().chain(facts.jobs.iter().map(|j| &j.check));
     let bad = all().filter(|c| c.level == Level::Bad).count();
     let (class, headline) = match bad {
@@ -209,6 +212,14 @@ pub fn overview(facts: &Facts, playing: &[Playing], now: i64) -> String {
         let rows: String = all().filter(|c| c.level == Level::Bad).map(|c| row(c, "")).collect();
         out += &format!("<section><ul class=\"rows\">{rows}</ul></section>");
     }
+    out += &match reports {
+        Ok(0) => String::new(),
+        Ok(n) => {
+            let text = if n == 1 { "Der er meldt et nyt problem".into() } else { format!("Der er meldt {n} nye problemer") };
+            format!("<p class=\"said\"><a href=\"/admin/historik\">{text}</a></p>")
+        }
+        Err(text) => notice(Err(&format!("Meldte problemer kan ikke læses. {text}"))),
+    };
     let mut watching = String::new();
     for p in playing {
         let facts = [
@@ -330,7 +341,7 @@ pub fn person(p: &Person, public_url: &str, now: i64) -> String {
     )
 }
 
-pub fn history(watched: &[Watched], everybody: &[Person], person: &str, limit: u32, now: i64) -> String {
+pub fn history(watched: &[Watched], everybody: &[Person], person: &str, reports: &str, limit: u32, now: i64) -> String {
     let mut out = String::from("<h1>Historik</h1><div class=\"chips\">");
     let mut chip = |id: &str, name: &str| {
         let here = if id == person { " aria-current=\"true\"" } else { "" };
@@ -339,6 +350,7 @@ pub fn history(watched: &[Watched], everybody: &[Person], person: &str, limit: u
     chip("", "Alle");
     everybody.iter().for_each(|p| chip(&p.id, &p.name));
     out += "</div>";
+    out += reports;
     if watched.is_empty() {
         return out + "<section><p>Der er ikke set noget endnu.</p></section>";
     }
@@ -372,6 +384,39 @@ pub fn history(watched: &[Watched], everybody: &[Person], person: &str, limit: u
             write!(out, "<a class=\"btn quiet\" href=\"/admin/historik?person={}&amp;antal={}\">Vis flere</a>", esc(person), limit + 150);
     }
     out
+}
+
+/// Each report with the time its upload is hidden until, if it still is.
+pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String {
+    if all.is_empty() {
+        return String::new();
+    }
+    let rows = all.iter().fold(String::new(), |rows, (p, hidden)| {
+        let which =
+            format!("<input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"release\" value=\"{}\">", esc(&p.id), esc(&p.release_name));
+        let message = if p.message.is_empty() { String::new() } else { format!("<p>“{}”</p>", esc(&p.message)) };
+        let (state, again, stays) = match hidden {
+            Some(until) => (
+                format!("Udgaven er skjult for denne titel til {}.", day(*until, now)),
+                format!("<form method=\"post\" action=\"/admin/problem/vis\">{which}<button class=\"btn quiet\">Vis udgaven igen</button></form>"),
+                " Udgaven bliver ved med at være skjult.",
+            ),
+            None => ("Udgaven er ikke skjult.".into(), String::new(), ""),
+        };
+        rows + &format!(
+            "<li><div><strong>{}</strong> · {}<p>{} · {}</p>{message}<p class=\"small\">{state}</p><details><summary>Mere</summary>\
+             <p class=\"tech\">{}<br>{}</p></details>{again}{}</div></li>",
+            esc(&p.title),
+            esc(&p.person),
+            esc(&p.category),
+            when(p.at, now),
+            esc(&p.release_name),
+            esc(&p.indexer),
+            ask("Fjern", &format!("Fjern meldingen fra listen?{stays}"), "Ja, fjern", "/admin/problem/fjern", &which)
+        )
+    });
+    let open = if open { " open" } else { "" };
+    format!("<details class=\"card\"{open}><summary>Meldte problemer ({})</summary><ul class=\"rows\">{rows}</ul></details>", all.len())
 }
 
 pub fn indexers(all: &[Indexer], now: i64) -> String {

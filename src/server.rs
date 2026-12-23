@@ -74,8 +74,13 @@ async fn person_page(
             let (id, extra) =
                 if extra.is_empty() { (id.trim_end_matches(".json"), "") } else { (*id, joined.strip_suffix(".json").unwrap_or(&joined)) };
             match catalog::serve::catalog(&app, &viewer, kind, id, extra).await {
-                Some(value) => json_answer(value, if id == catalog::serve::WATCHLIST { 0 } else { 300 }),
-                None => not_found(),
+                Ok(Some(value)) => json_answer(value, if id == catalog::serve::WATCHLIST { 0 } else { 300 }),
+                Ok(None) => not_found(),
+                // An empty row, but only for this once.
+                Err(error) => {
+                    tracing::warn!("row {id}: {error:#}");
+                    json_answer(json!({ "metas": [] }), 0)
+                }
             }
         }
         ["meta", kind, id] => match meta::page::page(&app, &viewer, kind, id.trim_end_matches(".json")).await {
