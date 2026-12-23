@@ -1,0 +1,5 @@
+{
+  "parse": {
+    "wikitext": "Intro\n==Scheduled events==\n{| id=\"Scheduled events\" class=\"sortable wikitable\"\n! scope=\"col\" | Event\n! scope=\"col\" | Date\n|-\n|[[UFC 335|UFC 335: Oliveira vs. Lopes]]\n|{{dts|2027|Jan|9}}\n|[[T-Mobile Arena]]\n|-\n|[[UFC Fight Night: Adesanya vs. Magomedov]]\n|{{dts|2026|Nov|28}}\n|[[Climate Pledge Arena]]\n|}\n\n==Past events==\n{{sticky header}}\n{| id=\"Past events\" class=\"sticky-header sortable wikitable\"\n! scope=\"col\" | #\n! scope=\"col\" | Event\n|-\n|799\n|[[UFC Fight Night: Procházka vs. Stirling]]\n|{{dts|2026|Nov|21}}\n|[[Ali Bin Hamad al-Attiyah Arena]]\n|<ref>{{Cite web|title=UFC Fight Night 294 post-event facts}}</ref>\n|-\n|334\n|[[UFC 334|UFC 334: Gane vs. Hokit]]\n|{{dts|2026|11|14}}\n|[[Madison Square Garden]]\n|-\n|777\n|[[UFC Freedom 250]]\n|{{dts|2026|Jun|14}}\n|-\n|336\n|[[UFC 336: Bad Date]]\n|{{dts|2026|Feb|30}}\n|-\n|No date\n|[[UFC 337: Missing Date]]\n|-\n| colspan=\"2\" |Broken row\n|-\n|758\n|[[UFC on ESPN: Royval vs. Kape]]\n|{{dts|2025|Dec|13}}\n|}\n"
+  }
+}

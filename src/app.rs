@@ -44,7 +44,7 @@ impl Default for Hosts {
             cinemeta: "https://v3-cinemeta.strem.io".into(),
             mdblist: "https://api.mdblist.com".into(),
             wikipedia: "https://en.wikipedia.org".into(),
-            sportsdb: "https://www.thesportsdb.com/api/v1/json/3".into(),
+            sportsdb: "https://www.thesportsdb.com/api/v1/json/123".into(),
         }
     }
 }

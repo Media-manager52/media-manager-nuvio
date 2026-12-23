@@ -48,8 +48,8 @@ pub async fn page(app: &App, viewer: &Viewer, kind: &str, id: &str) -> Result<Op
     title_page(app, kind, id, catalog::data::lookup(app, profile, kind, id).as_ref()).await
 }
 
-/// The search row: `kind` and what the person typed.
-pub async fn search(app: &App, viewer: &Viewer, kind: &str, text: &str) -> Vec<Value> {
+/// The search row: `kind` and what the person typed. An error: a service is down.
+pub async fn search(app: &App, viewer: &Viewer, kind: &str, text: &str) -> Result<Vec<Value>> {
     find::search(app, viewer, kind, text).await
 }
 

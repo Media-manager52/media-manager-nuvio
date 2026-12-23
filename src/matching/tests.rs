@@ -340,6 +340,7 @@ fn wrestling_events() {
         ("wwe:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.05.23.YT.WEB.H264-RBB", true),
         ("wwe:2026-05-23", &main_event, "WWE Saturday Nights Main Event 2026 05 24 1080p WEB", true),
         ("wwe:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.07.18.WEB.H264-RBB", false),
+        ("wwe:2026-05-23-2", &main_event, "WWE.Saturday.Nights.Main.Event.2026.07.18.WEB.H264-RBB", false),
     ] {
         assert_eq!(matches(&movie(id), title, &upload(name), &NameFacts::default()), want, "{name}");
     }
@@ -432,6 +433,14 @@ fn boxing_by_fighters() {
         ("Canelo.Alvarez.Mbilli.Highlights.2026.1080p", false),
     ] {
         assert_eq!(matches(&movie("boxing:2026-10-31"), &fight, &upload(name), &NameFacts::default()), want, "{name}");
+    }
+    let numbered = Title { aired_at: Some("2026-10-31T12:00:00Z".into()), ..fight.clone() };
+    for (name, want) in [
+        ("Boxing.2026.10.31.Canelo.Alvarez.vs.Christian.Mbilli.1080p.WEB.h264-VERUM", true),
+        ("Boxing.2026.05.02.Canelo.Alvarez.vs.Christian.Mbilli.720p.WEB.h264-VERUM", false),
+    ] {
+        assert_eq!(matches(&movie("boxing:3002"), &numbered, &upload(name), &NameFacts::default()), want, "{name}");
+        assert!(!matches(&movie("boxing:3002"), &fight, &upload(name), &NameFacts::default()), "no known day: {name}");
     }
     let court = upload("Divorce.Court.S20E01.Alvarez.vs.Mbilli.1080p.HULU.WEB-DL.AAC2.0.H.264-QOQ");
     assert!(!matches(&movie("boxing:2026-10-31"), &fight, &court, &numbers(&[20], &[1])));

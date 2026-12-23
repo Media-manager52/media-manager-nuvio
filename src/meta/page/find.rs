@@ -7,7 +7,7 @@ use futures::future::join_all;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::{PATIENCE, is_imdb, list, picture, put, section, text, tmdb, tmdb_only::date_field, within, word, year};
+use super::{PATIENCE, is_imdb, list, not_found, picture, put, section, text, tmdb, tmdb_only::date_field, within, word, year};
 use crate::{
     app::App,
     catalog::data::{self, Snapshot},
@@ -20,38 +20,43 @@ const QUARTER: i64 = 15 * 60;
 /// A page mixes films, series and people, so one page can hold few films.
 const PAGES: u64 = 3;
 
-/// The search row: `kind` and what the person typed, best match first.
-pub async fn search(app: &App, viewer: &Viewer, kind: &str, typed: &str) -> Vec<Value> {
+/// The search row: `kind` and what the person typed, best match first. An
+/// error when a service is down, so nobody knows whether the title exists.
+pub async fn search(app: &App, viewer: &Viewer, kind: &str, typed: &str) -> Result<Vec<Value>> {
     let kind = match kind {
         "movie" => Kind::Movie,
         "series" => Kind::Series,
-        _ => return Vec::new(),
+        _ => return Ok(Vec::new()),
     };
     let typed = typed.trim();
     if typed.is_empty() || typed.len() > 120 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut hits = within(PATIENCE, ask(app, kind, typed)).await.unwrap_or_else(|error| {
-        tracing::warn!("search row: TMDB: {error:#}");
-        Vec::new()
-    });
-    if let Some(imdb) = imdb_in(typed).filter(|_| hits.is_empty()) {
-        // A new IMDb title that TMDB has not linked yet.
-        if let Ok(answer) = cinemeta::meta(app, kind, &imdb).await {
-            hits.extend(from_cinemeta(kind, &imdb, &answer));
-        }
-    }
+    let found = within(PATIENCE, ask(app, kind, typed)).await;
+    let hits = match imdb_in(typed).filter(|_| !found.as_ref().is_ok_and(|hits| !hits.is_empty())) {
+        // A new IMDb title that TMDB has not linked yet, or TMDB is down.
+        Some(imdb) => match cinemeta::meta(app, kind, &imdb).await {
+            Ok(meta) => from_cinemeta(kind, &imdb, &meta).into_iter().collect(),
+            Err(error) if not_found(&error) => found?,
+            Err(error) => return Err(error),
+        },
+        None => found?,
+    };
     let profile = viewer.person.profile;
     if profile == Profile::Main {
-        return hits;
+        return Ok(hits);
     }
     let may_open = |id: &str| people::may_open(app, profile, &Target { kind, id: id.into(), season: 0, episode: 0 });
-    for_children(hits, kind, &data::current(app, profile), may_open)
+    Ok(for_children(hits, kind, &data::current(app, profile), may_open))
 }
 
 async fn ask(app: &App, kind: Kind, typed: &str) -> Result<Vec<Value>> {
     if let Some(imdb) = imdb_in(typed) {
-        let found = tmdb::get(app, &format!("/find/{imdb}"), &[("external_source", "imdb_id"), ("language", "da-DK")], QUARTER).await?;
+        let found = tmdb::get(app, &format!("/find/{imdb}"), &[("external_source", "imdb_id"), ("language", "da-DK")], QUARTER).await;
+        let found = match found {
+            Err(error) if not_found(&error) => return Ok(Vec::new()),
+            found => found?,
+        };
         return Ok(hits(kind, &found[format!("{}_results", section(kind))], Some(&imdb)));
     }
     if let Some((title, year)) = split_year(typed) {
