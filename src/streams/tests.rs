@@ -55,11 +55,6 @@ fn avoid(app: &App, upload: &str, title: &str, name: &str, until: i64) {
     app.db.with(|c| c.execute("INSERT INTO avoid VALUES(?1,?2,?3,'dead',?4)", (upload, title, name, until))).unwrap();
 }
 
-fn four_at_a_time(mut all: Vec<Candidate>) -> Vec<Candidate> {
-    all.truncate(4);
-    all
-}
-
 #[test]
 fn a_ready_file_stands_for_the_same_upload_and_keeps_the_others() {
     let mut twice = upload("B", "film.1999.1080p-g");
@@ -73,15 +68,49 @@ fn a_ready_file_stands_for_the_same_upload_and_keeps_the_others() {
 #[test]
 fn shows_what_was_ranked_and_keeps_the_rest_behind_it() {
     let all: Vec<_> = (0..30).map(|n| upload("A", &format!("{n:02}"))).collect();
-    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), all, four_at_a_time);
+    let four = |mut all: Vec<Candidate>| {
+        let rest = all.split_off(4);
+        Ranking { shown: all, rest }
+    };
+    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), all, four);
     assert_eq!((list.shown, list.choices.len()), (4, KEPT));
     for (at, choice) in list.choices.iter().enumerate() {
         assert_eq!((choice.rank as usize, choice.candidate.release.name.as_str()), (at + 1, format!("{at:02}").as_str()));
         assert_eq!(choice.list_id, list.choices[0].list_id);
     }
-    // What the ranking refuses is not shown.
-    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), vec![upload("A", "x")], |_| Vec::new());
+    // What the ranking refuses is not offered at all.
+    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), vec![upload("A", "x")], |_| Ranking::default());
     assert!(list.choices.is_empty() && list.shown == 0);
+}
+
+/// The real ranking and cards, from candidates to what the TV gets and back.
+#[test]
+fn every_card_plays_the_choice_it_describes() {
+    let (_folder, app) = app(|_| {});
+    let mut viewer = viewer(Profile::Main, None);
+    viewer.base_url = "https://addon.test/token".into();
+    let mut heavy = upload("B", "Film.1999.2160p.WEB-DL-H");
+    (heavy.facts.resolution, heavy.release.size) = (Resolution::P2160, 20 << 30);
+    let mut dub = upload("B", "Film.1999.German.1080p-D");
+    (dub.facts.audio, dub.release.size) = (vec!["de".into()], 9 << 30);
+    // Posted twice: one card, but both can play.
+    let (mut plain, mut twin) = (upload("B", "Film.1999.1080p-P"), upload("C", "Film.1999.1080p-P@X"));
+    (plain.release.size, twin.release.size) = (8 << 30, 8 << 30);
+    let title = Title { name: "Film".into(), original_language: Some("en".into()), ..Default::default() };
+    let list =
+        arrange(&movie(), &title, &mut Ids::default(), vec![dub, twin, plain, heavy], |c| cards::rank_all(&viewer, &movie(), &title, c));
+    assert!(choices::save(&app, &list.choices, true));
+    let cards = render(&viewer, &movie(), &list);
+    assert_eq!((cards.len(), list.choices.len()), (3, 4));
+    for (card, shown) in cards.iter().zip(&list.choices) {
+        let id = card.url.strip_prefix("https://addon.test/token/usenet/").unwrap();
+        assert_eq!(choice(&app, id).unwrap().candidate, shown.candidate);
+    }
+    let names = |list: &[Choice]| list.iter().map(|c| c.candidate.release.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&list.choices)[0], "Film.1999.2160p.WEB-DL-H");
+    // The German copy is on the list, but never plays by itself.
+    let next = names(&alternatives(&app, &list.choices[0]));
+    assert!(next.len() == 2 && next.iter().all(|n| n.contains("-P")), "{next:?}");
 }
 
 #[test]
@@ -101,15 +130,6 @@ fn an_upload_keeps_its_id_within_a_list() {
     let mut another = [upload("A", "Film")];
     Ids::default().assign(&mut another);
     assert_ne!(another[0].id, first[0].id);
-}
-
-#[test]
-fn the_first_card_says_so_once() {
-    let mut cards = vec![Card { name: "4K".into(), ..Default::default() }, Card { name: "1080p".into(), ..Default::default() }];
-    mark_first(&mut cards);
-    mark_first(&mut cards);
-    assert_eq!((cards[0].name.as_str(), cards[1].name.as_str()), ("▶ Førstevalg · 4K", "1080p"));
-    mark_first(&mut []);
 }
 
 #[test]
@@ -340,6 +360,25 @@ fn only_an_equal_copy_replaces_a_choice() {
             &|c| measured(c, Measured { width: 1920, dolby_vision: Some(8), subtitles: words(&["da"]), ..Default::default() }),
             true,
         ),
+        ("a cinema recording", &nothing, &|c| c.candidate.facts.cam = true, false),
+        (
+            "an empty measurement",
+            &danish,
+            &|c| {
+                danish(c);
+                measured(c, Measured::default())
+            },
+            true,
+        ),
+        (
+            "the indexer lists another speech than the name",
+            &danish,
+            &|c| {
+                danish(c);
+                c.candidate.release.audio = words(&["en"])
+            },
+            false,
+        ),
         ("3D", &nothing, &|c| c.candidate.facts.three_d = true, false),
         ("a German dub", &nothing, &|c| c.candidate.facts.audio = words(&["de"]), false),
         (
@@ -436,7 +475,8 @@ fn prepares_the_most_useful_unknown_upload() {
         (true, vec![plain("a"), read("gone", &["da"], false)], Some("gone")),
         (false, vec![], None),
     ] {
-        let got = rules::worth_preparing(children, &list).map(|c| c.candidate.id.as_str());
+        let got = rules::worth_preparing(&viewer(if children { Profile::Kids } else { Profile::Main }, None), &list)
+            .map(|c| c.candidate.id.as_str());
         assert_eq!(got, want, "children {children}: {:?}", ids(&list));
     }
 }

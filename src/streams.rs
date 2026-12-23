@@ -19,7 +19,8 @@ use searches::{Ids, Search, Searches};
 use crate::{
     altmount,
     app::App,
-    cards, library, measure, meta,
+    cards::{self, Ranking},
+    library, measure, meta,
     model::{Candidate, Card, Target, Title, Viewer},
     names, people,
     playback::live,
@@ -93,10 +94,13 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
         None => full.await.ok(),
         Some((ready, delay)) => full_or_early(full, started + delay, early_list(app, viewer, target, &search, ready)).await,
     };
-    let list = list.unwrap_or_default();
-    let mut cards: Vec<Card> = list.choices[..list.shown].iter().map(|c| cards::card(viewer, target, &c.title, &c.candidate)).collect();
-    mark_first(&mut cards);
-    cards
+    render(viewer, target, &list.unwrap_or_default())
+}
+
+fn render(viewer: &Viewer, target: &Target, list: &List) -> Vec<Card> {
+    let Some(first) = list.choices.first() else { return Vec::new() };
+    let shown: Vec<Candidate> = list.choices[..list.shown].iter().map(|c| c.candidate.clone()).collect();
+    cards::cards(viewer, target, &first.title, &shown)
 }
 
 /// Players show no errors, so the reason is a card that plays a short video.
@@ -106,14 +110,6 @@ fn refusal_card(viewer: &Viewer, text: String) -> Card {
         title: text,
         url: format!("{}/besked", viewer.base_url),
         hints: serde_json::json!({ "notWebReady": false }),
-    }
-}
-
-/// Only the place in the finished list decides which card is the first choice.
-fn mark_first(cards: &mut [Card]) {
-    const FIRST: &str = "▶ Førstevalg";
-    if let Some(card) = cards.first_mut().filter(|c| !c.name.contains(FIRST)) {
-        card.name = if card.name.is_empty() { FIRST.into() } else { format!("{FIRST} · {}", card.name) };
     }
 }
 
@@ -131,7 +127,7 @@ async fn full_or_early<T>(mut full: JoinHandle<T>, until: Instant, early: impl F
 async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, ready: Vec<Candidate>) -> Option<List> {
     let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
     let title = title.map_or_else(|| named_after(&ready), |t| (*t).clone());
-    let list = search.with_ids(viewer, |ids| arrange(target, &title, ids, ready, |c| cards::rank(viewer, target, &title, c)));
+    let list = search.with_ids(viewer, |ids| arrange(target, &title, ids, ready, |c| cards::rank_all(viewer, target, &title, c)));
     // The full list may have been saved this moment; it knows the order better.
     (list.shown > 0 && choices::save(app, &list.choices, false)).then_some(list)
 }
@@ -140,7 +136,7 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
     let found = search.found().await;
     let title = search.title().await.map_or_else(|| named_after(&local), |t| (*t).clone());
     let all = combine(&app, &target, local, found.as_deref());
-    let list = search.with_ids(&viewer, |ids| arrange(&target, &title, ids, all, |c| cards::rank(&viewer, &target, &title, c)));
+    let list = search.with_ids(&viewer, |ids| arrange(&target, &title, ids, all, |c| cards::rank_all(&viewer, &target, &title, c)));
     if !choices::save(&app, &list.choices, true) {
         // Its addresses would not play.
         return List::default();
@@ -148,7 +144,7 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
     // A list that misses a slow indexer can miss the Danish upload: preparing
     // its first card could be the wrong file.
     if found.is_some_and(|f| f.complete) {
-        ahead::prepare(&app, &viewer, &target, &list.choices);
+        ahead::prepare(&app, &viewer, &list.choices);
     }
     list
 }
@@ -182,7 +178,7 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
         Err(_) => (named_after(&local), None),
     };
     let all = combine(app, target, local, found.as_deref());
-    let rank = |c| cards::rank(viewer, target, &title, c);
+    let rank = |c| cards::rank_all(viewer, target, &title, c);
     let list = match &shared {
         Some(search) => search.with_ids(viewer, |ids| arrange(target, &title, ids, all, rank)),
         None => arrange(target, &title, &mut Ids::default(), all, rank),
@@ -256,29 +252,18 @@ fn merge(mut local: Vec<Candidate>, found: Vec<Candidate>, key: impl Fn(&str) ->
     local
 }
 
-/// Ranks for the TV, then ranks what was left out as the last ways to play.
+/// What the TV shows, and behind it what can still play when none of that can.
 fn arrange(
     target: &Target,
     title: &Title,
     ids: &mut Ids,
-    mut rest: Vec<Candidate>,
-    rank: impl Fn(Vec<Candidate>) -> Vec<Candidate>,
+    mut candidates: Vec<Candidate>,
+    rank: impl FnOnce(Vec<Candidate>) -> Ranking,
 ) -> List {
-    ids.assign(&mut rest);
-    let mut list = List::default();
-    while !rest.is_empty() && list.choices.len() < KEPT {
-        let next = rank(rest.clone());
-        if next.is_empty() {
-            break;
-        }
-        rest.retain(|c| next.iter().all(|n| n.id != c.id));
-        for candidate in next {
-            let rank = list.choices.len() as u32 + 1;
-            list.choices.push(Choice { target: target.clone(), title: title.clone(), candidate, list_id: ids.list.clone(), rank });
-        }
-        if list.shown == 0 {
-            list.shown = list.choices.len();
-        }
-    }
-    list
+    ids.assign(&mut candidates);
+    let Ranking { shown, rest } = rank(candidates);
+    let count = shown.len();
+    let choices = shown.into_iter().chain(rest).take(KEPT.max(count)).zip(1..);
+    let choice = |(candidate, rank)| Choice { target: target.clone(), title: title.clone(), candidate, list_id: ids.list.clone(), rank };
+    List { choices: choices.map(choice).collect(), shown: count }
 }

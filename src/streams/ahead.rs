@@ -37,12 +37,12 @@ impl State {
     }
 }
 
-pub fn prepare(app: &App, viewer: &Viewer, target: &Target, choices: &[Choice]) {
+pub fn prepare(app: &App, viewer: &Viewer, choices: &[Choice]) {
     let children = viewer.person.profile.children();
-    let Some(choice) = rules::worth_preparing(children, choices) else { return };
+    let Some(choice) = rules::worth_preparing(viewer, choices) else { return };
     // Busy: skip it rather than work through old lists later.
     let Ok(slot) = SLOTS.try_acquire() else { return };
-    if !app.streams.ahead.claim(children, target, Instant::now()) {
+    if !app.streams.ahead.claim(children, &choice.target, Instant::now()) {
         return;
     }
     let (app, choice) = (app.clone(), choice.clone());

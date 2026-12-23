@@ -1,10 +1,14 @@
 //! What may stand in for what, and what is worth waiting for or measuring. Pure.
+//! It reads a candidate the way `cards` does.
 use std::{cmp::Reverse, sync::LazyLock, time::Duration};
 
 use regex::Regex;
 
 use super::Choice;
-use crate::model::{Candidate, Resolution};
+use crate::{
+    cards,
+    model::{Candidate, Measured, Resolution, Viewer},
+};
 
 fn has(languages: &[String], code: &str) -> bool {
     languages.iter().any(|l| l == code)
@@ -14,23 +18,44 @@ fn measured_danish(c: &Candidate) -> bool {
     c.measured.as_ref().is_some_and(|m| has(&m.audio, "da"))
 }
 
-/// The file decides when it was measured; otherwise the indexer and the name.
+/// A measurement that found nothing does not say Danish is missing.
+fn tracks(c: &Candidate) -> Option<&Measured> {
+    c.measured.as_ref().filter(|m| m.width > 0 || m.unnamed_audio || !m.audio.is_empty() || !m.subtitles.is_empty())
+}
+
+/// The file decides when it was measured, then the indexer, then the name.
 fn danish_speech(c: &Candidate) -> bool {
-    match &c.measured {
-        Some(m) if !m.audio.is_empty() && !m.unnamed_audio => has(&m.audio, "da"),
-        Some(m) => has(&m.audio, "da") || has(&c.release.audio, "da"),
-        None => has(&c.release.audio, "da") || has(&c.facts.audio, "da"),
+    let reported = &c.release.audio;
+    match tracks(c) {
+        // A track that does not say its language: the indexer's word counts.
+        Some(m) if m.unnamed_audio || m.audio.is_empty() => has(&m.audio, "da") || has(reported, "da"),
+        Some(m) => has(&m.audio, "da"),
+        None => has(if reported.is_empty() { &c.facts.audio } else { reported }, "da"),
     }
 }
 
-/// How sure Danish subtitles are: 3 read or reported, 2 a tag in the name,
-/// 1 unknown, 0 somebody looked and did not find them.
+/// How sure Danish subtitles are: 4 read or reported, 3 a tag in the name,
+/// 2 unknown, 1 the name and the indexer disagree, 0 looked for but not there.
 fn danish_subtitles(c: &Candidate) -> u8 {
-    match &c.measured {
-        Some(m) => 3 * u8::from(has(&m.subtitles, "da")),
-        None if has(&c.release.subtitles, "da") => 3,
-        None if has(&c.facts.subtitles, "da") || c.facts.nordic || c.facts.nordic_audio => 2,
-        None => u8::from(c.release.subtitles.is_empty()),
+    let reported = &c.release.subtitles;
+    match tracks(c) {
+        Some(m) => 4 * u8::from(has(&m.subtitles, "da")),
+        None if has(reported, "da") => 4,
+        None if has(&c.facts.subtitles, "da") => {
+            if reported.is_empty() {
+                3
+            } else {
+                1
+            }
+        }
+        None if c.facts.nordic || c.facts.nordic_audio => 3,
+        None => {
+            if reported.is_empty() {
+                2
+            } else {
+                0
+            }
+        }
     }
 }
 
@@ -39,7 +64,11 @@ fn needs_dolby_vision(c: &Candidate) -> bool {
     c.measured.as_ref().is_some_and(|m| m.dolby_vision == Some(5))
 }
 
+/// A cinema recording never counts for what it claims.
 fn picture(c: &Candidate) -> Resolution {
+    if c.facts.cam {
+        return Resolution::Unknown;
+    }
     match &c.measured {
         // Widescreen films are cut in height, old ones in width.
         Some(m) if m.width > 2600 || m.height > 1400 => Resolution::P2160,
@@ -48,25 +77,6 @@ fn picture(c: &Candidate) -> Resolution {
         Some(m) if m.width > 0 => Resolution::Sd,
         _ => c.facts.resolution,
     }
-}
-
-/// 2: 3D, which a normal TV shows as two pictures. 1: only a foreign dub.
-fn last_resort(c: &Candidate, original_language: Option<&str>) -> u8 {
-    if c.facts.three_d {
-        return 2;
-    }
-    let Some(own) = original_language.filter(|l| !l.is_empty()) else { return 0 };
-    if danish_speech(c) || danish_subtitles(c) >= 2 || c.measured.is_none() && c.facts.nordic_audio {
-        return 0;
-    }
-    let spoken: Vec<&String> = match &c.measured {
-        Some(m) if m.unnamed_audio => return 0,
-        Some(m) => m.audio.iter().collect(),
-        None => c.release.audio.iter().chain(&c.facts.audio).collect(),
-    };
-    let norwegian = |l: &str| if matches!(l, "nb" | "nn") { "no".to_string() } else { l.to_string() };
-    let foreign = |l: &&String| l.len() == 2 && *l != "en" && norwegian(l) != norwegian(own);
-    u8::from(!spoken.is_empty() && spoken.iter().all(foreign))
 }
 
 fn several_seasons(c: &Candidate) -> bool {
@@ -93,7 +103,10 @@ fn fight_part(name: &str) -> u8 {
 /// choose themselves.
 pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
     let (a, b) = (&chosen.candidate, &other.candidate);
-    let original = chosen.title.original_language.as_deref();
+    // Dolby Vision has its own rule here: whose TV it is is not known.
+    let mut anybody = Viewer::default();
+    anybody.person.dolby_vision = Some(true);
+    let last_resort = |c: &Choice| cards::last_resort(&anybody, &c.target, &c.title, &c.candidate);
     let limit = picture(a);
     let fits = matches!(limit, Resolution::Unknown | Resolution::P2160) || picture(b) != Resolution::Unknown && picture(b) <= limit;
     chosen.target == other.target
@@ -102,7 +115,7 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
         && (!danish_speech(a) || danish_speech(b))
         && danish_subtitles(b) >= danish_subtitles(a)
         && (needs_dolby_vision(a) || !needs_dolby_vision(b))
-        && last_resort(b, original) <= last_resort(a, original)
+        && (last_resort(chosen) || !last_resort(other))
         && fight_part(&a.release.name) == fight_part(&b.release.name)
         && !several_seasons(b)
 }
@@ -128,10 +141,9 @@ pub fn early_answer(children: bool, local: &[Candidate]) -> Option<(Vec<Candidat
 
 /// The one upload worth preparing and measuring while the person reads the
 /// list. None when something good can start already.
-pub fn worth_preparing(children: bool, choices: &[Choice]) -> Option<&Choice> {
-    let good = |c: &Choice| {
-        !needs_dolby_vision(&c.candidate) && last_resort(&c.candidate, c.title.original_language.as_deref()) == 0 && !c.candidate.facts.cam
-    };
+pub fn worth_preparing<'a>(viewer: &Viewer, choices: &'a [Choice]) -> Option<&'a Choice> {
+    let children = viewer.person.profile.children();
+    let good = |c: &Choice| !c.candidate.facts.cam && !cards::last_resort(viewer, &c.target, &c.title, &c.candidate);
     let covered = |c: &Choice| {
         let file = &c.candidate;
         if children { file.ready.is_some() && measured_danish(file) } else { file.library || file.ready.is_some() && good(c) }
