@@ -101,7 +101,8 @@ fn merge(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Candidate>) {
 }
 
 fn same_file((fa, a): &Entry, (fb, b): &Entry) -> bool {
-    if a.facts.season_pack != b.facts.season_pack || fa.several_seasons != fb.several_seasons || fa.several_episodes != fb.several_episodes {
+    if a.facts.season_pack != b.facts.season_pack || fa.several_seasons != fb.several_seasons || fa.several_episodes != fb.several_episodes
+    {
         return false;
     }
     if a.ready.is_some() && a.ready == b.ready {
