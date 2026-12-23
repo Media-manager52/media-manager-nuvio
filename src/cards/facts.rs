@@ -138,11 +138,8 @@ impl Facts {
             speech_text: speech_text(c, speech),
             subtitles,
             unwanted,
-            inherited: tracks.is_some()
-                && (named.season_pack || several_seasons)
-                && !several_episodes
-                && target.kind == Kind::Series
-                && target.episode != 1,
+            // Only the languages are known: they were read in another episode.
+            inherited: tracks.is_some_and(|m| m.width == 0) && !c.library && target.kind == Kind::Series,
             picture,
             cam: named.cam,
             range: range(c),
@@ -174,10 +171,10 @@ impl Facts {
     }
 }
 
-/// The measurement when it says something about languages. A file whose
-/// tracks could not be read is not a file without Danish.
+/// The measurement when it says something about languages. One that is empty
+/// does not say the file lacks Danish.
 fn tracks(c: &Candidate) -> Option<&Measured> {
-    c.measured.as_ref().filter(|m| m.duration_seconds > 0.0 || !m.audio.is_empty())
+    c.measured.as_ref().filter(|m| m.width > 0 || m.unnamed_audio || !m.audio.is_empty() || !m.subtitles.is_empty())
 }
 
 fn has_danish(languages: &[String]) -> bool {
@@ -187,12 +184,13 @@ fn has_danish(languages: &[String]) -> bool {
 fn speech(title: &Title, c: &Candidate) -> Speech {
     let (reported, named) = (&c.release.audio, &c.facts.audio);
     if let Some(m) = tracks(c) {
-        return match m.audio.iter().any(|l| !language(l).is_empty()) {
-            true if has_danish(&m.audio) => Speech::Measured,
-            true => Speech::Other,
-            // The tracks carry no language: only the indexer's own word counts.
-            false if has_danish(reported) => Speech::Claimed,
-            false => Speech::Unknown,
+        return match m.unnamed_audio || m.audio.iter().all(|l| language(l).is_empty()) {
+            _ if has_danish(&m.audio) => Speech::Measured,
+            false => Speech::Other,
+            // A track does not say its language: then the indexer's own word
+            // still counts, but a name tag does not.
+            true if has_danish(reported) => Speech::Claimed,
+            true => Speech::Unknown,
         };
     }
     let danish = if reported.is_empty() { has_danish(named) } else { has_danish(reported) };
@@ -293,7 +291,7 @@ fn speech_text(c: &Candidate, speech: Speech) -> String {
         }
     }
     let first = names.first().map(|n| capital(n)).unwrap_or_default();
-    match names.len() {
+    let text = match names.len() {
         0 if more.several => "Flere sprog".into(),
         0 if more.dual => "To sprog".into(),
         0 => String::new(),
@@ -302,7 +300,9 @@ fn speech_text(c: &Candidate, speech: Speech) -> String {
         1 => format!("{first} tale"),
         2 => format!("{first} og {} tale", names[1]),
         n => format!("{first} tale (+{} sprog)", n - 1),
-    }
+    };
+    // One more track, which does not say what it speaks.
+    if matches!(names.len(), 1 | 2) && measured.is_some_and(|m| m.unnamed_audio) { text + " (+ ukendt sprog)" } else { text }
 }
 
 fn capital(word: &str) -> String {
@@ -359,7 +359,8 @@ pub fn picture(c: &Candidate) -> Picture {
 /// Dolby Vision nearly always carries HDR10 too, so only the best is named.
 fn range(c: &Candidate) -> &'static str {
     let (dv, plus, hdr, hlg) = match seen(c) {
-        Some(m) => (m.dolby_vision.is_some(), m.hdr10_plus, m.hdr10, m.hlg),
+        // HDR10+ is easily missed when measuring, so there the name still counts.
+        Some(m) => (m.dolby_vision.is_some(), m.hdr10_plus || m.hdr10 && c.facts.hdr10_plus, m.hdr10, m.hlg),
         None => (c.facts.dolby_vision, c.facts.hdr10_plus, c.facts.hdr10, c.facts.hlg),
     };
     match () {
@@ -389,8 +390,13 @@ fn source_rank(source: &str) -> u8 {
 fn sound(c: &Candidate) -> (String, u8) {
     let name = c.release.name.to_lowercase();
     let measured = c.measured.as_ref();
-    let format = measured.and_then(|m| m.audio_format.as_deref()).or(c.facts.audio_format.as_deref()).unwrap_or("");
-    let format = format.to_lowercase().replace(['-', '.', '_', ' '], "");
+    let plain = |format: Option<&str>| format.unwrap_or("").to_lowercase().replace(['-', '.', '_', ' '], "");
+    let (read, named) = (plain(measured.and_then(|m| m.audio_format.as_deref())), plain(c.facts.audio_format.as_deref()));
+    // The file's codec is only "dts", "eac3" or "truehd"; which kind of DTS, and
+    // whether it carries Atmos, is for the name to say.
+    let same_family = read.is_empty() || read == "dts" && named.starts_with("dts");
+    let may_be_atmos = ["", "eac3", "truehd"].contains(&read.as_str());
+    let format = if same_family { &named } else { &read };
     let is = |words: &[&str]| words.iter().any(|w| format.contains(w));
     let (codec, rank) = match () {
         _ if is(&["truehd"]) => ("Dolby TrueHD", 7),
@@ -407,8 +413,7 @@ fn sound(c: &Candidate) -> (String, u8) {
         _ if is(&["mp3"]) => ("MP3", 0),
         _ => ("", 0),
     };
-    // A file's codec does not tell about Atmos, so the name still may.
-    let (codec, rank) = match is(&["atmos"]) || ATMOS.is_match(&name) {
+    let (codec, rank) = match is(&["atmos"]) || may_be_atmos && (named.contains("atmos") || ATMOS.is_match(&name)) {
         true => ("Dolby Atmos", if rank == 7 { 8 } else { rank.max(6) }),
         false => (codec, rank),
     };

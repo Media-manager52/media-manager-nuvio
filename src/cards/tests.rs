@@ -77,15 +77,19 @@ impl Candidate {
         self.library = true;
         self.ready()
     }
+    /// Only the languages, as from another episode of the pack.
     fn measured(mut self, audio: &[&str], subtitles: &[&str]) -> Self {
-        self.measured =
-            Some(Measured { audio: strings(audio), subtitles: strings(subtitles), duration_seconds: 5400.0, ..Default::default() });
+        self.measured = Some(Measured { audio: strings(audio), subtitles: strings(subtitles), ..Default::default() });
         self
     }
-    fn profile_5(mut self) -> Self {
+    fn read(mut self, change: impl FnOnce(&mut Measured)) -> Self {
         let m = self.measured.get_or_insert_default();
-        (m.width, m.height, m.duration_seconds, m.dolby_vision) = (3840, 2160, 5400.0, Some(5));
+        (m.width, m.height) = (1920, 1080);
+        change(m);
         self
+    }
+    fn profile_5(self) -> Self {
+        self.read(|m| (m.width, m.height, m.dolby_vision) = (3840, 2160, Some(5)))
     }
 }
 
@@ -196,10 +200,18 @@ fn speech_and_sound() {
         let facts = Facts::read(&adult(), &film(), &english(), &copy(name));
         assert_eq!((facts.speech_text.as_str(), facts.sound.as_str()), (speech, sound), "{name}");
     }
-    let mut stereo = copy("Movie").measured(&[], &[]);
-    let m = stereo.measured.as_mut().unwrap();
-    (m.audio_format, m.audio_channels) = (Some("aac".into()), Some(2));
-    assert_eq!(Facts::read(&adult(), &film(), &english(), &stereo).sound, "AAC stereo");
+    // The file's codec decides, but only the name tells which kind of it.
+    for (name, codec, channels, want) in [
+        ("Movie.DTS", "aac", 2, "AAC stereo"),
+        ("Movie.DTS-HD.MA.5.1", "dts", 8, "DTS-HD 7.1"),
+        ("Movie.DTS-HD.MA.5.1", "ac3", 6, "Dolby Digital 5.1"),
+        ("Movie.DDP5.1.Atmos.x", "eac3", 6, "Dolby Atmos 5.1"),
+        ("Movie.Atmos.x", "aac", 6, "AAC 5.1"),
+        ("Movie", "truehd", 8, "Dolby TrueHD 7.1"),
+    ] {
+        let c = copy(name).read(|m| (m.audio_format, m.audio_channels) = (Some(codec.into()), Some(channels)));
+        assert_eq!(Facts::read(&adult(), &film(), &english(), &c).sound, want, "{name} {codec}");
+    }
 }
 
 #[test]
@@ -212,6 +224,18 @@ fn a_measured_file_overrules_its_name() {
     let unnamed = copy("Klaus.2019.GERMAN.1080p").measured(&["und"], &[]);
     assert_eq!(facts(unnamed.clone()).speech_text, "");
     assert_eq!(facts(unnamed.audio(&["da"])).speech, Speech::Claimed);
+    // A track that does not say its language leaves the answer open.
+    let open = |c: Candidate| facts(c.read(|m| m.unnamed_audio = true));
+    let half = open(copy("K.DKDUB.1080p").measured(&["en"], &[]));
+    assert_eq!((half.speech, half.speech_text.as_str()), (Speech::Unknown, "Engelsk tale (+ ukendt sprog)"));
+    assert_eq!(open(copy("K.1080p").measured(&["en"], &[]).audio(&["da"])).speech, Speech::Claimed);
+    assert_eq!(open(copy("K.1080p").measured(&["da"], &[])).speech, Speech::Measured);
+    assert_eq!(open(copy("K.GERMAN.1080p").measured(&["de"], &[])).unwanted, facts::Unwanted::No);
+    // HDR10+ can be missed in the file; HDR on an SDR file is a wrong name.
+    let hdr = copy("Film.2160p.HDR10Plus.x");
+    assert_eq!(facts(hdr.clone().read(|m| m.hdr10 = true)).range, "HDR10+");
+    assert_eq!(facts(hdr.clone().read(|_| ())).range, "");
+    assert_eq!(facts(hdr.measured(&["en"], &[])).range, "HDR10+");
     // A 2160p name on a 1080p file, also widescreen.
     for (width, height, want) in [(1920, 800, "1080p"), (3840, 1600, "4K"), (1280, 534, "720p"), (720, 576, "576p")] {
         let mut c = copy("Film.2160p").measured(&["en"], &[]);
@@ -257,10 +281,7 @@ fn danish_comes_before_resolution_and_resolution_before_source() {
         ),
         (vec![copy("M.1080p.BluRay-A").subs(da), copy("M.2160p.WEB-DL-B").subs(da)], "B A"),
         // Known to lack Danish: below unknown, ahead of nothing but a lower resolution.
-        (
-            vec![copy("M.2160p.REMUX-A").subs(&["en"]), copy("M.2160p.WEB-DL-B"), copy("M.1080p.BluRay-C")],
-            "B A C",
-        ),
+        (vec![copy("M.2160p.REMUX-A").subs(&["en"]), copy("M.2160p.WEB-DL-B"), copy("M.1080p.BluRay-C")], "B A C"),
         // Danish text does not lift a poor picture above a good one.
         (vec![copy("M.480p.WEB-A").subs(da), copy("M.1080p.WEB-DL-B"), copy("M.720p.WEB-DL-C").subs(da)], "C B A"),
         (vec![copy("M.2160p.CAM.x-A"), copy("M.720p.WEB-DL-B")], "B A"),
@@ -314,10 +335,16 @@ fn children_get_danish_speech_first_and_never_guess() {
 
     for (c, number, name, body) in [
         (copy("K.1080p.WEB"), 1, "1080p", "Ukendt sprog\nStreamingtjeneste"),
-        (copy("K.1080p.WEB").measured(&["en"], &[]), 1, "1080p", "Engelsk tale\nStreamingtjeneste"),
+        (copy("K.1080p.WEB").measured(&["en"], &[]).read(|_| ()), 1, "1080p", "Engelsk tale\nStreamingtjeneste"),
         (copy("K.1080p.DKDUB.WEB"), 1, "🇩🇰 Dansk tale · 1080p", "Streamingtjeneste"),
-        (copy("K.1080p.WEB").measured(&["da"], &[]), 1, "🇩🇰 Dansk tale ✓ · 1080p", "Streamingtjeneste"),
+        (copy("K.1080p.WEB").measured(&["da"], &[]).read(|_| ()), 1, "🇩🇰 Dansk tale ✓ · 1080p", "Streamingtjeneste"),
         // Another episode was measured, so no tick for this one.
+        (
+            copy("K.S01.1080p.WEB").measured(&["da"], &[]).read(|_| ()),
+            2,
+            "🇩🇰 Dansk tale ✓ · 1080p",
+            "Streamingtjeneste · Hele sæsonen i én pakke",
+        ),
         (
             copy("K.S01.1080p.WEB").measured(&["da"], &[]),
             2,
@@ -425,7 +452,7 @@ fn the_persons_own_tv_and_language() {
         copy("M.720p.WEB.AAC-small").gb(2),
         copy("M.720p.CAM.x-cam").gb(1),
         copy("M.480p.WEB.DKDUB-dub").gb(1),
-        copy("M.480p.HDTV-text").subs(&["da"]).gb(1),
+        copy("M.480p.HDTV-text").subs(&["da"]).gb(3),
     ];
     for (device, language, want) in
         [("4k", "", "uhd"), ("hd", "", "hd"), ("mobile", "", "small"), ("", "danish_audio", "dub"), ("4k", "danish_subtitles", "text")]
@@ -463,7 +490,12 @@ fn one_card_per_file() {
     );
     // The other copies stay behind them for when one cannot play.
     assert_eq!(ids(&ranking.rest), ["B.2023.BluRay.1080p.REMUX-Aisha", "B.2023.1080p.BluRay.x264"]);
+    // What was read beats what a name or an indexer claims.
+    let list = [copy("F.1080p.WEB-A").gb(8).subs(&["da"]), copy("F.1080p.WEB-B").gb(8).measured(&["en"], &[]), copy("F.1080p.WEB-C").gb(5)];
+    assert_eq!(letters(&adult(), &film(), &list), "C B");
     for (a, b, cards) in [
+        // A season and an episode are never one file.
+        ("S.S01.1080p.WEB-A", "S.S01E01.1080p.WEB-A", 2),
         ("F.GERMAN.1080p.WEB-A", "F.FRENCH.1080p.WEB-A", 2),
         ("F.GERMAN.1080p.WEB-A", "F.1080p.WEB-B", 2),
         ("F.NORDiC.1080p.WEB-A", "F.1080p.WEB", 1),

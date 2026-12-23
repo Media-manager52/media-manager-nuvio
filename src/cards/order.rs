@@ -20,6 +20,8 @@ pub fn rank(viewer: &Viewer, target: &Target, title: &Title, candidates: Vec<Can
     }
     entries.sort_by_cached_key(|e| Reverse(key(e, target, kids)));
     let (mut entries, same) = merge(entries);
+    // The copy that was kept can say less than the one that gave it its place.
+    entries.sort_by_cached_key(|e| Reverse(key(e, target, kids)));
     if !kids {
         promote(&mut entries, target);
     }
@@ -79,14 +81,16 @@ fn danish_speech(f: &Facts) -> i64 {
 }
 
 /// One card per file: the same file is posted under several names, and only
-/// the overhead of the upload differs. Returns the copies left out.
+/// the overhead of the upload differs. The copy that is here or was read is
+/// kept, else the one with the best Danish. Returns the copies left out.
 fn merge(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Candidate>) {
     let (mut kept, mut same): (Vec<Entry>, Vec<Candidate>) = Default::default();
+    let known = |(_, c): &Entry| (c.library, c.ready.is_some(), c.measured.is_some());
     for mut entry in entries {
         match kept.iter_mut().find(|k| same_file(k, &entry)) {
             None => kept.push(entry),
             Some(old) => {
-                if entry.1.ready.is_some() && old.1.ready.is_none() {
+                if known(&entry) > known(old) {
                     std::mem::swap(old, &mut entry);
                 }
                 same.push(entry.1);
@@ -97,6 +101,9 @@ fn merge(entries: Vec<Entry>) -> (Vec<Entry>, Vec<Candidate>) {
 }
 
 fn same_file((fa, a): &Entry, (fb, b): &Entry) -> bool {
+    if a.facts.season_pack != b.facts.season_pack || fa.several_seasons != fb.several_seasons || fa.several_episodes != fb.several_episodes {
+        return false;
+    }
     if a.ready.is_some() && a.ready == b.ready {
         return true;
     }
@@ -111,7 +118,6 @@ fn same_file((fa, a): &Entry, (fb, b): &Entry) -> bool {
     let (la, lb) = (languages(a), languages(b));
     same_size
         && fa.picture == fb.picture
-        && fa.several_seasons == fb.several_seasons
         && fa.fight_part == fb.fight_part
         && fa.unwanted == fb.unwanted
         && (la.is_empty() || lb.is_empty() || la == lb)
