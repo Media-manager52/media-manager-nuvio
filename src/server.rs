@@ -83,7 +83,17 @@ async fn person_page(
             Some(_) => json_answer(json!({ "streams": [] }), 0),
             None => not_found(),
         },
-        ["collections.json"] | ["nuvio-collections.json"] => json_answer(catalog::collections::collections(&app, &viewer).await, 300),
+        [file @ ("collections.json" | "nuvio-collections.json")] => match catalog::collections::collections(&app, &viewer).await {
+            Some(value) => {
+                let mut answer = json_answer(value, 0);
+                if *file == "nuvio-collections.json" {
+                    let name = HeaderValue::from_static("attachment; filename=\"nuvio-collections.json\"");
+                    answer.headers_mut().insert(header::CONTENT_DISPOSITION, name);
+                }
+                answer
+            }
+            None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        },
         ["art", file] => catalog::collections::art(&app, file).await,
         ["usenet", id] => playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await,
         _ => not_found(),
@@ -99,6 +109,10 @@ pub fn router(app: App) -> Router {
         .route("/healthz", get(|| async { "ok\n" }))
         .merge(web::owner::routes())
         .merge(web::min_side::routes())
+        .route(
+            "/assets/{*path}",
+            get(|State(app): State<App>, Path(path): Path<String>| async move { catalog::collections::asset(&app, &path) }),
+        )
         .route("/{token}/{*rest}", get(person_page))
         .with_state(app)
 }
