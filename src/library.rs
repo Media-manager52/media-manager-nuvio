@@ -84,7 +84,7 @@ mod tests {
         let file = &found[1];
         assert_eq!(file.measured.as_ref().unwrap().audio, ["da"]);
         assert_eq!((file.ready.as_deref(), file.library, file.release.size), (Some("/movies/a.mkv"), true, 10));
-        assert_eq!((file.facts.title.as_str(), measure::upload_key(&file.release).as_str()), ("film.2020.1080p", "library|a"));
+        assert_eq!((file.facts.title.as_str(), file.release.upload_key().as_str()), ("film.2020.1080p", "library|a"));
         assert_eq!(uuid::Uuid::parse_str(&file.id).unwrap().get_version_num(), 4);
         assert_ne!(find_with(&app, &film, parse)[1].id, file.id);
 

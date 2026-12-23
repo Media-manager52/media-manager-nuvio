@@ -55,11 +55,6 @@ impl std::fmt::Display for Unplayable {
 }
 impl std::error::Error for Unplayable {}
 
-/// Names one exact upload in the tables `measured`, `prepared` and `avoid`.
-pub fn upload_key(release: &Release) -> String {
-    format!("{}|{}", release.indexer, release.guid)
-}
-
 /// The file inside the upload: `S01E02`, or empty for a film.
 fn part(target: &Target) -> String {
     match target.kind {
@@ -158,7 +153,7 @@ fn save(app: &App, target: &Target, release: &Release, measured: &Measured) -> R
         c.execute(
             "INSERT INTO measured(upload,part,name,size,media,measured_at) VALUES(?1,?2,?3,?4,?5,?6)
              ON CONFLICT(upload,part) DO UPDATE SET name=excluded.name, size=excluded.size, media=excluded.media, measured_at=excluded.measured_at",
-            params![upload_key(release), part(target), release.name, release.size as i64, media, now()],
+            params![release.upload_key(), part(target), release.name, release.size as i64, media, now()],
         )
     })?;
     Ok(())
@@ -182,7 +177,7 @@ fn recent(app: &App, target: &Target, release: &Release) -> Result<Option<Measur
         c.query_row(
             "SELECT part, media FROM measured WHERE upload=?1 AND measured_at>?2 AND (part=?3 OR substr(part,1,length(?4))=?4)
              ORDER BY part=?3 DESC, part LIMIT 1",
-            params![upload_key(release), now() - TRUST, part, season_prefix(target)],
+            params![release.upload_key(), now() - TRUST, part, season_prefix(target)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -208,7 +203,7 @@ pub fn apply(app: &App, target: &Target, candidates: &mut [Candidate]) {
         for candidate in candidates.iter_mut() {
             let release = &candidate.release;
             let row: Option<(bool, String, String)> = query
-                .query_row(params![upload_key(release), release.name, release.size as i64, part, season], |r| {
+                .query_row(params![release.upload_key(), release.name, release.size as i64, part, season], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
                 })
                 .optional()?;
