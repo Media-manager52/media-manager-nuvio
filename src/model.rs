@@ -112,6 +112,13 @@ pub struct Release {
     pub episode: Option<u16>,
 }
 
+impl Release {
+    /// The one name for this exact upload in the tables `prepared`, `measured` and `avoid`.
+    pub fn upload_key(&self) -> String {
+        format!("{}|{}", self.indexer, self.guid)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Resolution {
     #[default]
