@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::{
     Extension, Router,
     body::{Body, to_bytes},
@@ -98,8 +98,8 @@ pub fn problems(app: &App) -> Result<Vec<Problem>> {
     Ok(app.db.setting(PROBLEMS)?.unwrap_or_default())
 }
 
-/// Form posts per person in the running ten minutes. A refused post does not
-/// count, so tapping again does not make the wait longer.
+/// Form posts per person, 20 in ten minutes from the first one. Tapping again
+/// does not make the wait longer.
 #[derive(Default)]
 struct Limits(Mutex<HashMap<String, (i64, u32)>>);
 
@@ -108,8 +108,8 @@ impl Limits {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         all.retain(|_, (start, _)| now - *start < 600);
         let (_, count) = all.entry(person.into()).or_insert((now, 0));
-        *count += u32::from(*count < 21);
-        *count < 21
+        *count += 1;
+        *count <= 20
     }
 }
 
@@ -216,15 +216,21 @@ fn same_site(headers: &HeaderMap, public_url: &str) -> bool {
     }
 }
 
+/// Changes the saved person, never the one in the `Viewer`: that one can say
+/// Kids only because of the address, and saving it would take Unge away.
 fn save_choices(app: &App, person: &mut Person, form: &HashMap<String, String>) -> Note {
-    let Some(changed) = with_choices(person, form) else {
+    let Some(chosen) = with_choices(person, form) else {
         return note(StatusCode::BAD_REQUEST, "Det valg findes ikke. Prøv igen.");
     };
-    if let Err(error) = people::save(app, &changed) {
+    let saved = people::all(app).and_then(|all| {
+        let before = all.into_iter().find(|p| p.id == person.id).context("the person is gone")?;
+        people::save(app, &with_choices(&before, form).unwrap_or(before))
+    });
+    if let Err(error) = saved {
         tracing::warn!("min side: save choices: {error:#}");
         return note(StatusCode::INTERNAL_SERVER_ERROR, TRY_LATER);
     }
-    *person = changed;
+    *person = chosen;
     note(StatusCode::OK, "Gemt. Det gælder fra næste gang, du vælger noget at se.")
 }
 
@@ -326,7 +332,10 @@ fn send_report(app: &App, person: &Person, form: &HashMap<String, String>, now: 
         return note(StatusCode::BAD_REQUEST, "Vælg hvad der var galt, og prøv igen.");
     };
     // The form only names the playback; what played comes from the history.
-    let Some(watched) = history::recent(app, &person.id, 300).into_iter().find(|w| w.id == text("id")) else {
+    let Some(watched) = history::recent(app, &person.id, 300)
+        .into_iter()
+        .find(|w| w.id == text("id") && watched_target(w).is_some_and(|target| people::may_open(app, person.profile, &target)))
+    else {
         return note(StatusCode::NOT_FOUND, "Den afspilning kunne ikke findes.");
     };
     match report(app, person, &watched, category, text("message"), now) {
@@ -352,15 +361,10 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
         if all.iter().filter(|p| p.person_id == person.id && p.at > now - DAY).count() >= REPORTS_PER_DAY {
             return Ok(note(StatusCode::TOO_MANY_REQUESTS, "Du har sendt mange beskeder i dag. Prøv igen i morgen."));
         }
-        // The same release at another indexer is the same video. A file from
-        // the old library has no upload and cannot be hidden this way.
-        let uploads: Vec<String> = tx
-            .prepare("SELECT upload FROM prepared WHERE name=?1 AND title_id=?2 UNION SELECT upload FROM measured WHERE name=?1")?
-            .query_map([&watched.release_name, &watched.title_id], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let upload = played_upload(&tx, watched)?;
         let media: Vec<String> = tx
-            .prepare("SELECT media FROM measured WHERE name=?1")?
-            .query_map([&watched.release_name], |r| r.get(0))?
+            .prepare("SELECT media FROM measured WHERE upload=?1")?
+            .query_map([&upload], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // The measured file wins over the report: the track is there, but the
         // player chose another one.
@@ -369,8 +373,9 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
             "danish_subtitles" => m.subtitles.iter().any(|l| l == "da"),
             _ => false,
         });
-        let hidden = days > 0 && !has_danish && !uploads.is_empty();
-        for upload in uploads.iter().filter(|_| hidden) {
+        let hide = upload.filter(|_| days > 0 && !has_danish);
+        let hidden = hide.is_some();
+        if let Some(upload) = hide {
             tx.execute(
                 "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO UPDATE SET reason=excluded.reason, until=max(until,excluded.until)",
                 params![upload, watched.title_id, watched.release_name, format!("Meldt af {}: {label}", person.name), now + days * DAY],
@@ -403,6 +408,26 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
         };
         Ok(note(StatusCode::OK, format!("Tak! Din besked om {} er gemt.{more}", watched.title)))
     })
+}
+
+/// The `Release::upload_key` of what played: from the prepared file, else (it
+/// never got that far) from the choices shown. None for a file from the old
+/// library, and without a title, because an empty title in `avoid` means all.
+fn played_upload(c: &rusqlite::Connection, watched: &Watched) -> rusqlite::Result<Option<String>> {
+    if watched.indexer.is_empty() || watched.release_name.is_empty() || watched.title_id.is_empty() {
+        return Ok(None);
+    }
+    c.query_row(
+        "SELECT upload FROM (
+           SELECT 0 AS source, upload, prepared_at AS at FROM prepared WHERE name=?1 AND title_id=?2
+           UNION ALL
+           SELECT 1, candidate->>'$.release.indexer' || '|' || (candidate->>'$.release.guid'), created_at FROM choices
+             WHERE candidate->>'$.release.name'=?1)
+         WHERE substr(upload, 1, length(?3) + 1) = ?3 || '|' ORDER BY source, at DESC LIMIT 1",
+        [&watched.release_name, &watched.title_id, &watched.indexer],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 fn episode(watched: &Watched) -> String {
@@ -517,7 +542,8 @@ fn page(view: &View) -> String {
 
     let unfinished: String =
         view.seen.iter().filter(|w| (1..90).contains(&w.percent)).take(10).map(|w| watched_row(view, w, false)).collect();
-    let resume = if unfinished.is_empty() { unfinished } else { format!("<section><h2>Fortsæt hvor du slap</h2><ul>{unfinished}</ul></section>") };
+    let resume =
+        if unfinished.is_empty() { unfinished } else { format!("<section><h2>Fortsæt hvor du slap</h2><ul>{unfinished}</ul></section>") };
 
     let rows: Vec<String> = view.seen.iter().map(|w| watched_row(view, w, true)).collect();
     let (first, more) = rows.split_at(rows.len().min(8));
