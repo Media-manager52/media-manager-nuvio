@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS measured (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS measured_name ON measured(name);
 -- Uploads not to offer until `until` (Unix seconds): dead, failing or banned.
+-- `upload` is Release::upload_key ("indexer|guid"). Without a `|` the row bans `name` at every indexer.
+-- `title_id` '' means for every title.
 CREATE TABLE IF NOT EXISTS avoid (
   upload TEXT NOT NULL, title_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, reason TEXT NOT NULL,
   until INTEGER NOT NULL, PRIMARY KEY (upload, title_id)
