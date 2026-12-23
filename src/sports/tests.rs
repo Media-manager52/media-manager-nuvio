@@ -156,7 +156,7 @@ fn a_broken_page_keeps_the_last_list() {
 #[test]
 fn ids_and_dates() {
     for (id, ours) in [("ufc:2026-11-21", true), ("boxing:1", true), ("nxt:2026-03-07", true), ("tt0185103", false), ("tmdb:5", false)] {
-        assert_eq!(owns(id), ours, "{id}");
+        assert_eq!(Target { kind: Kind::Movie, id: id.into(), season: 0, episode: 0 }.is_event(), ours, "{id}");
     }
     // Evening in America is already the next day here.
     assert_eq!(american_date(at("2026-11-22T03:00:00Z")), "2026-11-21");
