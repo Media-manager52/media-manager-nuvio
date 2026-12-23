@@ -59,7 +59,8 @@ pub struct Facts {
 
 pub async fn gather(app: &App, started: i64) -> Facts {
     let config = &app.config;
-    let (answer, mount, disk) = tokio::join!(timeout(Duration::from_secs(5), altmount::status(app)), mount_open(&config.altmount.mount), disk(&config.data_dir));
+    let (answer, mount, disk) =
+        tokio::join!(timeout(Duration::from_secs(5), altmount::status(app)), mount_open(&config.altmount.mount), disk(&config.data_dir));
     let version = match answer {
         Ok(Ok(version)) => Some(version),
         Ok(Err(error)) => {
@@ -133,7 +134,9 @@ fn altmount_check(version: Option<&str>) -> Check {
 fn mount_check(open: bool) -> Check {
     let (level, text) = match open {
         true => (Level::Good, "Kan læses."),
-        false => (Level::Bad, "Mappen er tom eller kan ikke læses. Så kan ingen film afspilles. Genstart AltMount og derefter Media Manager."),
+        false => {
+            (Level::Bad, "Mappen er tom eller kan ikke læses. Så kan ingen film afspilles. Genstart AltMount og derefter Media Manager.")
+        }
     };
     Check { level, label: "AltMounts filer", text: text.into() }
 }
@@ -222,7 +225,10 @@ pub fn read_job(job: (&'static str, &'static str, &'static str), time: &str, sav
             "catalog" => {
                 details.extend(report["problems"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).map(String::from));
                 let kept = if details.is_empty() { "" } else { " Noget gik ikke helt efter planen." };
-                (if details.is_empty() { Level::Good } else { Level::Note }, format!("{} rækker med {} titler.{kept}", count("rows"), count("titles")))
+                (
+                    if details.is_empty() { Level::Good } else { Level::Note },
+                    format!("{} rækker med {} titler.{kept}", count("rows"), count("titles")),
+                )
             }
             "measure" => {
                 details.extend(report["stopped_because"].as_str().filter(|s| !s.is_empty()).map(String::from));

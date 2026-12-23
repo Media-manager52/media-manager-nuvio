@@ -80,9 +80,12 @@ async fn admin(
     let read = |text: &[u8]| url::form_urlencoded::parse(text).into_owned().collect::<Form>();
     let mut answer = match method {
         Method::GET | Method::HEAD => show(&app, &door, &headers, &path, &read(uri.query().unwrap_or("").as_bytes())).await,
-        Method::POST if !same_origin(&app, &headers) => {
-            page(StatusCode::FORBIDDEN, "", "Afvist", "<h1>Afvist</h1><p>Knappen blev ikke trykket på denne side. Åbn siden igen, og prøv derfra.</p>")
-        }
+        Method::POST if !same_origin(&app, &headers) => page(
+            StatusCode::FORBIDDEN,
+            "",
+            "Afvist",
+            "<h1>Afvist</h1><p>Knappen blev ikke trykket på denne side. Åbn siden igen, og prøv derfra.</p>",
+        ),
         Method::POST if path == ["login"] => log_in(&app, &door, &address(&headers, peer), &read(&body)),
         Method::POST if !signed_in(&app, &headers) => go("/admin/login"),
         Method::POST => act(&app, &door, &headers, &path, &read(&body)).await,
@@ -224,7 +227,12 @@ fn log_out(app: &App, headers: &HeaderMap) -> Response {
         all.retain(|s| s.hash != hash);
     }
     if let Err(error) = app.db.set_setting(SESSIONS, &all) {
-        return page(StatusCode::INTERNAL_SERVER_ERROR, "", "Fejl", &format!("<h1>Du er stadig logget ind</h1><p>{}</p>", pages::esc(&plain(&error))));
+        return page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "",
+            "Fejl",
+            &format!("<h1>Du er stadig logget ind</h1><p>{}</p>", pages::esc(&plain(&error))),
+        );
     }
     let mut answer = go("/admin/login");
     answer.headers_mut().insert(header::SET_COOKIE, cookie(app, "", 0));
@@ -238,7 +246,12 @@ async fn show(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], query:
         // A strict cookie stays home when the owner comes from a link on another
         // site. Loading the page once more from here brings it along.
         if headers.get("sec-fetch-site").is_some_and(|s| s == "cross-site" || s == "same-site") {
-            return page(StatusCode::OK, "", "Åbner", "<meta http-equiv=\"refresh\" content=\"0;url=/admin\"><p><a href=\"/admin\">Åbn siden</a></p>");
+            return page(
+                StatusCode::OK,
+                "",
+                "Åbner",
+                "<meta http-equiv=\"refresh\" content=\"0;url=/admin\"><p><a href=\"/admin\">Åbn siden</a></p>",
+            );
         }
         return if path == ["login"] { page(StatusCode::OK, "", "Log ind", &pages::login("")) } else { go("/admin/login") };
     }
@@ -289,7 +302,9 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
     let (done, back): (Result<String>, &[&str]) = match path {
         ["logout"] => return log_out(app, headers),
         ["stop"] => (Ok(if live::stop(app, field("key")) { "/admin?ok=stoppet" } else { "/admin?ok=slut" }.into()), &[]),
-        ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => (ask_for_job(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"]),
+        ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
+            (ask_for_job(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
+        }
         ["personer"] => (add(app, form).map(|p| format!("/admin/personer/{}?ok=oprettet", p.id)), &["personer"]),
         ["personer", id] => (save(app, id, form).map(|()| format!("/admin/personer/{id}?ok=gemt")), path),
         ["personer", id, "ny-adresse"] => (people::new_token(app, id).map(|_| format!("/admin/personer/{id}?ok=adresse")), &path[..2]),
@@ -315,7 +330,11 @@ fn add(app: &App, form: &Form) -> Result<Person> {
     let profile = profile(get("profile")).context("Vælg en profil.")?;
     let expires_at = match get("guest") {
         "" => None,
-        hours => Some(now() + hours.parse::<u32>().ok().filter(|h| (1..=8760).contains(h)).context("Vælg, hvor længe gæstepasset gælder.")? as i64 * 3600),
+        hours => Some(
+            now()
+                + hours.parse::<u32>().ok().filter(|h| (1..=8760).contains(h)).context("Vælg, hvor længe gæstepasset gælder.")? as i64
+                    * 3600,
+        ),
     };
     people::add(app, get("name"), profile, expires_at)
 }
