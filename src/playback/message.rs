@@ -35,7 +35,7 @@ pub async fn answer(app: &App, text: &str, headers: &HeaderMap) -> Response {
         }
     };
     let mut answer = match clip.asked(headers) {
-        Ok(part) => clip.send(reads, part, |_| {}, std::future::pending()).await,
+        Ok(part) => clip.send(reads, part, |_, _| {}, std::future::pending()).await,
         Err(answer) => answer,
     };
     // The same address plays the film a moment later.

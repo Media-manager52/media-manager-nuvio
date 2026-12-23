@@ -18,7 +18,7 @@ async fn ask(path: &std::path::Path, headers: &[(header::HeaderName, &'static st
     let video = open(&reads, true, move || Some(path)).await.unwrap();
     let headers = headers.iter().map(|(n, v)| (n.clone(), HeaderValue::from_static(v))).collect();
     let answer = match video.asked(&headers) {
-        Ok(part) => video.send(&reads, part, |_| {}, std::future::pending()).await,
+        Ok(part) => video.send(&reads, part, |_, _| {}, std::future::pending()).await,
         Err(answer) => answer,
     };
     let (parts, body) = answer.into_parts();
@@ -107,18 +107,22 @@ async fn a_large_file_arrives_whole_and_is_counted() {
     let folder = tempfile::tempdir().unwrap();
     let body: Vec<u8> = (0..5_000_001u32).map(|n| (n % 251) as u8).collect();
     let path = film(folder.path(), "film.mkv", &body);
-    let (reads, count) = (Reads::default(), Arc::new(AtomicU64::new(0)));
+    let (reads, count, ends) = (Reads::default(), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
     for start in [0, 1_234_567] {
-        let (path, counter) = (path.clone(), count.clone());
+        let (path, counter, ended) = (path.clone(), count.clone(), ends.clone());
         count.store(0, Ordering::Relaxed);
         let video = open(&reads, start == 0, move || Some(path)).await.unwrap();
         let part = Part::Range { start: start as u64, length: (body.len() - start) as u64 };
-        let sent = move |n| _ = counter.fetch_add(n, Ordering::Relaxed);
+        let sent = move |n, last: bool| {
+            counter.fetch_add(n, Ordering::Relaxed);
+            ended.fetch_add(last.into(), Ordering::Relaxed);
+        };
         let answer = video.send(&reads, part, sent, std::future::pending()).await;
         let got = axum::body::to_bytes(answer.into_body(), 64 << 20).await.unwrap();
         assert!(got[..] == body[start..]);
         assert_eq!(count.load(Ordering::Relaxed), got.len() as u64);
     }
+    assert_eq!(ends.load(Ordering::Relaxed), 2);
 }
 
 /// Sets a flag when the sending task lets go of it.
@@ -141,7 +145,7 @@ async fn server(
         let (video, gone, stop) = once.lock().unwrap().take().unwrap();
         let reads = reads.clone();
         async move {
-            let sent = move |_| _ = &gone;
+            let sent = move |_, _| _ = &gone;
             video.send(&reads, Part::Whole, sent, stop).await
         }
     };
@@ -199,7 +203,7 @@ async fn a_file_that_breaks_is_not_shown_as_whole() {
     // Broken before anything is sent: an error status, not a video.
     let (path, video) = sparse(folder.path(), &reads).await;
     File::options().write(true).open(&path).unwrap().set_len(1000).unwrap();
-    let answer = video.send(&reads, Part::Range { start: 5000, length: 10 }, |_| {}, std::future::pending()).await;
+    let answer = video.send(&reads, Part::Range { start: 5000, length: 10 }, |_, _| {}, std::future::pending()).await;
     assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
 }
 

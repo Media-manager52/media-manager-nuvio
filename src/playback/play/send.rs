@@ -216,14 +216,15 @@ impl Video {
         reads.run(move || read_at(&file, at, length)).await
     }
 
-    /// Sends `part`. `sent` hears about every chunk handed to the connection;
+    /// Sends `part`. `sent` hears about every chunk handed to the connection,
+    /// and whether it was the last;
     /// `stop` ends the answer at once, also when the player is paused. Both are
     /// dropped as soon as the player leaves.
     pub async fn send(
         self,
         reads: &Reads,
         part: Part,
-        mut sent: impl FnMut(u64) + Send + 'static,
+        mut sent: impl FnMut(u64, bool) + Send + 'static,
         stop: impl Future<Output = ()> + Send + 'static,
     ) -> Response {
         let mut answer = self.head(part);
@@ -255,8 +256,8 @@ impl Video {
                     if sender.send(chunk).await.is_err() {
                         return;
                     }
-                    sent(read);
                     at += read;
+                    sent(read, at >= end);
                     if at >= end {
                         return;
                     }

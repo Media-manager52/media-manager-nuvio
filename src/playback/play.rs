@@ -95,16 +95,13 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
     let only_prepare = headers.get("x-mm-prepare").is_some_and(|v| v == "1");
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).unwrap_or_default().trim();
     let beginning = only_prepare || range.is_empty() || range.starts_with("bytes=0-");
-    // Over the limit: say so now, not after two minutes and a wasted grab.
-    let _waiting = if only_prepare || choice.candidate.ready.is_some() {
-        None
-    } else {
-        match live::begin(&app, &viewer, &choice, choice.candidate.release.size, 0) {
-            Ok(waiting) => Some(waiting),
-            Err(text) => return message::answer(&app, &text, &headers).await,
-        }
-    };
-    let (playing, video) = match find(&app, &choice, beginning).await {
+    let asked = Instant::now();
+    // Over the limit or stopped by the owner: say so now, not after two minutes
+    // and a wasted grab.
+    if !only_prepare && let Some(text) = live::refusal(&app, &viewer, &choice.target) {
+        return message::answer(&app, &text, &headers).await;
+    }
+    let (playing, video) = match find(&app, &viewer, &choice, beginning).await {
         Ok(found) => found,
         Err(trouble) => return refusal(trouble.status, trouble.text),
     };
@@ -122,11 +119,15 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
         Ok(transfer) => Arc::new(transfer),
         Err(text) => return message::answer(&app, &text, &headers).await,
     };
+    transfer.waited(asked.elapsed().as_millis() as u64);
     let size = video.size;
     let (counter, reads) = (transfer.clone(), app.playback.play.reads.clone());
     let mut position = start;
-    let sent = move |bytes| {
+    let sent = move |bytes, last| {
         counter.sent(bytes);
+        if last {
+            counter.complete();
+        }
         position += bytes;
         if app.playback.play.nearly_done(&viewer, &playing, bytes, position, size) {
             nightly::next_episode(&app, &viewer, &playing);
@@ -221,7 +222,7 @@ fn unplayable(app: &App, choice: &Choice) -> bool {
 
 /// The chosen file, or another upload when this one cannot play. At most one
 /// other upload is ever fetched for a card, however often the player tries.
-async fn find(app: &App, choice: &Choice, beginning: bool) -> Result<(Choice, Video), Trouble> {
+async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> Result<(Choice, Video), Trouble> {
     let id = &choice.candidate.id;
     if let Some(other) = replacement(app, choice) {
         return open(app, &other, beginning).await.map(|video| (other, video));
@@ -229,6 +230,8 @@ async fn find(app: &App, choice: &Choice, beginning: bool) -> Result<(Choice, Vi
     let trouble = match open(app, choice, beginning).await {
         Ok(video) => return Ok((choice.clone(), video)),
         Err(trouble) if trouble.hangs => return Err(trouble),
+        // Stopped by the owner meanwhile: then no other upload either.
+        Err(trouble) if live::refusal(app, viewer, &choice.target).is_some() => return Err(trouble),
         Err(trouble) => trouble,
     };
     let mut others = streams::alternatives(app, choice);

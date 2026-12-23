@@ -135,7 +135,7 @@ impl Home {
     async fn ask(&self, profile: Profile, id: &str, head: bool, headers: &[(&'static str, &'static str)]) -> (u16, HeaderMap, String) {
         let headers = headers.iter().map(|(n, v)| (header::HeaderName::from_static(n), header::HeaderValue::from_static(v))).collect();
         let (parts, body) = play(self.app.clone(), viewer(profile), id.into(), headers, head).await.into_parts();
-        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+        let body = axum::body::to_bytes(body, 4 << 20).await.unwrap();
         (parts.status.as_u16(), parts.headers, String::from_utf8_lossy(&body).into())
     }
 }
@@ -231,4 +231,24 @@ async fn the_first_replacement_is_kept_when_two_requests_meet() {
     assert!(keep_replacement(&home.app, &a, &b).is_none());
     assert_eq!(keep_replacement(&home.app, &a, &c).unwrap().candidate.id, "b");
     assert_eq!(replacement(&home.app, &a).unwrap().candidate.id, "b");
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and cards"]
+async fn a_stopped_film_does_not_come_back_as_another_upload() {
+    let home = home();
+    home.library("film", 1);
+    home.library("other", 2);
+    home.file("film.mkv", &"x".repeat(3 << 20));
+    home.file("other.mkv", "0123456789");
+    assert_eq!(home.ask(Profile::Main, "film", false, &[("range", "bytes=0-2097151")]).await.0, 206);
+    let playing = live::now_playing(&home.app);
+    assert_eq!(playing.len(), 1, "a whole short range is not a player that left");
+    assert!(live::stop(&home.app, &playing[0].key));
+    std::fs::remove_file(home.folder.path().join("mount/film.mkv")).unwrap();
+    for id in ["film", "other"] {
+        let (_, headers, body) = home.ask(Profile::Main, id, false, &[]).await;
+        assert!(headers[header::CONTENT_TYPE] == "video/mp4" || body.contains("afsluttet"), "{id}");
+        assert_ne!(body, "0123456789");
+    }
 }
