@@ -87,7 +87,7 @@ async fn admin(
             "Afvist",
             "<h1>Afvist</h1><p>Knappen blev ikke trykket på denne side. Åbn siden igen, og prøv derfra.</p>",
         ),
-        Method::POST if path == ["login"] => log_in(&app, &door, &address(&headers, peer), &read(&body)),
+        Method::POST if path == ["login"] => log_in(&app, &door, &crate::server::client_address(&headers, peer), &read(&body)),
         Method::POST if !signed_in(&app, &headers) => go("/admin/login"),
         Method::POST => act(&app, &door, &headers, &path, &read(&body)).await,
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
@@ -128,17 +128,6 @@ fn plain(error: &anyhow::Error) -> String {
 }
 
 // ---- the door ----
-
-/// Only the proxy on this server or a private network may name the client.
-fn address(headers: &HeaderMap, peer: SocketAddr) -> String {
-    let peer = peer.ip().to_canonical();
-    let private = match peer {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
-        std::net::IpAddr::V6(ip) => ip.is_loopback(),
-    };
-    let named = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next());
-    named.filter(|_| private).map_or_else(|| peer.to_string(), |v| v.trim().to_string())
-}
 
 /// Browsers say where a form was sent from; a write without that is refused.
 fn same_origin(app: &App, headers: &HeaderMap) -> bool {
