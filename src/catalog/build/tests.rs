@@ -183,7 +183,11 @@ async fn questions_to_tmdb_are_never_answered_from_an_old_cache() {
         let answer = ResponseTemplate::new(status).set_body_json(film("Frost", 5, "7"));
         Mock::given(method("GET")).and(path("/3/movie/5")).and(header("authorization", "Bearer long-token")).respond_with(answer)
     };
-    let tmdb = || Tmdb { patience: Duration::ZERO, ..Tmdb::live(&app) };
+    let tmdb = || {
+        let mut tmdb = Tmdb::live(&app);
+        tmdb.patience = Duration::ZERO;
+        tmdb
+    };
     let first = answer(200).mount_as_scoped(&server).await;
     assert_eq!(tmdb().title(Kind::Movie, 5).await.unwrap().unwrap().imdb, "tt5");
     drop(first);

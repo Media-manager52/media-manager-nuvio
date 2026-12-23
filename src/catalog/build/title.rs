@@ -28,6 +28,8 @@ pub struct Title {
     pub danish_name: String,
     pub any_poster: String,
     pub danish_poster: String,
+    /// TMDB says so; MDBList may later name another language.
+    pub danish: bool,
     pub background: String,
     pub year: i32,
     pub released: String,
@@ -106,6 +108,7 @@ impl Title {
             danish_name: danish_name.unwrap_or_default(),
             any_poster: text(&d["poster_path"]),
             danish_poster: danish_poster(d),
+            danish: language == "da",
             background: text(&d["backdrop_path"]),
             year: released.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0),
             released,
@@ -175,7 +178,7 @@ impl Title {
         } else {
             self.english_name.clone()
         };
-        let danish = !self.danish_poster.is_empty() && (settings.danish_posters == "all" || self.language == "da");
+        let danish = !self.danish_poster.is_empty() && (settings.danish_posters == "all" || self.danish);
         let path = if danish { &self.danish_poster } else { &self.any_poster };
         self.poster = if path.is_empty() {
             format!("https://images.metahub.space/poster/medium/{}/img", self.imdb)
