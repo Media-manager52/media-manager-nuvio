@@ -1,0 +1,1949 @@
+{
+  "_note": "Børneaddonen. 'match' øverst gælder alle biblioteker. Alderen står i hvert biblioteks match: max_age er den højeste alder (børneserier 9, børnefilm 7), min_age den laveste for mærkede titler (Unge: film 8–13, serier 10–14; titler uden mærkning kommer ikke med i Unge, undtagen fra DR Ultra via unrated_networks_ok). Alderen: Med en Common Sense Media-alder fra MDBList (kun når commonsense er sand) er det den strengeste af den, den danske mærkning og MDBList's certificering. Uden Common Sense er det den strengeste af TMDB-mærkningen (DK alene, ellers den strengeste af SE/NO/DE/GB/US) og MDBList's certificering. Titler uden nogen alder kommer kun med, hvis de har en genre i unrated_genres_ok og ikke er fra en kanal i unrated_networks_not_ok (DR Ultra er for 10-14-årige). Serier skal have genren Kids, være animation (og familie eller anbefalet af Common Sense), eller være dokumentar anbefalet af Common Sense. Common Sense alene gør ikke en serie til en børneserie; den siger kun, at den er passende. 'mdblist' tilføjer titler fra MDBList-lister; de skal stadig bestå filtrene. Julekalendere er en håndplukket liste af TMDB-id'er (curated); de må være uden aldersmærkning, men en mærkning over grænsen udelukker dem stadig. Byg snapshot: scripts/gen_catalog_snapshot.py --config config/catalogs-kids.json --out config/catalog-snapshot-kids.json",
+  "danish_posters": "all",
+  "danish_titles": true,
+  "match": {
+    "genres_none": [
+      "Horror"
+    ]
+  },
+  "libraries": [
+    {
+      "id": "kids-film",
+      "name": "Børnefilm",
+      "type": "movie",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10751|16"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 7,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "any": [
+                  {
+                    "genres_any": [
+                      "Family",
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              },
+              {
+                "runtime_min": 40
+              }
+            ]
+          },
+          {
+            "genres_none": [
+              "Thriller"
+            ],
+            "title_not_contains_any": [
+              "Case Closed",
+              "Detective Conan",
+              "Detektiv Conan"
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-film-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true
+        },
+        {
+          "id": "kids-film-nye",
+          "name": "Nye",
+          "sort": "available_desc",
+          "limit": 100,
+          "home": true,
+          "match": {
+            "year_min": 2018
+          }
+        },
+        {
+          "id": "kids-film-common-sense",
+          "name": "Anbefalet af Common Sense",
+          "sort": "most_voted",
+          "limit": 100,
+          "match": {
+            "commonsense": true
+          }
+        },
+        {
+          "id": "kids-film-de-mindste",
+          "name": "For de mindste",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true,
+          "match": {
+            "max_age": 4
+          }
+        },
+        {
+          "id": "kids-film-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-eventyr",
+          "name": "Eventyr og fantasy",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Adventure",
+              "Fantasy"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-komedier",
+          "name": "Komedier",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Comedy"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-syng-med",
+          "name": "Syng med",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "keywords_any": [
+              "musical"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-dyr",
+          "name": "Dyr",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "keywords_any": [
+              "talking animal",
+              "dog",
+              "cat"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-prinsesser",
+          "name": "Prinsesser og eventyr",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "keywords_any": [
+              "princess",
+              "fairy tale"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-superhelte",
+          "name": "Superhelte",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "keywords_any": [
+              "superhero"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-dinosaurer",
+          "name": "Dinosaurer og drager",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "keywords_any": [
+              "dinosaur",
+              "dragon"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-rummet",
+          "name": "Rummet og robotter",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "keywords_any": [
+              "space",
+              "robot"
+            ]
+          }
+        },
+        {
+          "id": "kids-film-90erne",
+          "name": "80'erne og 90'erne",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "year_min": 1980,
+            "year_max": 1999
+          }
+        },
+        {
+          "id": "kids-film-00erne",
+          "name": "00'erne",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "year_min": 2000,
+            "year_max": 2009
+          }
+        },
+        {
+          "id": "kids-film-10erne",
+          "name": "10'erne",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "year_min": 2010,
+            "year_max": 2019
+          }
+        },
+        {
+          "id": "kids-film-bedst",
+          "name": "Bedst bedømte",
+          "sort": "rating_desc",
+          "limit": 100,
+          "match": {
+            "votes_min": 1000
+          }
+        },
+        {
+          "id": "kids-film-klassikere",
+          "name": "Klassikere",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "year_max": 1999
+          }
+        },
+        {
+          "id": "kids-film-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        }
+      ],
+      "mdblist": [
+        "mdblist-j6vvf1/børnefilm-06-år"
+      ]
+    },
+    {
+      "id": "kids-dk-film",
+      "name": "Danske børnefilm",
+      "type": "movie",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10751|16",
+        "vote_count.gte": "1"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 7,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "original_language_any": [
+                  "da"
+                ]
+              },
+              {
+                "genres_any": [
+                  "Family",
+                  "Animation"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-dk-film-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 40,
+          "home": true
+        },
+        {
+          "id": "kids-dk-film-nye",
+          "name": "Nye",
+          "sort": "available_desc",
+          "limit": 40,
+          "match": {
+            "year_min": 2010
+          }
+        },
+        {
+          "id": "kids-dk-film-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-dk-film-klassikere",
+          "name": "Klassikere",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "year_max": 1999
+          }
+        },
+        {
+          "id": "kids-dk-film-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 600,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        }
+      ],
+      "curated": [
+        73398,
+        73397,
+        337662,
+        317746,
+        317745,
+        317747
+      ]
+    },
+    {
+      "id": "kids-serier",
+      "name": "Børneserier",
+      "type": "series",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10762|16"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 9,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "any": [
+              {
+                "genres_any": [
+                  "Kids"
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "genres_any": [
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "any": [
+                      {
+                        "genres_any": [
+                          "Family"
+                        ]
+                      },
+                      {
+                        "commonsense": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "genres_any": [
+                      "Documentary"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-serier-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true
+        },
+        {
+          "id": "kids-serier-new-episodes",
+          "name": "Nye afsnit",
+          "episodes": "new",
+          "days": 30,
+          "limit": 100
+        },
+        {
+          "id": "kids-serier-upcoming",
+          "name": "Kommende afsnit",
+          "episodes": "upcoming",
+          "days": 60,
+          "limit": 100
+        },
+        {
+          "id": "kids-serier-common-sense",
+          "name": "Anbefalet af Common Sense",
+          "sort": "most_voted",
+          "limit": 100,
+          "match": {
+            "commonsense": true
+          }
+        },
+        {
+          "id": "kids-serier-de-mindste",
+          "name": "For de mindste",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "max_age": 4
+          }
+        },
+        {
+          "id": "kids-serier-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-serier-nye",
+          "name": "Nye",
+          "sort": "year_desc",
+          "limit": 100,
+          "match": {
+            "year_min": 2018
+          }
+        },
+        {
+          "id": "kids-serier-bedst",
+          "name": "Bedst bedømte",
+          "sort": "rating_desc",
+          "limit": 100,
+          "match": {
+            "votes_min": 200
+          }
+        },
+        {
+          "id": "kids-serier-natur",
+          "name": "Natur og viden",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "all": [
+              {
+                "genres_any": [
+                  "Documentary"
+                ]
+              },
+              {
+                "keywords_any": [
+                  "nature",
+                  "wildlife",
+                  "animal",
+                  "animals",
+                  "dinosaur",
+                  "ocean",
+                  "nature documentary",
+                  "natural history",
+                  "science",
+                  "biology",
+                  "earth",
+                  "marine life",
+                  "planet earth"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "kids-serier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        }
+      ],
+      "mdblist": [
+        "mdblist-j6vvf1/børneserier-09-år"
+      ]
+    },
+    {
+      "id": "kids-dk-serier",
+      "name": "Danske børneserier",
+      "type": "series",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10762|16",
+        "vote_count.gte": "0"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 9,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "original_language_any": [
+                  "da"
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "genres_any": [
+                      "Kids"
+                    ]
+                  },
+                  {
+                    "all": [
+                      {
+                        "genres_any": [
+                          "Animation"
+                        ]
+                      },
+                      {
+                        "genres_any": [
+                          "Family"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-dk-serier-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 40,
+          "home": true
+        },
+        {
+          "id": "kids-dk-serier-new-episodes",
+          "name": "Nye afsnit",
+          "episodes": "new",
+          "days": 30,
+          "limit": 100
+        },
+        {
+          "id": "kids-dk-serier-upcoming",
+          "name": "Kommende afsnit",
+          "episodes": "upcoming",
+          "days": 60,
+          "limit": 100
+        },
+        {
+          "id": "kids-dk-serier-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-dk-serier-klassikere",
+          "name": "Klassikere",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "year_max": 2005
+          }
+        },
+        {
+          "id": "kids-dk-serier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 400,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kids-filmserier",
+      "name": "Filmserier",
+      "type": "movie",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10751|16"
+      },
+      "match": {
+        "all": [
+          {
+            "max_age": 7,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "any": [
+                  {
+                    "genres_any": [
+                      "Family",
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              },
+              {
+                "runtime_min": 40
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-filmserier-toy-story",
+          "name": "Toy Story",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              10194
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-frost",
+          "name": "Frost",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              386382
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-shrek",
+          "name": "Shrek",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              2150,
+              94602
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-drage",
+          "name": "Sådan træner du din drage",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              89137
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-minions",
+          "name": "Grusomme mig og Minions",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              86066,
+              544669
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-biler",
+          "name": "Biler",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              87118
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-nemo",
+          "name": "Find Nemo og Doris",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              137697
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-monsters",
+          "name": "Monsters",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              137696
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-inderst-inde",
+          "name": "Inderst inde",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1022790
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-vaiana",
+          "name": "Vaiana",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1241984
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-madagascar",
+          "name": "Madagascar",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              14740
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-ice-age",
+          "name": "Ice Age",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              8354
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-kung-fu-panda",
+          "name": "Kung Fu Panda",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              77816
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-trolls",
+          "name": "Trolls",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              489724
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-kaeledyr",
+          "name": "Kæledyrenes hemmelige liv",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              427084
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-sing",
+          "name": "Sing",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              544670
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-hotel-transylvania",
+          "name": "Hotel Transylvania",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              185103
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-lego",
+          "name": "LEGO",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              325470
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-paddington",
+          "name": "Paddington",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              488924
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-frikadeller",
+          "name": "Det regner med frikadeller",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              177467
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-far-til-fire",
+          "name": "Far til fire",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              256548
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-min-soesters-boern",
+          "name": "Min søsters børn",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              710288,
+              151149
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-krummerne",
+          "name": "Krummerne",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              180498
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-cirkeline",
+          "name": "Cirkeline",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              746130
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-hugo",
+          "name": "Jungledyret Hugo",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              206449
+            ]
+          }
+        },
+        {
+          "id": "kids-filmserier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        }
+      ],
+      "curated": [
+        73398,
+        73397,
+        337662
+      ]
+    },
+    {
+      "id": "kids-studier",
+      "name": "Studier",
+      "type": "movie",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10751|16"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 7,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "any": [
+                  {
+                    "genres_any": [
+                      "Family",
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              },
+              {
+                "runtime_min": 40
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-studier-disney",
+          "name": "Disney",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "Walt Disney Pictures",
+              "Walt Disney Animation Studios",
+              "Walt Disney Productions"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-pixar",
+          "name": "Pixar",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Pixar"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-dreamworks",
+          "name": "DreamWorks",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "companies_any": [
+              "DreamWorks Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-illumination",
+          "name": "Illumination",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Illumination"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-ghibli",
+          "name": "Studio Ghibli",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Studio Ghibli"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-sony",
+          "name": "Sony Pictures Animation",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Sony Pictures Animation"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-aardman",
+          "name": "Aardman (Wallace & Gromit)",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Aardman"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-blue-sky",
+          "name": "Blue Sky",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Blue Sky Studios"
+            ]
+          }
+        },
+        {
+          "id": "kids-studier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        }
+      ]
+    },
+    {
+      "id": "kids-kanaler",
+      "name": "Kanaler",
+      "type": "series",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10762|16"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "max_age": 9,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "any": [
+              {
+                "genres_any": [
+                  "Kids"
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "genres_any": [
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "any": [
+                      {
+                        "genres_any": [
+                          "Family"
+                        ]
+                      },
+                      {
+                        "commonsense": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "genres_any": [
+                      "Documentary"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-kanaler-ramasjang",
+          "name": "DR Ramasjang",
+          "sort": "votes_desc",
+          "limit": 80,
+          "match": {
+            "networks_any": [
+              "DR Ramasjang"
+            ]
+          },
+          "tmdb": {
+            "vote_count.gte": "0"
+          }
+        },
+        {
+          "id": "kids-kanaler-disney-junior",
+          "name": "Disney Junior",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Disney Junior",
+              "Playhouse Disney"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-disney-channel",
+          "name": "Disney Channel",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Disney Channel",
+              "Disney XD"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-nickelodeon",
+          "name": "Nickelodeon",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Nickelodeon"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-cartoon-network",
+          "name": "Cartoon Network",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Cartoon Network"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-netflix",
+          "name": "Netflix",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Netflix"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-disney-plus",
+          "name": "Disney+",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Disney+"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        }
+      ]
+    },
+    {
+      "id": "kids-jul",
+      "name": "Jul for børn",
+      "type": "movie",
+      "prefix": true,
+      "tmdb": {
+        "with_genres": "10751|16",
+        "with_keywords": "207317"
+      },
+      "candidates": 100,
+      "match": {
+        "all": [
+          {
+            "max_age": 7,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "all": [
+              {
+                "genres_any": [
+                  "Family",
+                  "Animation"
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "keywords_any": [
+                      "christmas",
+                      "holiday",
+                      "xmas"
+                    ]
+                  },
+                  {
+                    "title_contains_any": [
+                      "jul",
+                      "christmas",
+                      "santa",
+                      "nisse"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-jul-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 40,
+          "home": true,
+          "home_months": [
+            11,
+            12
+          ]
+        },
+        {
+          "id": "kids-jul-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kids-julekalendere",
+      "name": "Julekalendere",
+      "type": "series",
+      "prefix": true,
+      "tmdb": {
+        "with_original_language": "da",
+        "with_genres": "10762",
+        "vote_count.gte": "0"
+      },
+      "match": {
+        "all": [
+          {
+            "max_age": 9,
+            "unrated_genres_ok": [
+              "Kids"
+            ],
+            "unrated_networks_not_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "tmdb_ids_any": [
+              117980,
+              54104,
+              54068,
+              74929,
+              69304,
+              136352,
+              68357,
+              54297,
+              54296,
+              51761,
+              92172,
+              43795,
+              42725,
+              51760,
+              42669,
+              45391,
+              14537,
+              42857,
+              136425,
+              40662,
+              72934,
+              116100,
+              95535,
+              68822,
+              114005,
+              75505,
+              84630,
+              95549,
+              136449,
+              213036,
+              293752,
+              337425,
+              335841
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "kids-julekalendere-alle",
+          "name": "Alle",
+          "sort": "year_desc",
+          "limit": 40,
+          "home": true,
+          "home_months": [
+            11,
+            12
+          ]
+        },
+        {
+          "id": "kids-julekalendere-new-episodes",
+          "name": "Nye afsnit",
+          "episodes": "new",
+          "days": 30,
+          "limit": 100
+        },
+        {
+          "id": "kids-julekalendere-klassikere",
+          "name": "Før 2000",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "year_max": 1999
+          }
+        },
+        {
+          "id": "kids-julekalendere-nyere",
+          "name": "Fra 2000",
+          "sort": "year_desc",
+          "limit": 40,
+          "match": {
+            "year_min": 2000
+          }
+        }
+      ],
+      "curated": [
+        117980,
+        54104,
+        54068,
+        74929,
+        69304,
+        136352,
+        68357,
+        54297,
+        54296,
+        51761,
+        92172,
+        43795,
+        42725,
+        51760,
+        42669,
+        45391,
+        14537,
+        42857,
+        136425,
+        40662,
+        72934,
+        116100,
+        95535,
+        68822,
+        114005,
+        75505,
+        84630,
+        95549,
+        136449,
+        213036,
+        293752,
+        337425,
+        335841
+      ]
+    },
+    {
+      "id": "unge-film",
+      "name": "Film for unge",
+      "type": "movie",
+      "prefix": true,
+      "teen": true,
+      "tmdb": {
+        "certification_country": "US",
+        "certification.gte": "PG",
+        "certification.lte": "PG-13"
+      },
+      "candidates": 200,
+      "match": {
+        "all": [
+          {
+            "min_age": 8,
+            "max_age": 13
+          },
+          {
+            "any": [
+              {
+                "genres_any": [
+                  "Family",
+                  "Animation",
+                  "Adventure",
+                  "Fantasy",
+                  "Science Fiction",
+                  "Comedy"
+                ]
+              },
+              {
+                "commonsense": true
+              }
+            ]
+          },
+          {
+            "runtime_min": 60
+          },
+          {
+            "any": [
+              {
+                "original_language_any": [
+                  "da"
+                ]
+              },
+              {
+                "votes_min": 500
+              }
+            ]
+          },
+          {
+            "title_not_contains_any": [
+              "Rejsen til Saturn"
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "unge-film-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true
+        },
+        {
+          "id": "unge-film-nye",
+          "name": "Nye",
+          "sort": "available_desc",
+          "available_in": ["DK", "US"],
+          "limit": 100,
+          "home": true,
+          "match": {
+            "year_min": 2018
+          }
+        },
+        {
+          "id": "unge-film-danske",
+          "name": "Danske film",
+          "sort": "votes_desc",
+          "limit": 80,
+          "home": true,
+          "match": {
+            "original_language_any": [
+              "da"
+            ],
+            "genres_any": [
+              "Family",
+              "Animation",
+              "Adventure",
+              "Fantasy",
+              "Science Fiction"
+            ]
+          },
+          "tmdb": {
+            "certification_country": "",
+            "certification.gte": "",
+            "certification.lte": "",
+            "vote_count.gte": "1",
+            "with_original_language": "da"
+          },
+          "candidates": 300
+        },
+        {
+          "id": "unge-film-filmserier",
+          "name": "Filmserier",
+          "sort": "votes_desc",
+          "limit": 80,
+          "home": true,
+          "match": {
+            "title_contains_any": [
+              "Harry Potter",
+              "Percy Jackson",
+              "Narnia",
+              "Star Wars",
+              "Jumanji",
+              "Indiana Jones",
+              "Spider-Man",
+              "Back to the Future",
+              "Pirates of the Caribbean",
+              "Night at the Museum"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-utrolige",
+          "name": "De Utrolige",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              468222
+            ]
+          }
+        },
+        {
+          "id": "unge-film-zootropolis",
+          "name": "Zootropolis",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1084247
+            ]
+          }
+        },
+        {
+          "id": "unge-film-croods",
+          "name": "The Croods",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              464577
+            ]
+          }
+        },
+        {
+          "id": "unge-film-laika",
+          "name": "LAIKA",
+          "sort": "year_asc",
+          "limit": 20,
+          "match": {
+            "companies_any": [
+              "LAIKA"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-eventyr",
+          "name": "Eventyr og fantasy",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Adventure",
+              "Fantasy"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-scifi",
+          "name": "Science fiction",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Science Fiction"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-komedier",
+          "name": "Komedier",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true,
+          "match": {
+            "genres_any": [
+              "Comedy"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-tegnefilm",
+          "name": "Tegnefilm",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-bedst",
+          "name": "Bedst bedømte",
+          "sort": "rating_desc",
+          "limit": 100,
+          "match": {
+            "votes_min": 5000
+          }
+        },
+        {
+          "id": "unge-film-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        }
+      ]
+    },
+    {
+      "id": "unge-serier",
+      "name": "Serier for unge",
+      "type": "series",
+      "prefix": true,
+      "teen": true,
+      "tmdb": {
+        "with_genres": "16|10751|10762",
+        "certification_country": "US",
+        "certification": "TV-PG|TV-14"
+      },
+      "candidates": 300,
+      "match": {
+        "all": [
+          {
+            "max_age": 14,
+            "unrated_networks_ok": [
+              "DR Ultra"
+            ]
+          },
+          {
+            "any": [
+              {
+                "networks_any": [
+                  "DR Ultra"
+                ]
+              },
+              {
+                "min_age": 10
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "networks_any": [
+                  "DR Ultra"
+                ]
+              },
+              {
+                "genres_any": [
+                  "Kids",
+                  "Family"
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "genres_any": [
+                      "Animation"
+                    ]
+                  },
+                  {
+                    "commonsense": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "any": [
+              {
+                "networks_any": [
+                  "DR Ultra"
+                ]
+              },
+              {
+                "year_min": 1989
+              }
+            ]
+          },
+          {
+            "genres_none": [
+              "Crime",
+              "Reality",
+              "Talk",
+              "News",
+              "Soap"
+            ]
+          },
+          {
+            "title_not_contains_any": [
+              "Beavis",
+              "Bunny Girl"
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "id": "unge-serier-populaere",
+          "name": "Populære",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true
+        },
+        {
+          "id": "unge-serier-dr-ultra",
+          "name": "DR Ultra",
+          "sort": "year_desc",
+          "limit": 60,
+          "home": true,
+          "match": {
+            "networks_any": [
+              "DR Ultra"
+            ]
+          },
+          "tmdb": {
+            "vote_count.gte": "0",
+            "with_genres": "",
+            "certification_country": "",
+            "certification": ""
+          }
+        },
+        {
+          "id": "unge-serier-new-episodes",
+          "name": "Nye afsnit",
+          "episodes": "new",
+          "days": 30,
+          "limit": 100
+        },
+        {
+          "id": "unge-serier-upcoming",
+          "name": "Kommende afsnit",
+          "episodes": "upcoming",
+          "days": 60,
+          "limit": 100
+        },
+        {
+          "id": "unge-serier-eventyr",
+          "name": "Eventyr og fantasy",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Sci-Fi & Fantasy",
+              "Action & Adventure"
+            ]
+          }
+        },
+        {
+          "id": "unge-serier-komedier",
+          "name": "Komedier",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Comedy"
+            ]
+          }
+        },
+        {
+          "id": "unge-serier-tegnefilm",
+          "name": "Tegnefilm og anime",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
+          "id": "unge-serier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        }
+      ]
+    },
+    {
+      "id": "kids-family",
+      "name": "Familien",
+      "type": "movie",
+      "prefix": false,
+      "rows": [
+        {
+          "id": "family-popular",
+          "name": "Populært i familien",
+          "prefix": false,
+          "home": true,
+          "playback": "family_popular",
+          "limit": 40,
+          "note": "Titler, som profilen har set mest de sidste 30 dage. Bygges fra afspilningshistorikken."
+        }
+      ]
+    }
+  ]
+}

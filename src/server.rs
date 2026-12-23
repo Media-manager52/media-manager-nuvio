@@ -1,0 +1,104 @@
+//! The addresses. Everything a person uses starts with their own token; an
+//! unknown token looks exactly like an unknown page.
+use std::net::SocketAddr;
+
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    app::App,
+    catalog, meta,
+    model::{Target, Viewer},
+    people, playback, streams, web,
+};
+
+/// The person behind a token, or None. `no_teen` is the `uden-unge` address.
+pub fn viewer(app: &App, token: &str, no_teen: bool, headers: &HeaderMap, peer: SocketAddr) -> Option<Viewer> {
+    let mut person = people::by_token(app, token)?;
+    let mut base_url = format!("{}/{token}", app.config.public_url);
+    if no_teen {
+        if person.profile == crate::model::Profile::Teen {
+            person.profile = crate::model::Profile::Kids;
+        }
+        base_url += "/uden-unge";
+    }
+    // Only the proxy on this server or a private network may name the client.
+    let private = match peer.ip().to_canonical() {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        std::net::IpAddr::V6(ip) => ip.is_loopback(),
+    };
+    let forwarded =
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string());
+    let address = forwarded.filter(|_| private).unwrap_or_else(|| peer.ip().to_canonical().to_string());
+    Some(Viewer { person, base_url, address })
+}
+
+fn json_answer(value: Value, max_age: u32) -> Response {
+    let mut answer = Json(value).into_response();
+    let cache = if max_age == 0 { "no-store".to_string() } else { format!("private, max-age={max_age}") };
+    answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_str(&cache).unwrap());
+    answer
+}
+
+async fn person_page(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path((token, rest)): Path<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let not_found = || StatusCode::NOT_FOUND.into_response();
+    let (no_teen, rest) = match rest.strip_prefix("uden-unge/") {
+        Some(inner) => (true, inner),
+        None => (false, rest.as_str()),
+    };
+    let Some(viewer) = viewer(&app, &token, no_teen, &headers, peer) else { return not_found() };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let mut answer = match parts.as_slice() {
+        ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 300),
+        ["catalog", kind, id, extra @ ..] if extra.len() <= 1 => {
+            let (id, extra) = match extra {
+                [] => (id.trim_end_matches(".json"), ""),
+                [extra, ..] => (*id, extra.trim_end_matches(".json")),
+            };
+            match catalog::serve::catalog(&app, &viewer, kind, id, extra).await {
+                Some(value) => json_answer(value, 300),
+                None => not_found(),
+            }
+        }
+        ["meta", kind, id] => match meta::page::page(&app, &viewer, kind, id.trim_end_matches(".json")).await {
+            Some(value) => json_answer(value, 3600),
+            None => not_found(),
+        },
+        ["stream", kind, id] => match Target::parse(kind, id) {
+            Some(target) if people::may_open(&app, viewer.person.profile, &target) => {
+                json_answer(json!({ "streams": streams::list(&app, &viewer, &target).await }), 0)
+            }
+            Some(_) => json_answer(json!({ "streams": [] }), 0),
+            None => not_found(),
+        },
+        ["collections.json"] | ["nuvio-collections.json"] => json_answer(catalog::collections::collections(&app, &viewer).await, 300),
+        ["art", file] => catalog::collections::art(&app, file).await,
+        ["usenet", id] => playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await,
+        _ => not_found(),
+    };
+    let set = answer.headers_mut();
+    set.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    set.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    answer
+}
+
+pub fn router(app: App) -> Router {
+    Router::new()
+        .route("/healthz", get(|| async { "ok\n" }))
+        .merge(web::owner::routes())
+        .merge(web::min_side::routes())
+        .route("/{token}/{*rest}", get(person_page))
+        .with_state(app)
+}
