@@ -54,6 +54,8 @@ fn episodes() {
             ("Show.S09E01E02.1080p", "S9E1,2".into()),
             ("Show.S10E17-E18.1080p", "S10E17,18".into()),
             ("Show.S01E01-E08.1080p", "S1E1,2,3,4,5,6,7,8".into()),
+            ("Show-1080p-S04E05.mkv", "S4E5".into()),
+            ("Show.1998.-.S01E19.nzb-xpost", "S1E19".into()),
             ("Show.S02E01-03.1080p", "S2E1,2,3".into()),
             ("Show S1E6-10", "S1E6,7,8,9,10".into()),
             ("Show.S03E35-S03E36.1080p", "S3E35,36".into()),
@@ -535,6 +537,8 @@ fn groups() {
             ("Show.S01E01.1080p.WEB-DL-", ""),
             ("Show.S01E01.1080p.WEB-DL", ""),
             ("Show.S01E01-GRP[rarbg]", ""),
+            ("Show-1080p-S04E05.mkv", ""),
+            ("Film.2010.1080p.x264-S4", "s4"),
             ("Spider-Man", ""),
         ]
         .map(|(name, group)| (name, group.to_string())),

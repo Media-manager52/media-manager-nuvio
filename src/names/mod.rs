@@ -82,7 +82,10 @@ pub fn parse(name: &str) -> NameFacts {
         None => {}
     }
     // `Film.2010.x264-S4`: a group, not a season.
-    let group = group(name, &words, end);
+    // The final "-S04E05" in a filename is an episode, even after the quality.
+    // Keep accepting group names such as "-S4" when there is no episode.
+    let group = group(name, &words, end)
+        .filter(|_| !scope.as_ref().is_some_and(|s| !s.episodes.is_empty() && words.last().is_some_and(|w| w.start == s.start)));
     if let Some(scope) = scope {
         if group.is_some() && words.last().is_some_and(|w| w.start <= scope.start) && end + 1 < words.len() {
             dated_or_season = date.is_some();
