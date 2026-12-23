@@ -1,8 +1,11 @@
 //! Which upload to prepare. Pure.
-use std::{cmp::Reverse, collections::HashSet};
+use std::{cmp::Reverse, collections::HashSet, sync::LazyLock};
+
+use regex::Regex;
 
 use crate::{
-    model::{Candidate, Measured, Resolution, Title},
+    cards,
+    model::{Candidate, Measured, Resolution, Target, Title, Viewer},
     streams::Choice,
 };
 
@@ -15,7 +18,7 @@ pub fn shows_everywhere(measured: &Measured) -> bool {
     measured.dolby_vision != Some(5)
 }
 
-pub fn good(measured: &Measured, need_danish: bool) -> bool {
+fn good(measured: &Measured, need_danish: bool) -> bool {
     shows_everywhere(measured) && (!need_danish || danish(&measured.audio))
 }
 
@@ -26,14 +29,25 @@ pub fn speech_unknown(measured: &Measured) -> bool {
 
 /// Can this file start at once and is it right for the viewer? A child needs
 /// measured Danish speech; a claim in a name is not enough.
-pub fn covers(c: &Candidate, need_danish: bool) -> bool {
+pub fn covers(target: &Target, title: &Title, c: &Candidate, need_danish: bool) -> bool {
     c.ready.is_some()
         && !c.facts.cam
-        && !c.facts.three_d
+        && !last_resort(target, title, c)
         && match &c.measured {
             Some(measured) => good(measured, need_danish),
             None => c.library && !need_danish,
         }
+}
+
+/// `covers` for an upload that was just prepared.
+pub fn covers_now(choice: &Choice, measured: &Measured, need_danish: bool) -> bool {
+    let c = Candidate { measured: Some(measured.clone()), ready: Some(String::new()), ..choice.candidate.clone() };
+    covers(&choice.target, &choice.title, &c, need_danish)
+}
+
+/// A 3D copy, a foreign dub or Dolby Vision that not every TV shows.
+fn last_resort(target: &Target, title: &Title, c: &Candidate) -> bool {
+    cards::last_resort(&Viewer::default(), target, title, c)
 }
 
 /// AltMount would have to register every season.
@@ -58,31 +72,29 @@ pub fn resolution(c: &Candidate) -> Resolution {
     }
 }
 
-/// The only speech the name states is neither Danish, English nor the title's own.
-fn foreign_dub(c: &Candidate, title: &Title) -> bool {
-    let Some(own) = &title.original_language else { return false };
-    let fine = |l: &String| [own.as_str(), "da", "en", "multi"].contains(&l.as_str());
-    !c.facts.audio.is_empty() && !c.facts.nordic_audio && !c.facts.audio.iter().any(fine)
-}
-
 /// treasure-maps judges accounts by what they fetch, so nothing is fetched
 /// there only to be measured.
 fn only_for_people(indexer: &str) -> bool {
     indexer.to_lowercase().contains("treasure")
 }
 
+/// Words that can only be about the speech. A plain DANiSH often means only subtitles.
+static DANISH_DUB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(?:dk|dan|danish|dansk|danske)[^a-z0-9]?(?:dub|dubbed|audio|tale|lyd|stemmer)(?:[^a-z0-9]|$)")
+        .expect("pattern")
+});
+
 /// How strongly the upload promises Danish speech; 0 is no sign of it.
 fn promise(choice: &Choice) -> u8 {
     let (f, r) = (&choice.candidate.facts, &choice.candidate.release);
     if choice.candidate.measured.is_some() {
         4
-    } else if danish(&f.audio) || danish(&r.audio) || choice.title.original_language.as_deref() == Some("da") {
+    } else if danish(&r.audio) || DANISH_DUB.is_match(&r.name) || choice.title.original_language.as_deref() == Some("da") {
         3
     } else if f.nordic_audio {
         2
     } else {
-        // DANiSH in a name often means only subtitles.
-        danish(&f.subtitles) as u8
+        u8::from(danish(&f.audio) || danish(&f.subtitles))
     }
 }
 
@@ -131,7 +143,7 @@ pub fn pick<'a>(
         !(c.library
             || c.release.password
             || c.facts.cam
-            || c.facts.three_d
+            || last_resort(&choice.target, &choice.title, c)
             || whole_series(c)
             || nothing_to_learn
             || only_for_people(&c.release.indexer)
@@ -140,7 +152,7 @@ pub fn pick<'a>(
     });
     if !need_danish {
         // The order the person would see, best first; min_by_key keeps the first.
-        return usable.min_by_key(|choice| (foreign_dub(&choice.candidate, &choice.title), choice.candidate.ready.is_none()));
+        return usable.min_by_key(|choice| choice.candidate.ready.is_none());
     }
     usable
         .filter_map(|choice| {
@@ -155,37 +167,14 @@ pub fn pick<'a>(
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::model::{NameFacts, Release};
+    use crate::{model::Release, names};
 
-    /// Facts set by hand, so these tests do not depend on the name reader.
     pub fn choice(name: &str) -> Choice {
-        let has = |word: &str| name.contains(word);
-        let languages = |list: &[(&str, &str)]| list.iter().filter(|(word, _)| has(word)).map(|(_, l)| l.to_string()).collect();
-        let resolution = match () {
-            _ if has("2160p") => Resolution::P2160,
-            _ if has("1080p") => Resolution::P1080,
-            _ if has("720p") => Resolution::P720,
-            _ => Resolution::Unknown,
-        };
-        let source = ["BluRay", "WEB-DL", "HDTV"].into_iter().find(|s| has(s)).map(String::from);
-        let facts = NameFacts {
-            resolution,
-            source,
-            audio: languages(&[("DKDUB", "da"), ("GERMAN", "de"), ("MULTi", "multi")]),
-            subtitles: languages(&[("DANiSH", "da")]),
-            nordic_audio: has("NORDiC.ENG"),
-            dolby_vision: has(".DV."),
-            cam: has("HDCAM"),
-            three_d: has("HSBS"),
-            season_pack: has(".S01."),
-            complete_series: has("COMPLETE"),
-            ..Default::default()
-        };
         let release = Release { name: name.into(), guid: name.into(), indexer: "One".into(), ..Default::default() };
         Choice {
-            target: crate::model::Target::parse("movie", "tt1").unwrap(),
+            target: Target::parse("movie", "tt1").unwrap(),
             title: Title { original_language: Some("en".into()), ..Default::default() },
-            candidate: Candidate { release, facts, ..Default::default() },
+            candidate: Candidate { release, facts: names::parse(name), ..Default::default() },
             list_id: String::new(),
             rank: 0,
         }
@@ -211,12 +200,14 @@ pub mod tests {
                 &["F.2019.1080p.WEB-DL-C", "F.2019.NORDiC.ENG.2160p.WEB-DL-A", "F.2019.NORDiC.ENG.1080p.WEB-DL-B", "F.2019.DANiSH.1080p-D"]
                     [..],
             ),
+            ("F.2019.Dansk.Tale.720p-A", &["F.2019.NORDiC.ENG.1080p-B", "F.2019.DANiSH.1080p-D", "F.2019.Dansk.Tale.720p-A"]),
+            ("F.2019.DANiSH.720p-D", &["F.2019.NORDiC.1080p-B", "F.2019.DANiSH.720p-D"]),
             ("F.2019.DKDUB.2160p-A", &["F.2019.NORDiC.ENG.1080p-B", "F.2019.DKDUB.2160p-A"]),
             // A season pack covers the season, so it goes before a sharper episode.
             ("S.S01.NORDiC.ENG.720p-P", &["S.S01E01.NORDiC.ENG.1080p-E", "S.S01.NORDiC.ENG.720p-P"]),
             ("S.S01E01.NORDiC.ENG.1080p-E", &["S.S01.NORDiC.ENG-P", "S.S01E01.NORDiC.ENG.1080p-E"]),
             ("F.DKDUB.1080p.WEB-DL-N", &["F.DKDUB.1080p.DV.WEB-DL-D", "F.DKDUB.1080p.WEB-DL-N"]),
-            ("", &["F.DKDUB.1080p.HDCAM-A", "F.DKDUB.1080p.HSBS-A", "S.COMPLETE.DKDUB.1080p-A"]),
+            ("", &["F.DKDUB.1080p.HDCAM-A", "F.DKDUB.1080p.HSBS-A", "S.S01-S05.DKDUB.1080p-A", "S.Complete.Series.DKDUB.1080p-A"]),
             // No sign of Danish: retail, Blu-ray, web; never 2160p or Dolby Vision.
             ("F.2019.1080p.Retail.WEB-DL-R", &["F.2019.1080p.BluRay-B", "F.2019.1080p.Retail.WEB-DL-R"]),
             ("F.2019.720p.BluRay-B", &["F.2019.1080p.WEB-DL-W", "F.2019.720p.BluRay-B"]),
@@ -260,7 +251,9 @@ pub mod tests {
             ("F.1080p-B", &["F.1080p.HDCAM-A", "F.1080p-B"]),
             ("F.1080p-B", &["F.GERMAN.2160p-A", "F.1080p-B"]),
             ("F.MULTi.2160p-A", &["F.MULTi.2160p-A", "F.1080p-B"]),
-            ("F.GERMAN.1080p-A", &["F.GERMAN.1080p-A"]),
+            ("F.2019.GERMAN.DL.2160p-A", &["F.2019.GERMAN.DL.2160p-A", "F.1080p-B"]),
+            ("F.2019.DUAL.2160p-A", &["F.2019.DUAL.2160p-A", "F.1080p-B"]),
+            ("", &["F.2019.GERMAN.1080p-A", "F.2019.1080p.HSBS-A"]),
             ("", &[]),
         ] {
             let choices: Vec<Choice> = names.iter().map(|n| choice(n)).collect();
@@ -287,7 +280,7 @@ pub mod tests {
 
     #[test]
     fn what_counts_as_ready() {
-        let covers = |c: &Choice, danish| super::covers(&c.candidate, danish);
+        let covers = |c: &Choice, danish| super::covers(&c.target, &c.title, &c.candidate, danish);
         assert!(covers(&measured(choice("F"), &["en", "da"], true), true));
         assert!(!covers(&measured(choice("F"), &["en"], true), true));
         assert!(covers(&measured(choice("F"), &["en"], true), false));
@@ -297,6 +290,14 @@ pub mod tests {
         assert!(!covers(&unmeasured, true) && !covers(&unmeasured, false));
         unmeasured.candidate.library = true;
         assert!(!covers(&unmeasured, true) && covers(&unmeasured, false));
+        assert!(!covers(&measured(choice("F"), &["de"], true), false), "only German speech");
+        let mut film = measured(choice("Spy.Kids.3D.Game.Over.2003.1080p-A"), &["en"], true);
+        assert!(!covers(&film, false));
+        film.title.name = "Spy Kids 3-D: Game Over".into();
+        assert!(covers(&film, false), "3D is part of the title");
+        let read = film.candidate.measured.take().unwrap();
+        assert_eq!(picked(std::slice::from_ref(&film), false, false), film.candidate.release.name);
+        assert!(covers_now(&film, &read, false) && !covers_now(&film, &read, true));
         let mut unnamed = measured(choice("F"), &["en"], true).candidate.measured.unwrap();
         assert!(!speech_unknown(&unnamed));
         unnamed.unnamed_audio = true;
