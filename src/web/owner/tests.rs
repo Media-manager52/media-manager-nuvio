@@ -2,7 +2,10 @@ use axum::{body::Body, http::Request};
 use tower::ServiceExt;
 
 use super::{health::*, *};
-use crate::playback::{history::Watched, live::Playing};
+use crate::{
+    playback::{history::Watched, live::Playing},
+    web::min_side::{Problem, problems as reported},
+};
 
 const PASSWORD: &str = "test-password-test-password-test";
 const OURS: (&str, &str) = ("sec-fetch-site", "same-origin");
@@ -289,14 +292,25 @@ fn outside_text_is_only_text() {
         indexer: evil(),
         ..Default::default()
     };
+    let problem = Problem {
+        id: evil(),
+        person: evil(),
+        title: evil(),
+        category: evil(),
+        message: evil(),
+        release_name: evil(),
+        indexer: evil(),
+        ..Default::default()
+    };
     let job = read_job(JOBS[0], "03:15", &json!({"started_at": now, "ok": false, "error": evil()}), 0, now);
     let facts =
         Facts { checks: vec![indexer_check(&[indexer(&evil(), (9, 9), None)], now)], jobs: vec![job], backups: vec![(evil(), 5, now)] };
-    let history = pages::history(&[watched], std::slice::from_ref(&person), &evil(), 1, now);
+    let history = pages::history(&[watched], std::slice::from_ref(&person), &evil(), "", 1, now);
     assert!(history.contains("Sæson 2, afsnit 3") && history.contains("antal=151"));
     for html in [
         history,
-        pages::overview(&facts, &[playing], now),
+        pages::overview(&facts, &[playing], Err(evil()), now),
+        pages::problems(&[(&problem, Some(now))], true, now),
         pages::operation(&facts, now),
         pages::people(std::slice::from_ref(&person), now),
         pages::person(&person, "https://addon.test", now),
@@ -321,4 +335,57 @@ fn danish_time_and_size() {
         assert_eq!(pages::when(at(time), now), want);
     }
     assert_eq!([12_400_000_000, 1_440_000_000, 820_000_000].map(pages::gigabytes), ["12 GB", "1,4 GB", "820 MB"]);
+}
+
+#[tokio::test]
+async fn reports_and_the_uploads_they_hid() {
+    let site = Site::new();
+    let cookie = site.log_in().await;
+    let head = [OURS, ("cookie", cookie.as_str())];
+    let report = |id: &str, release: &str, target: &str| Problem {
+        id: id.into(),
+        at: now() - 60,
+        person: "Liv".into(),
+        title: "Frost".into(),
+        target: target.into(),
+        category: "Forkert sprog".into(),
+        release_name: release.into(),
+        indexer: "nzb".into(),
+        hidden: true,
+        ..Default::default()
+    };
+    site.0.db.set_setting("problems", &[report("1", "Frost.A", "tt1:1:2"), report("1", "Frost.B", "tt1:1:2")]).unwrap();
+    let hide = |upload: &str, title: &str, name: &str, until: i64| {
+        site.0.db.with(|c| c.execute("INSERT INTO avoid VALUES(?1,?2,?3,'x',?4)", (upload, title, name, until))).unwrap();
+    };
+    hide("nzb|a", "tt1", "Frost.A", now() + 9_000);
+    hide("nzb|b", "tt1", "Frost.B", now() - 1); // its time is over
+    let others = [("nzb|a", "", "Frost.A"), ("nzb|a", "tt9", "Frost.A"), ("nzb2|a", "tt1", "Frost.A")];
+    others.iter().for_each(|(upload, title, name)| hide(upload, title, name, now() + 9_000));
+
+    assert_eq!(problems::unread(&site.0).unwrap(), 2);
+    let page = site.ask("GET", "/admin/historik", &head, "").await.text;
+    assert_eq!((page.matches("Forkert sprog").count(), page.matches("Vis udgaven igen").count()), (2, 1), "{page}");
+    assert_eq!(problems::unread(&site.0).unwrap(), 0);
+
+    let done = site.ask("POST", "/admin/problem/vis", &head, "id=1&release=Frost.A").await;
+    assert_eq!(done.head("location"), "/admin/historik?ok=vist");
+    let left: Vec<(String, String)> = site
+        .0
+        .db
+        .with(|c| {
+            c.prepare("SELECT upload, title_id FROM avoid WHERE name='Frost.A' ORDER BY 1, 2")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(left, [("nzb2|a", "tt1"), ("nzb|a", ""), ("nzb|a", "tt9")].map(|(a, b)| (a.to_string(), b.to_string())));
+    assert!(!site.ask("GET", "/admin/historik", &head, "").await.text.contains("Vis udgaven igen"));
+
+    site.ask("POST", "/admin/problem/fjern", &head, "id=1&release=Frost.A").await;
+    assert_eq!(reported(&site.0).unwrap().iter().map(|p| p.release_name.as_str()).collect::<Vec<_>>(), ["Frost.B"]);
+    assert_eq!(site.ask("POST", "/admin/problem/vis", &head, "id=1&release=Frost.A").await.status, 422, "already gone");
+    site.0.db.set_setting("problems", &"damaged").unwrap();
+    assert_eq!(site.ask("POST", "/admin/problem/fjern", &head, "id=1&release=Frost.B").await.status, 422);
+    assert_eq!(site.0.db.setting::<String>("problems").unwrap().unwrap(), "damaged", "never overwritten");
 }

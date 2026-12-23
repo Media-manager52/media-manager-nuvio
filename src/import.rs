@@ -22,7 +22,7 @@ use crate::{
     app::App,
     db::now,
     model::{Candidate, Kind, NameFacts, Person, Profile, Release, Target},
-    names, people,
+    names, people, sports,
 };
 
 /// A ban without an end: the last second of the year 9999.
@@ -31,6 +31,7 @@ const FOREVER: i64 = 253_402_300_799;
 pub fn run(app: &App, folder: &Path) -> Result<String> {
     let mut lines = move_rows(app, folder, names::parse)?;
     people::reload(app)?;
+    sports::import(app, &folder.join("files"))?;
     lines.extend(
         files::put(&folder.join("files"), &app.config.data_dir)
             .context("Filerne kunne ikke lægges på plads. Resten er flyttet; kør igen.")?,

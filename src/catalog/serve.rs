@@ -2,6 +2,7 @@
 //! names and order may only change together with what is installed there.
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
+use anyhow::Result;
 use chrono::Datelike;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -256,16 +257,18 @@ impl Extra {
     }
 }
 
-/// `extra` is the last path part: `genre=Drama&skip=100` or empty.
-pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &str) -> Option<Value> {
+/// `extra` is the last path part: `genre=Drama&skip=100` or empty. None: there
+/// is no such row. An error: the service behind the row is down.
+pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &str) -> Result<Option<Value>> {
     let profile = viewer.person.profile;
     let view = data::view(app, profile);
     let first_page = extra.is_empty();
     let extra = Extra::parse(extra);
-    let metas = match source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id)? {
+    let Some(source) = source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id) else { return Ok(None) };
+    let metas = match source {
         Source::Empty => Vec::new(),
         Source::TitleSearch(_) if extra.search.is_empty() || extra.search.len() > 120 => Vec::new(),
-        Source::TitleSearch(kind) => meta::page::search(app, viewer, kind.as_str(), &extra.search).await,
+        Source::TitleSearch(kind) => meta::page::search(app, viewer, kind.as_str(), &extra.search).await?,
         // Each sports row is one page.
         Source::Sports if extra.skip > 0 => Vec::new(),
         Source::Sports => sports::row(app, id).await.unwrap_or_default().iter().map(|item| card(item, None)).collect(),
@@ -281,7 +284,7 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
     if first_page {
         warm(app, viewer, &metas);
     }
-    Some(json!({ "metas": metas }))
+    Ok(Some(json!({ "metas": metas })))
 }
 
 /// A personal row. Whatever it says, children only see their own titles.

@@ -77,6 +77,7 @@ async fn main() -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&app.config.listen).await?;
     tracing::info!(address = %app.config.listen, "ready");
     tokio::spawn(jobs::forever(app.clone()));
+    tokio::spawn(catalog::personal::episodes::refresh_forever(app.clone()));
     let service = server::router(app).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service)
         .with_graceful_shutdown(async {
