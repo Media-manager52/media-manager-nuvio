@@ -260,13 +260,13 @@ fn cards() {
 
 #[test]
 fn addon_identity_per_profile() {
-    let main = describe(Profile::Main, true, "https://addon.test", Vec::new());
+    let main = describe(Profile::Main, true, "https://addon.test/assets/logo.png", Vec::new());
     assert_eq!((main["id"].as_str(), main["name"].as_str()), (Some("community.media-manager.private"), Some("Media Manager")));
     assert_eq!(main["idPrefixes"], json!(["tt", "tmdb:", "ufc:", "boxing:", "wwe:", "nxt:", "aew:"]));
     assert_eq!(main["resources"][1]["idPrefixes"], main["idPrefixes"]);
     assert_eq!(main["logo"], "https://addon.test/assets/logo.png");
     for profile in [Profile::Teen, Profile::Kids] {
-        let kids = describe(profile, true, "https://addon.test", Vec::new());
+        let kids = describe(profile, true, "https://addon.test/assets/logo.png", Vec::new());
         assert_eq!((kids["id"].as_str(), kids["name"].as_str()), (Some("community.media-manager.kids"), Some("Media Manager Børn")));
         assert_eq!(kids["idPrefixes"], json!(["tt", "tmdb:"]));
     }

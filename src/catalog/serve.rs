@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     app::App,
     catalog::{
+        collections,
         data::{self, Item, View, genres, plan::Filled},
         personal,
     },
@@ -58,10 +59,10 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
     }
     let month = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).month();
     let catalogs = listed(&view, viewer.person.profile, !app.config.keys.tmdb.is_empty(), month, &filled);
-    describe(viewer.person.profile, !app.config.keys.tmdb.is_empty(), &app.config.public_url, catalogs)
+    describe(viewer.person.profile, !app.config.keys.tmdb.is_empty(), &collections::logo_url(app), catalogs)
 }
 
-fn describe(profile: Profile, tmdb: bool, public_url: &str, catalogs: Vec<Value>) -> Value {
+fn describe(profile: Profile, tmdb: bool, logo: &str, catalogs: Vec<Value>) -> Value {
     let (id, name, description) = if profile.children() {
         ("community.media-manager.kids", "Media Manager Børn", "Film og serier for børn. Kun titler i børnekatalogerne kan afspilles.")
     } else {
@@ -84,7 +85,7 @@ fn describe(profile: Profile, tmdb: bool, public_url: &str, catalogs: Vec<Value>
         "version": VERSION,
         "name": name,
         "description": description,
-        "logo": format!("{public_url}/assets/logo.png"),
+        "logo": logo,
         "types": kinds,
         "idPrefixes": prefixes,
         "resources": [
