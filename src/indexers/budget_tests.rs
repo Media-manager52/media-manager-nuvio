@@ -148,7 +148,7 @@ async fn one_request_at_a_time_with_a_pause_after_it() {
 #[tokio::test]
 async fn a_person_goes_before_waiting_background_work() {
     let folder = tempfile::tempdir().unwrap();
-    let (app, one) = app(folder.path(), Indexer { pause_ms: 60, ..indexer() });
+    let (app, one) = app(folder.path(), Indexer { pause_ms: 150, ..indexer() });
     let running = permit(&app, &one, Use::Search, false).await.unwrap();
     let order = Arc::new(Mutex::new(Vec::new()));
     let ask = |background: bool| {

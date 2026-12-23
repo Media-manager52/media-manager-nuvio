@@ -128,7 +128,7 @@ async fn a_failed_search_is_not_an_empty_answer() {
         assert_eq!(first, 1, "{says}: nothing more is sent to an indexer that said stop");
         assert!((w.cooling_down() - wait).abs() <= 1, "{says}: {}", w.cooling_down());
         let text = format!("{error:#}");
-        assert!(wait > 0 || text.contains(says), "{text}");
+        assert!(text.contains(says), "{text}");
         assert_eq!(error.is::<Unavailable>(), wait > 0, "{text}");
         assert!(!text.contains(KEY) && !text.contains("http://") && !text.contains("invalid"), "{text}");
     }

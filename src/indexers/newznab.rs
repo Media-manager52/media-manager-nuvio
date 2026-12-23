@@ -61,7 +61,8 @@ async fn search_until(
                     }
                 }
             }
-            Err(error) => failure = Some(error),
+            // The first one says why; the next is often only "cooling down".
+            Err(error) => _ = failure.get_or_insert(error),
         }
         if found.iter().any(&wanted) {
             failure = None;
@@ -169,9 +170,9 @@ fn upload_id(indexer: &Indexer, guid: &str) -> Option<String> {
     (bare && page.origin() == site.origin() && plain(id)).then(|| id.into())
 }
 
-/// Most indexers take `t=get`. Those here answer it with a redirect that
-/// needs the key, or count it differently, so their own link is used. The key
-/// was taken out of the link when it was read and is put back here.
+/// Most indexers take `t=get`. Those named here are fetched the way the old
+/// program was verified to work with them. The key was taken out of the link
+/// when it was read and is put back here.
 fn download_address(indexer: &Indexer, release: &Release) -> Result<Url> {
     let id = upload_id(indexer, &release.guid).ok_or_else(|| anyhow!("{} gave this upload no usable id", indexer.name))?;
     let site = Url::parse(&indexer.url).map_err(|_| anyhow!("{} has no valid address", indexer.name))?;
