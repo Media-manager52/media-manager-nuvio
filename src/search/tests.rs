@@ -47,7 +47,18 @@ fn read(target: Target) -> impl Fn(&Release) -> Option<Upload> + Clone + Send + 
     }
 }
 
-fn search<A>(target: Target, background: bool, ask: A) -> Search<A, impl Fn(&Release) -> Option<Upload> + Clone + Send + 'static> {
+type Asking = futures::future::BoxFuture<'static, Result<(Vec<Release>, bool)>>;
+
+/// `ask` gives everything the indexer has.
+fn search<F: Future<Output = Result<Vec<Release>>> + Send + 'static>(
+    target: Target,
+    background: bool,
+    ask: impl Fn(Indexer) -> F + Clone + Send + 'static,
+) -> Search<impl Fn(Indexer) -> Asking + Clone + Send + 'static, impl Fn(&Release) -> Option<Upload> + Clone + Send + 'static> {
+    let ask = move |i: Indexer| -> Asking {
+        let answer = ask(i);
+        Box::pin(async move { Ok((answer.await?, true)) })
+    };
     Search { read: read(target.clone()), target, background, ask }
 }
 
@@ -110,11 +121,15 @@ async fn waited(fast: &'static str, slow: &'static str) -> (Duration, Vec<String
 
 #[tokio::test]
 async fn waits_longer_for_oldboys_and_without_danish() {
-    for (fast, slow, least) in
-        [("Film.DANiSH", "b", FAST.enough), ("Film.DANiSH", "oldboys", FAST.oldboys), ("Film.English", "b", FAST.no_danish)]
-    {
+    for (fast, slow, least) in [
+        ("Film.DANiSH", "b", FAST.enough),
+        ("Film.DANiSH", "oldboys", FAST.oldboys),
+        ("Film.English", "b", FAST.no_danish),
+        ("Film.English", "oldboys", FAST.oldboys),
+    ] {
         let (time, found, complete, ..) = waited(fast, slow).await;
         assert!(time >= least, "{fast} {slow}: {time:?}");
+        assert!(slow != "oldboys" || time < FAST.no_danish, "{fast} {slow}: {time:?}");
         assert_eq!((found, complete), (vec![fast.to_string()], false));
     }
 }
@@ -135,6 +150,23 @@ async fn a_late_answer_is_used_next_time_and_not_waited_for_twice() {
     late.wait_for(Option::is_some).await.unwrap();
     let (uploads, complete) = again().await.unwrap();
     assert_eq!((names(&uploads), complete), (vec!["Film.English", "Film.Late"], true));
+}
+
+#[tokio::test]
+async fn pages_that_come_later_are_in_the_next_list() {
+    let (state, asked) = (State::default(), Arc::new(AtomicUsize::new(0)));
+    for (requests, want, all) in [(1, vec!["Film.1"], false), (2, vec!["Film.1", "Film.2"], true), (2, vec!["Film.1", "Film.2"], true)] {
+        let counter = asked.clone();
+        let ask = move |_: Indexer| {
+            let first = counter.fetch_add(1, SeqCst) == 0;
+            let mut pages = vec![release("oldboys", "1", "Film.1"), release("oldboys", "2", "Film.2")];
+            pages.truncate(if first { 1 } else { 2 });
+            async move { Ok((pages, !first)) }
+        };
+        let search = Search { target: movie(), background: false, ask, read: read(movie()) };
+        let (uploads, complete) = gather(&state, &indexers(&["oldboys"]), search, &FAST, |_| true).await.unwrap();
+        assert_eq!((names(&uploads), complete, asked.load(SeqCst)), (want, all, requests));
+    }
 }
 
 #[tokio::test]
@@ -230,7 +262,7 @@ async fn unusable_danish_does_not_end_the_wait() {
 #[test]
 fn memory_stays_bounded() {
     let mut memory = Memory::default();
-    let (_send, answer) = watch::channel(Some(Answer { at: Instant::now(), uploads: Some(Default::default()) }));
+    let (_send, answer) = watch::channel(Some(Answer { at: Instant::now(), uploads: Some(Default::default()), whole: true }));
     for n in 0..MOST_QUERIES + 5 {
         memory.make_room(&FAST);
         let query = Query { started: Instant::now(), background: false, answer: answer.clone() };

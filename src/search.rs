@@ -37,10 +37,10 @@ const MOST_SEASONS: usize = 200;
 struct Limits {
     /// How long a list waits for an indexer once something Danish is found …
     enough: Duration,
-    /// … for OldBoys, the source of Danish speech …
-    oldboys: Duration,
     /// … and while nothing Danish is found.
     no_danish: Duration,
+    /// OldBoys is slow but the source of Danish speech: always this long.
+    oldboys: Duration,
     /// An indexer's whole time, also after the list was answered without it.
     indexer: Duration,
     keep: Duration,
@@ -50,8 +50,8 @@ struct Limits {
 
 const LIMITS: Limits = Limits {
     enough: Duration::from_millis(2500),
-    oldboys: Duration::from_secs(3),
     no_danish: Duration::from_millis(4500),
+    oldboys: Duration::from_secs(3),
     indexer: Duration::from_secs(35),
     keep: Duration::from_secs(5 * 60),
     keep_failure: Duration::from_secs(90),
@@ -86,12 +86,15 @@ struct Answer {
     at: Instant,
     /// None: the indexer failed or used all its time.
     uploads: Option<Arc<Vec<Upload>>>,
+    /// False: more pages are on their way, so the next list asks again. That
+    /// costs no request for the pages already here.
+    whole: bool,
 }
 
 enum Status {
     Running,
     Failed,
-    Found(Arc<Vec<Upload>>),
+    Found { uploads: Arc<Vec<Upload>>, whole: bool },
 }
 
 impl Query {
@@ -99,17 +102,17 @@ impl Query {
         // Asked before reading the answer: a task that ended without one failed.
         let ended = self.answer.has_changed().is_err();
         match &*self.answer.borrow() {
-            Some(Answer { uploads: Some(uploads), .. }) => Status::Found(uploads.clone()),
+            Some(Answer { uploads: Some(uploads), whole, .. }) => Status::Found { uploads: uploads.clone(), whole: *whole },
             None if !ended => Status::Running,
             _ => Status::Failed,
         }
     }
 
     fn fresh(&self, limits: &Limits) -> bool {
-        let answered = self.answer.borrow().as_ref().map(|a| (a.at, a.uploads.is_some()));
+        let answered = self.answer.borrow().as_ref().map(|a| (a.at, a.uploads.is_some(), a.whole));
         match answered {
-            Some((at, true)) => at.elapsed() < limits.keep,
-            Some((at, false)) => at.elapsed() < limits.keep_failure,
+            Some((at, true, whole)) => whole && at.elapsed() < limits.keep,
+            Some((at, false, _)) => at.elapsed() < limits.keep_failure,
             None => matches!(self.status(), Status::Running),
         }
     }
@@ -117,7 +120,7 @@ impl Query {
     /// A background query waits behind people and gives up early, so a person
     /// uses only what it found.
     fn serves(&self, background: bool) -> bool {
-        background || !self.background || matches!(self.status(), Status::Found(_))
+        background || !self.background || matches!(self.status(), Status::Found { .. })
     }
 }
 
@@ -152,7 +155,7 @@ pub struct Found {
     /// Matched, with name facts, same upload merged; not ranked. The ids are
     /// new in every answer, also when the uploads were already known.
     pub candidates: Vec<Candidate>,
-    /// False when an indexer was slow or failed; such a list is kept briefly.
+    /// False when an indexer was slow, failed or has more pages coming; such a list is kept briefly.
     pub complete: bool,
 }
 
@@ -180,7 +183,11 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
         let (app, target, title) = (app.clone(), target.clone(), title.clone());
         move |indexer: Indexer| {
             let (app, target, title) = (app.clone(), target.clone(), title.clone());
-            async move { indexers::search(&app, &indexer, &target, &title, background).await }
+            async move {
+                let releases = indexers::search(&app, &indexer, &target, &title, background).await?;
+                let more = indexer.kind == "oldboys" && indexers::oldboys::unfinished(&app, &indexer, &target, &title);
+                Ok((releases, !more))
+            }
         }
     };
     let read = {
@@ -200,7 +207,8 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
     Ok(Found { candidates: merge::merge(uploads, |indexer| resting.contains(indexer)), complete: complete && used_up.is_empty() })
 }
 
-/// What to ask for, how to ask one indexer, and how to tell the title's uploads.
+/// What to ask for, how to ask one indexer (its uploads, and whether that is
+/// all of them), and how to tell the title's uploads.
 #[derive(Clone)]
 struct Search<A, R> {
     target: Target,
@@ -220,7 +228,7 @@ async fn gather<A, F, R>(
 ) -> Result<(Vec<Upload>, bool)>
 where
     A: Fn(Indexer) -> F + Clone + Send + 'static,
-    F: Future<Output = Result<Vec<Release>>> + Send + 'static,
+    F: Future<Output = Result<(Vec<Release>, bool)>> + Send + 'static,
     R: Fn(&Release) -> Option<Upload> + Clone + Send + 'static,
 {
     let queries = start(state, indexers, &search, limits);
@@ -230,13 +238,13 @@ where
         for (indexer, query) in indexers.iter().zip(&queries) {
             match query.status() {
                 Status::Running => running.push((indexer, query)),
-                Status::Found(uploads) => danish = danish || uploads.iter().any(|u| usable(u) && u.danish()),
+                Status::Found { uploads, .. } => danish = danish || uploads.iter().any(|u| usable(u) && u.danish()),
                 Status::Failed => {}
             }
         }
         let wait = |indexer: &Indexer| match () {
-            _ if !danish => limits.no_danish,
             _ if indexer.kind == "oldboys" => limits.oldboys,
+            _ if !danish => limits.no_danish,
             _ => limits.enough,
         };
         // Counted from each query's own start: nobody waits again for an
@@ -256,10 +264,10 @@ where
     if statuses.iter().all(|s| matches!(s, Status::Failed)) {
         bail!("no indexer could answer");
     }
-    let complete = statuses.iter().all(|s| matches!(s, Status::Found(_)));
+    let complete = statuses.iter().all(|s| matches!(s, Status::Found { whole: true, .. }));
     let mut all = Vec::new();
     for status in &statuses {
-        if let Status::Found(uploads) = status {
+        if let Status::Found { uploads, .. } = status {
             all.extend(uploads.iter().filter(|u| usable(u)).cloned());
         }
     }
@@ -270,7 +278,7 @@ where
 fn start<A, F, R>(state: &State, indexers: &[Indexer], search: &Search<A, R>, limits: &'static Limits) -> Vec<Query>
 where
     A: Fn(Indexer) -> F + Clone + Send + 'static,
-    F: Future<Output = Result<Vec<Release>>> + Send + 'static,
+    F: Future<Output = Result<(Vec<Release>, bool)>> + Send + 'static,
     R: Fn(&Release) -> Option<Upload> + Clone + Send + 'static,
 {
     let mut memory = lock(&state.0);
@@ -297,10 +305,10 @@ where
             let started = Instant::now();
             // A crash counts as a failure, so the indexer gets the same pause.
             let asking = AssertUnwindSafe(ask_one(&memory, indexer, search)).catch_unwind();
-            let uploads = match tokio::time::timeout(limits.indexer, asking).await {
-                Ok(Ok(Ok(uploads))) => {
+            let answer = match tokio::time::timeout(limits.indexer, asking).await {
+                Ok(Ok(Ok((uploads, whole)))) => {
                     tracing::debug!(indexer = name, uploads = uploads.len(), ms = started.elapsed().as_millis() as u64, "indexer answered");
-                    Some(Arc::new(uploads))
+                    Some((Arc::new(uploads), whole))
                 }
                 Ok(Ok(Err(error))) => {
                     tracing::warn!(indexer = name, %error, "indexer search failed");
@@ -315,16 +323,17 @@ where
                     None
                 }
             };
-            let _ = send.send(Some(Answer { at: Instant::now(), uploads }));
+            let (uploads, whole) = answer.unzip();
+            let _ = send.send(Some(Answer { at: Instant::now(), uploads, whole: whole.unwrap_or(false) }));
         });
     }
     queries
 }
 
-async fn ask_one<A, F, R>(memory: &Mutex<Memory>, indexer: Indexer, search: Search<A, R>) -> Result<Vec<Upload>>
+async fn ask_one<A, F, R>(memory: &Mutex<Memory>, indexer: Indexer, search: Search<A, R>) -> Result<(Vec<Upload>, bool)>
 where
     A: Fn(Indexer) -> F,
-    F: Future<Output = Result<Vec<Release>>>,
+    F: Future<Output = Result<(Vec<Release>, bool)>>,
     R: Fn(&Release) -> Option<Upload>,
 {
     let target = &search.target;
@@ -335,14 +344,14 @@ where
         let known = lock(memory).seasons.get(key).map(|s| s.releases.clone());
         let uploads = read_all(&known.unwrap_or_default(), &search.read);
         if !uploads.is_empty() {
-            return Ok(uploads);
+            return Ok((uploads, true));
         }
     }
-    let found = (search.ask)(indexer).await?;
+    let (found, whole) = (search.ask)(indexer).await?;
     if let Some(key) = season {
         lock(memory).add_to_season(key, &found);
     }
-    Ok(read_all(&found, &search.read))
+    Ok((read_all(&found, &search.read), whole))
 }
 
 fn read_all(releases: &[Release], read: &impl Fn(&Release) -> Option<Upload>) -> Vec<Upload> {
