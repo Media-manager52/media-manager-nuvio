@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::{ConnectInfo, Path, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::get,
 };
 use serde_json::{Value, json};
@@ -18,6 +18,19 @@ use crate::{
     people, playback, streams, web,
 };
 
+/// Where a request really comes from.
+pub fn client_address(headers: &HeaderMap, peer: SocketAddr) -> String {
+    let peer = peer.ip().to_canonical();
+    // Only the proxy on this server or a private network may name the client.
+    let private = match peer {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        std::net::IpAddr::V6(ip) => ip.is_loopback(),
+    };
+    let named =
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string());
+    named.filter(|_| private).unwrap_or_else(|| peer.to_string())
+}
+
 /// The person behind a token, or None. `no_teen` is the `uden-unge` address.
 pub fn viewer(app: &App, token: &str, no_teen: bool, headers: &HeaderMap, peer: SocketAddr) -> Option<Viewer> {
     let mut person = people::by_token(app, token)?;
@@ -28,15 +41,7 @@ pub fn viewer(app: &App, token: &str, no_teen: bool, headers: &HeaderMap, peer: 
         }
         base_url += "/uden-unge";
     }
-    // Only the proxy on this server or a private network may name the client.
-    let private = match peer.ip().to_canonical() {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
-        std::net::IpAddr::V6(ip) => ip.is_loopback(),
-    };
-    let forwarded =
-        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string());
-    let address = forwarded.filter(|_| private).unwrap_or_else(|| peer.ip().to_canonical().to_string());
-    Some(Viewer { person, base_url, address })
+    Some(Viewer { person, base_url, address: client_address(headers, peer) })
 }
 
 fn json_answer(value: Value, max_age: u32) -> Response {
@@ -61,20 +66,28 @@ async fn person_page(
     let Some(viewer) = viewer(&app, &token, no_teen, &headers, peer) else { return not_found() };
     let parts: Vec<&str> = rest.split('/').collect();
     let mut answer = match parts.as_slice() {
-        ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 300),
-        ["catalog", kind, id, extra @ ..] if extra.len() <= 1 => {
-            let (id, extra) = match extra {
-                [] => (id.trim_end_matches(".json"), ""),
-                [extra, ..] => (*id, extra.trim_end_matches(".json")),
-            };
+        ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 60),
+        ["configure"] => Redirect::temporary(&format!("{}/{token}/min-side", app.config.public_url)).into_response(),
+        ["catalog", kind, id, extra @ ..] => {
+            // A pasted link in the search field holds slashes itself.
+            let joined = extra.join("/");
+            let (id, extra) =
+                if extra.is_empty() { (id.trim_end_matches(".json"), "") } else { (*id, joined.strip_suffix(".json").unwrap_or(&joined)) };
             match catalog::serve::catalog(&app, &viewer, kind, id, extra).await {
-                Some(value) => json_answer(value, 300),
+                Some(value) => json_answer(value, if id == catalog::serve::WATCHLIST { 0 } else { 300 }),
                 None => not_found(),
             }
         }
         ["meta", kind, id] => match meta::page::page(&app, &viewer, kind, id.trim_end_matches(".json")).await {
-            Some(value) => json_answer(value, 3600),
-            None => not_found(),
+            Ok(Some(value)) => json_answer(value, 3600),
+            Ok(None) => not_found(),
+            // Not 404: the app asks its next addon, and this one again later.
+            Err(error) => {
+                tracing::warn!("title page {kind} {id}: {error:#}");
+                let mut answer = json_answer(json!({ "err": "meta unavailable" }), 0);
+                *answer.status_mut() = StatusCode::BAD_GATEWAY;
+                answer
+            }
         },
         ["stream", kind, id] => match Target::parse(kind, id) {
             Some(target) if people::may_open(&app, viewer.person.profile, &target) => {
