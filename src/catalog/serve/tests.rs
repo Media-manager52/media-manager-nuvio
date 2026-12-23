@@ -278,11 +278,11 @@ async fn a_row_from_the_files() {
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |_, _| {});
     let viewer = Viewer { person: Person { profile: Profile::Kids, ..Default::default() }, ..Default::default() };
-    assert_eq!(catalog(&app, &viewer, "movie", "born-pop", "").await, None, "no files yet");
+    assert_eq!(catalog(&app, &viewer, "movie", "born-pop", "").await.unwrap(), None, "no files yet");
     std::fs::write(settings::path(&app, Profile::Kids), KIDS).unwrap();
     std::fs::write(data::path(&app, Profile::Kids), serde_json::to_string(&*kids().snapshot).unwrap()).unwrap();
     let ids = async |kind: &str, id: &str, extra: &str| {
-        let answer = catalog(&app, &viewer, kind, id, extra).await?;
+        let answer = catalog(&app, &viewer, kind, id, extra).await.unwrap()?;
         Some(answer["metas"].as_array().unwrap().iter().map(|meta| meta["id"].as_str().unwrap().to_string()).collect::<Vec<_>>())
     };
     assert_eq!(ids("Børnefilm", "born-pop", "skip=0").await.unwrap(), ["tt0000001"]);
