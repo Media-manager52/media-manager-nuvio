@@ -282,9 +282,9 @@ fn trim(rows: Vec<Row>, target: &Target, kids: bool) -> (Vec<Row>, Vec<Row>) {
         let tier = &mut tiers[facts.picture.rank as usize];
         let cap = if matches!(facts.picture.rank, 4 | 6) { 4 } else { 2 };
         let keep = *role != Role::Plain || first_part || *look == 0 && *tier < cap;
-        if keep {
+        if keep && *role == Role::Plain {
             *look += 1;
-            *tier += (*role == Role::Plain) as usize;
+            *tier += 1;
         }
         keep
     })

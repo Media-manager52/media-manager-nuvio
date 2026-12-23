@@ -121,9 +121,26 @@ fn english() -> Title {
 fn order(viewer: &Viewer, target: &Target, list: &[Candidate]) -> Vec<String> {
     rank(viewer, target, &english(), list.to_vec()).into_iter().map(|c| c.id).collect()
 }
-/// The part after the last dash of each name: "A B C".
+/// The part after the last dash of each name, shown or not: "A B C".
 fn letters(viewer: &Viewer, target: &Target, list: &[Candidate]) -> String {
-    order(viewer, target, list).iter().map(|n| n.rsplit('-').next().unwrap().to_string()).collect::<Vec<_>>().join(" ")
+    let Ranking { shown, rest } = rank_all(viewer, target, &english(), list.to_vec());
+    shown
+        .into_iter()
+        .chain(rest)
+        .map(|c| c.id)
+        .collect::<Vec<_>>()
+        .iter()
+        .map(|n| n.rsplit('-').next().unwrap().to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+/// The two texts of every card on the TV.
+fn screen(viewer: &Viewer, target: &Target, list: &[Candidate]) -> Vec<(String, String)> {
+    let ranked = rank(viewer, target, &english(), list.to_vec());
+    cards(viewer, target, &english(), &ranked).into_iter().map(|c| (c.name, c.title)).collect()
+}
+fn names(viewer: &Viewer, target: &Target, list: &[Candidate]) -> Vec<String> {
+    screen(viewer, target, list).into_iter().map(|(name, _)| name).collect()
 }
 fn text(viewer: &Viewer, target: &Target, c: &Candidate) -> (String, String) {
     let card = card(viewer, target, &english(), c);
@@ -267,7 +284,7 @@ fn sizes() {
 }
 
 #[test]
-fn danish_comes_before_resolution_and_resolution_before_source() {
+fn danish_gives_the_first_card_and_resolution_the_rest() {
     let da: &[&str] = &["da", "en"];
     for (list, want) in [
         (
@@ -277,11 +294,11 @@ fn danish_comes_before_resolution_and_resolution_before_source() {
                 copy("M.2024.1080p.WEB-DL-C").subs(da),
                 copy("M.2024.720p.WEB-DL-D").subs(da),
             ],
-            "C D B A",
+            "C A B D",
         ),
         (vec![copy("M.1080p.BluRay-A").subs(da), copy("M.2160p.WEB-DL-B").subs(da)], "B A"),
-        // Known to lack Danish: below unknown, ahead of nothing but a lower resolution.
-        (vec![copy("M.2160p.REMUX-A").subs(&["en"]), copy("M.2160p.WEB-DL-B"), copy("M.1080p.BluRay-C")], "B A C"),
+        // Known to lack Danish: below unknown. With 4K first, the HD copy is second.
+        (vec![copy("M.2160p.REMUX-A").subs(&["en"]), copy("M.2160p.WEB-DL-B"), copy("M.1080p.BluRay-C")], "B C A"),
         // Danish text does not lift a poor picture above a good one.
         (vec![copy("M.480p.WEB-A").subs(da), copy("M.1080p.WEB-DL-B"), copy("M.720p.WEB-DL-C").subs(da)], "C B A"),
         (vec![copy("M.2160p.CAM.x-A"), copy("M.720p.WEB-DL-B")], "B A"),
@@ -300,7 +317,7 @@ fn a_season_pack_comes_before_single_episodes() {
         copy("Show.S01E01E02.1080p.WEB-D").subs(da),
         copy("Show.Complete.Series.1080p.WEB-E").subs(da),
     ];
-    assert_eq!(letters(&adult(), &episode(1), &list), "B A D C E");
+    assert_eq!(letters(&adult(), &episode(1), &list), "B A C D E");
     // Never at the cost of Danish.
     let list = [copy("Show.S01.1080p.WEB-A"), copy("Show.S01E01.1080p.WEB-B").subs(da)];
     assert_eq!(letters(&adult(), &episode(1), &list), "B A");
@@ -309,14 +326,10 @@ fn a_season_pack_comes_before_single_episodes() {
     assert_eq!(letters(&adult(), &episode(1), &list), "B A");
     // The pack that is already here leads, and says which season it is.
     let list = [copy("Show.S01E02.2160p.WEB-A").subs(da), copy("Show.S01.1080p.WEB-B").ready().measured(&["en"], da)];
-    let ranked = rank(&adult(), &episode(2), &english(), list.to_vec());
-    let cards = cards(&adult(), &episode(2), &english(), &ranked);
-    assert_eq!(cards[0].name, "⚡ Starter med det samme · 1080p");
-    assert_eq!(
-        cards[0].title,
-        "Ligger klar · Engelsk tale · Danske undertekster\nStreamingtjeneste · Hele sæson 1 i én pakke · Sprog fra sæsonpakken"
-    );
-    assert_eq!(cards[1].name, "▶ Afspil · 4K");
+    let cards = screen(&adult(), &episode(2), &list);
+    assert_eq!(cards[0].0, "▶ Førstevalg · ⚡ Klar · 1080p");
+    assert_eq!(cards[0].1, "Engelsk tale · Danske undertekster\nStreamingtjeneste · Hele sæson 1 i én pakke · Sprog fra sæsonpakken");
+    assert_eq!(cards[1].0, "4K");
 }
 
 #[test]
@@ -412,7 +425,7 @@ fn dolby_vision_without_fallback_follows_the_tv() {
 }
 
 #[test]
-fn the_top_of_the_list_says_what_each_card_is_for() {
+fn prepared_copies_come_first() {
     let da: &[&str] = &["da"];
     let list = [
         copy("M.2020.2160p.BluRay.REMUX-A").gb(60),
@@ -422,25 +435,51 @@ fn the_top_of_the_list_says_what_each_card_is_for() {
         copy("M.2020.1080p.WEB-DL-E").gb(3),
         copy("M.2020.720p.WEB-DL-F").gb(2).ready(),
     ];
-    let ranked = rank(&adult(), &film(), &english(), list.to_vec());
-    let names: Vec<String> = cards(&adult(), &film(), &english(), &ranked).into_iter().map(|c| c.name).collect();
-    assert_eq!(
-        names,
-        ["▶ Afspil · 4K", "⚡ Starter med det samme · 720p", "1080p · Mindre fil", "1080p", "4K", "1080p"],
-        "{:?}",
-        ranked.iter().map(|c| &c.id).collect::<Vec<_>>()
-    );
-    // Beside a 4K copy a lighter one without Danish will do.
+    assert_eq!(letters(&adult(), &film(), &list), "F B D A C E");
+    assert_eq!(names(&adult(), &film(), &list), ["▶ Førstevalg · ⚡ Klar · 720p", "4K", "1080p · Mindre fil", "4K"]);
+    // The library before other prepared copies, and those before the search.
+    let list = [copy("M.2160p.WEB-A"), copy("M.2160p.WEB-B").ready(), copy("M.1080p.WEB-C").library()];
+    assert_eq!(letters(&adult(), &film(), &list), "C B A");
+    // The best copy says it is ready in the text, as it always has.
+    let one = [copy("M.1080p.WEB-A").subs(da).ready()];
+    let want = ("▶ Førstevalg · 1080p".into(), "Starter med det samme · Danske undertekster\nStreamingtjeneste".into());
+    assert_eq!(screen(&adult(), &film(), &one), [want]);
+    let want = ("▶ Førstevalg · 🇩🇰 Dansk tale ✓ · 1080p".into(), "Starter med det samme\nStreamingtjeneste".into());
+    let list = [copy("M.1080p.WEB-A").ready().measured(&["da"], &[]), copy("M.720p.WEB-B").ready(), copy("M.x-C")];
+    let cards = screen(&child(), &film(), &list);
+    assert_eq!(cards[0], want);
+    assert_eq!((cards[1].0.as_str(), cards[2].0.as_str()), ("⚡ Klar · 720p", "Ukendt kvalitet"));
+}
+
+#[test]
+fn a_4k_list_keeps_an_hd_copy_and_a_light_one() {
+    let da: &[&str] = &["da"];
+    // Beside a 4K copy a lighter one without Danish will do, and says so.
     let list = [copy("L.2160p.REMUX-A").subs(da).gb(61), copy("L.2160p.WEB-DL-B").subs(da).gb(18), copy("L.1080p.WEB-DL-C").gb(6)];
-    assert_eq!(letters(&adult(), &film(), &list), "A C B");
-    // Library first; a wish of one's own moves the mark to the first card.
-    let list = [copy("M.1080p.WEB-A").library(), copy("M.2160p.WEB-B")];
-    let first = |viewer: &Viewer| {
-        let ranked = rank(viewer, &film(), &english(), list.to_vec());
-        cards(viewer, &film(), &english(), &ranked).into_iter().map(|c| c.name).collect::<Vec<_>>()
-    };
-    assert_eq!(first(&adult()), ["⚡ Starter med det samme · 1080p", "▶ Afspil · 4K"]);
-    assert_eq!(first(&with(|p| p.device = "4k".into())), ["▶ Førstevalg · 4K", "⚡ Starter med det samme · 1080p"]);
+    let cards = screen(&adult(), &film(), &list);
+    assert_eq!(cards[1], ("1080p · Mindre fil".into(), "Dansk tekst ikke bekræftet\nStreamingtjeneste · 6,0 GB".into()));
+    // The HD copy second, the best 4K third, the light one fourth.
+    let list = [
+        copy("M.2160p.HDR.x-library").library().gb(50),
+        copy("M.2160p.REMUX-best").gb(60),
+        copy("M.2160p.WEB-other").gb(20),
+        copy("M.1080p.WEB-light").gb(5),
+        copy("M.1080p.BluRay-hd").subs(&["en"]).gb(40),
+    ];
+    assert_eq!(letters(&adult(), &film(), &list), "library hd best light other");
+    // Four 4K copies do not push the only HD ones out; 1080p before 720p.
+    let mut four: Vec<Candidate> = ["AAC", "AC3", "DTS", "TrueHD"].iter().map(|s| copy(&format!("M.2160p.WEB.{s}-{s}"))).collect();
+    let mut list = four.clone();
+    list.extend([copy("M.720p.WEB-hd"), copy("M.1080p.WEB-full")]);
+    assert_eq!(letters(&adult(), &film(), &list), "TrueHD full DTS AC3 AAC hd");
+    // An unknown quality is no HD copy.
+    list.truncate(4);
+    list.push(copy("M.WEB-unknown"));
+    assert_eq!(letters(&adult(), &film(), &list), "TrueHD DTS AC3 AAC unknown");
+    // A child keeps Danish speech before an English HD copy.
+    four.iter_mut().for_each(|c| c.facts.audio = strings(&["da"]));
+    four.push(copy("M.1080p.English.WEB-english"));
+    assert_eq!(letters(&child(), &film(), &four), "TrueHD DTS AC3 AAC english");
 }
 
 #[test]
@@ -486,13 +525,13 @@ fn one_card_per_file() {
     let ids = |list: &[Candidate]| list.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
     assert_eq!(
         ids(&ranking.shown),
-        ["B.2023.BluRay.1080p.REMUX-Aisha@RFX", "B.2023.1080p.BluRay.x264.HiDt", "B.2023.2160p.BluRay.REMUX", "B.2023.1080p.WEB-DL"]
+        ["B.2023.1080p.BluRay.x264.HiDt", "B.2023.BluRay.1080p.REMUX-Aisha@RFX", "B.2023.2160p.BluRay.REMUX", "B.2023.1080p.WEB-DL"]
     );
     // The other copies stay behind them for when one cannot play.
-    assert_eq!(ids(&ranking.rest), ["B.2023.BluRay.1080p.REMUX-Aisha", "B.2023.1080p.BluRay.x264"]);
+    assert_eq!(ids(&ranking.rest), ["B.2023.1080p.BluRay.x264", "B.2023.BluRay.1080p.REMUX-Aisha"]);
     // What was read beats what a name or an indexer claims.
     let list = [copy("F.1080p.WEB-A").gb(8).subs(&["da"]), copy("F.1080p.WEB-B").gb(8).measured(&["en"], &[]), copy("F.1080p.WEB-C").gb(5)];
-    assert_eq!(letters(&adult(), &film(), &list), "C B");
+    assert_eq!(letters(&adult(), &film(), &list), "C B A");
     for (a, b, cards) in [
         // A season and an episode are never one file.
         ("S.S01.1080p.WEB-A", "S.S01E01.1080p.WEB-A", 2),
@@ -505,30 +544,17 @@ fn one_card_per_file() {
 }
 
 #[test]
-fn a_short_list_keeps_every_resolution_and_every_part_of_a_fight_night() {
-    let mut list = vec![];
-    for i in 1..9 {
-        list.push(copy(&format!("M.2160p.WEB.{}", ["", "AAC", "AC3", "DTS"][i % 4])).gb(10 + i as u64));
-        list.push(copy(&format!("M.1080p.BluRay.{}", ["", "AAC", "AC3", "DTS"][i % 4])).gb(9 + i as u64));
-    }
-    list.push(copy("M.720p.WEB").gb(1));
-    let ranking = rank_all(&adult(), &film(), &english(), list.clone());
-    assert_eq!(ranking.shown.len(), MAX_CARDS);
-    assert_eq!(ranking.shown.len() + ranking.rest.len(), list.len());
-    let shown: Vec<String> = ranking.shown.iter().map(quality).collect();
-    assert!(shown.iter().filter(|q| *q == "4K").count() <= 5 && shown.contains(&"1080p".into()), "{shown:?}");
-
-    // Alike on the screen: one card.
+fn a_tv_shows_four_cards_that_differ() {
+    let list: Vec<Candidate> = ["AAC", "AC3", "DTS", "TrueHD", "FLAC"].iter().map(|s| copy(&format!("M.1080p.WEB.{s}"))).collect();
+    let ranking = rank_all(&adult(), &film(), &english(), list);
+    assert_eq!((ranking.shown.len(), ranking.rest.len()), (4, 1));
+    // Alike on the screen: the best and one more. The others wait behind.
     let alike: Vec<Candidate> = (1..6).map(|i| copy(&format!("M.720p.WEB-{i}")).gb(i)).collect();
-    assert_eq!(order(&adult(), &film(), &alike).len(), 2); // the pick and one more
-
-    let mut night: Vec<Candidate> =
-        ["", "AAC", "AC3", "DTS"].iter().flat_map(|s| ["1080p", "2160p"].map(|r| copy(&format!("UFC.325.{r}.WEB.{s}")))).collect();
-    night.push(copy("UFC.325.Prelims.1080p"));
-    night.push(copy("UFC.325.Early.Prelims.1080p"));
-    let shown = order(&adult(), &film(), &night);
-    assert!(!shown[0].contains("Prelims"));
-    assert_eq!(shown[shown.len() - 2..], ["UFC.325.Prelims.1080p", "UFC.325.Early.Prelims.1080p"]);
+    assert_eq!(order(&adult(), &film(), &alike), ["M.720p.WEB-5", "M.720p.WEB-4"]);
+    assert_eq!(letters(&adult(), &film(), &alike), "5 4 3 2 1");
+    // The main card of a fight night first, whatever the prelims offer.
+    let night = ["UFC.325.Early.Prelims.1080p.x-C", "UFC.325.Prelims.2160p.x-B", "UFC.325.720p.WEB-A"].map(copy);
+    assert_eq!(letters(&adult(), &film(), &night), "A B C");
 }
 
 #[test]
