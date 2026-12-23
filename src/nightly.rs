@@ -99,7 +99,12 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
     let (mut guesses, mut silent) = (0, 0);
     for (done, job) in jobs.iter().enumerate() {
         let key = job.key();
-        if ready(app, &job.target, job.danish()).await {
+        let Some(available) = ready(app, &job.target, job.danish()).await else {
+            report.not_reached = (jobs.len() - done) as u32;
+            app.db.set_setting(NOTES, &notes)?;
+            return Ok("AltMount-mappen svarer ikke".into());
+        };
+        if available {
             notes.remove(&key);
             report.skipped += 1;
             continue;
@@ -183,16 +188,22 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
 }
 
 /// Is a good file ready already? Asks no indexer.
-async fn ready(app: &App, target: &Target, danish: bool) -> bool {
-    let mut files: Vec<Candidate> = library::find(app, target);
-    files.extend(altmount::ready_for(app, target));
-    measure::apply(app, target, &mut files);
+/// A slow mount is not evidence that we need another upload.
+async fn ready(app: &App, target: &Target, danish: bool) -> Option<bool> {
+    let wanted = target.clone();
+    let files = altmount::aside(app, move |app| {
+        let mut files = library::find(app, &wanted);
+        files.extend(altmount::ready_for(app, &wanted));
+        measure::apply(app, &wanted, &mut files);
+        files
+    })
+    .await?;
     if files.is_empty() {
-        return false;
+        return Some(false);
     }
     // Tells a 3D copy from a film that is called 3D, and a dub from the original.
     let title = meta::title(app, target).await.unwrap_or_default();
-    files.iter().any(|c| choose::covers(target, &title, c, danish))
+    Some(files.iter().any(|c| choose::covers(target, &title, c, danish)))
 }
 
 /// Waits while somebody watches, and a moment after, so the change to the next

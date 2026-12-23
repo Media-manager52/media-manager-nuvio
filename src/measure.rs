@@ -70,11 +70,15 @@ pub async fn measure(app: &App, target: &Target, candidate: &Candidate, path: &s
     if let Some(found) = recent(app, target, &candidate.release)? {
         return Ok(found);
     }
-    let file = altmount::on_mount(app, path).context("the file is not on the AltMount mount")?;
     // A file straight in the category folder has other uploads' NFO beside it.
     let own_folder = path.split('/').filter(|p| !p.is_empty()).count() > 2;
     let measured = timeout(TOTAL, async {
         let _turn = app.measure.turns.acquire().await?;
+        let path = path.to_owned();
+        let file = altmount::aside(app, move |app| altmount::on_mount(app, &path))
+            .await
+            .context("AltMount did not answer in time")?
+            .context("the file is not on the AltMount mount")?;
         read(&file, own_folder).await
     })
     .await

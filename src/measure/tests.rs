@@ -348,3 +348,16 @@ fn an_unnamed_speech_track_is_remembered_until_the_nfo_names_it() {
     tracks.use_nfo("Audio #1\nLanguage : English\nAudio #2\nLanguage : Danish\n");
     assert!(!tracks.measured.unnamed_audio && tracks.measured.audio == ["en", "da"]);
 }
+
+#[tokio::test]
+async fn file_lookup_waits_for_a_measurement_slot_and_missing_files_are_inconclusive() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    let all = app.measure.turns.acquire_many(AT_ONCE as u32).await.unwrap();
+    let (target, upload) = (episode(1, 2), candidate("a", "1", 1_000_000));
+    let mut pending = Box::pin(measure(&app, &target, &upload, "/missing"));
+    assert!(futures::poll!(&mut pending).is_pending());
+    drop(all);
+    assert!(pending.await.unwrap_err().downcast_ref::<Unplayable>().is_none());
+    assert!(recent(&app, &target, &upload.release).unwrap().is_none());
+}

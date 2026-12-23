@@ -36,12 +36,23 @@ const LONGEST: Duration = Duration::from_secs(client::PATIENCE + 15);
 /// How long the mount may take to show a file AltMount says is ready.
 const VISIBLE_WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
-#[derive(Default)]
 pub struct State {
+    file_slots: Arc<tokio::sync::Semaphore>,
     jobs: Flights<Result<Prepared, Failure>>,
     nzbs: Flights<Result<Arc<Vec<u8>>, Trouble>>,
     /// When each upload (with title) failed without a clear reason.
     failures: Mutex<HashMap<(String, String), Vec<i64>>>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            file_slots: Arc::new(tokio::sync::Semaphore::new(16)),
+            jobs: Flights::default(),
+            nzbs: Flights::default(),
+            failures: Mutex::default(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,9 +79,19 @@ fn category(app: &App) -> &str {
 }
 
 /// Runs file work aside: a mount that hangs must not stop the program.
-async fn aside<T: Send + 'static>(app: &App, work: impl FnOnce(&App) -> T + Send + 'static) -> Option<T> {
-    let app = app.clone();
-    tokio::time::timeout(Duration::from_secs(5), tokio::task::spawn_blocking(move || work(&app))).await.ok()?.ok()
+pub(crate) async fn aside<T: Send + 'static>(app: &App, work: impl FnOnce(&App) -> T + Send + 'static) -> Option<T> {
+    let job = async {
+        let slot = app.altmount.file_slots.clone().acquire_owned().await.ok()?;
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || {
+            // A timed-out mount call keeps its slot until the OS returns.
+            let _slot = slot;
+            work(&app)
+        })
+        .await
+        .ok()
+    };
+    tokio::time::timeout(Duration::from_secs(5), job).await.ok()?
 }
 
 /// Reuses a prepared file when it is still there; else downloads the NZB and
@@ -100,7 +121,7 @@ async fn run(app: &App, target: &Target, candidate: &Candidate, background: bool
     if !candidate.library && is_dead(app, &upload) {
         return Err(Failure::Dead);
     }
-    if let Some(found) = reuse(app, target, candidate).await {
+    if let Some(found) = reuse(app, target, candidate).await? {
         return Ok(found);
     }
     if candidate.library {
@@ -119,7 +140,7 @@ async fn run(app: &App, target: &Target, candidate: &Candidate, background: bool
     forget_failures(app, target, &upload);
     let mut rows = BTreeMap::from([((target.season, target.episode), found.clone())]);
     if target.kind == Kind::Series {
-        for (episode, file) in episodes_beside(app, &found.path, &candidate.release.name).await {
+        for (episode, file) in episodes_beside(app, &found.path, &candidate.release.name).await.unwrap_or_default() {
             rows.entry(episode).or_insert(Prepared { path: file.path, size: file.size });
         }
         // AltMount gives a file without a number only when it is alone, so it
@@ -139,7 +160,7 @@ async fn run(app: &App, target: &Target, candidate: &Candidate, background: bool
 }
 
 /// A file prepared earlier, also as another episode of the same pack.
-async fn reuse(app: &App, target: &Target, candidate: &Candidate) -> Option<Prepared> {
+async fn reuse(app: &App, target: &Target, candidate: &Candidate) -> Result<Option<Prepared>, Failure> {
     let size_of = |path: String| aside(app, move |app| files::size(&app.config.altmount.mount, &path).map(|size| Prepared { path, size }));
     let (upload, wanted) = (candidate.release.upload_key(), (target.season, target.episode));
     let rows = app.db.with(|c| {
@@ -147,33 +168,36 @@ async fn reuse(app: &App, target: &Target, candidate: &Candidate) -> Option<Prep
             .query_map([&upload, &target.id], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
             .collect::<rusqlite::Result<Vec<((u16, u16), String)>>>()
     });
-    let rows = rows.unwrap_or_default();
+    let rows = rows.map_err(|_| Failure::Unavailable)?;
     if !candidate.library {
         if let Some((_, path)) = rows.iter().find(|(episode, _)| *episode == wanted)
-            && let Some(found) = size_of(path.clone()).await.flatten()
+            && let Some(found) = size_of(path.clone()).await.ok_or(Failure::Unavailable)?
         {
-            return Some(found);
+            return Ok(Some(found));
         }
         if target.kind == Kind::Series
             && let Some((_, path)) = rows.iter().find(|(episode, _)| *episode != wanted)
-            && let Some(file) = episodes_beside(app, path, &candidate.release.name).await.remove(&wanted)
+            && let Some(file) = episodes_beside(app, path, &candidate.release.name).await?.remove(&wanted)
         {
             let found = Prepared { path: file.path, size: file.size };
             save(app, target, candidate, &BTreeMap::from([(wanted, found.clone())]));
-            return Some(found);
+            return Ok(Some(found));
         }
     }
-    size_of(candidate.ready.clone()?).await.flatten()
+    match candidate.ready.clone() {
+        Some(path) => size_of(path).await.ok_or(Failure::Unavailable),
+        None => Ok(None),
+    }
 }
 
-async fn episodes_beside(app: &App, path: &str, release: &str) -> BTreeMap<(u16, u16), files::File> {
-    let Some(folder) = files::import_folder(path, category(app)) else { return BTreeMap::new() };
+async fn episodes_beside(app: &App, path: &str, release: &str) -> Result<BTreeMap<(u16, u16), files::File>, Failure> {
+    let Some(folder) = files::import_folder(path, category(app)) else { return Ok(BTreeMap::new()) };
     let release = release.to_string();
     let found = aside(app, move |app| {
         let seen = files::list(&app.config.altmount.mount, &folder)?;
         Some(files::episodes(&folder, &seen.videos, &release))
     });
-    found.await.flatten().unwrap_or_default()
+    Ok(found.await.ok_or(Failure::Unavailable)?.unwrap_or_default())
 }
 
 /// Downloads the NZB and lets AltMount open it.
@@ -244,7 +268,7 @@ async fn fetch_nzb(app: &App, release: &Release, background: bool) -> Result<Arc
     let (place, key) = (folder.clone(), upload.clone());
     // A removed indexer's cached NZB is not used either.
     let indexer = app.config.indexers.iter().find(|i| i.name == release.indexer && !i.disabled).ok_or(Trouble::Outage)?;
-    if let Some(body) = aside(app, move |_| nzbs::load(&place, &key)).await.flatten() {
+    if let Some(body) = aside(app, move |_| nzbs::load(&place, &key)).await.ok_or(Trouble::Outage)? {
         return Ok(Arc::new(body));
     }
     let download = tokio::time::timeout(Duration::from_secs(60), indexers::download(app, indexer, release, background));

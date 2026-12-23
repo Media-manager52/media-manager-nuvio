@@ -140,7 +140,7 @@ async fn prepare_next(app: &App, viewer: &Viewer, playing: &Choice) {
     let Ok(Some(page)) = meta::page::page(app, viewer, "series", &playing.target.id).await else { return };
     let Some(next) = next_aired(&page, &playing.target, Utc::now()) else { return };
     // Usually the season pack being watched holds it already.
-    if ready(app, &next, false).await {
+    if ready(app, &next, false).await != Some(false) {
         return;
     }
     let Ok(choices) = streams::ranked(app, viewer, &next, true).await else { return };

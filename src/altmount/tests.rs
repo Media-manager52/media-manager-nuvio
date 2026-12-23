@@ -391,3 +391,37 @@ async fn tells_whether_altmount_can_be_used() {
     let error = format!("{:?}", status(&off).await.unwrap_err());
     assert!(error.contains("svarer ikke") && !error.contains("the-api-key") && !error.contains("127.0.0.1"), "{error}");
 }
+
+#[tokio::test]
+async fn cancelled_file_work_keeps_its_slot_until_the_thread_exits() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    let slots = &app.altmount.file_slots;
+    let available = slots.available_permits();
+    let (started, wait) = tokio::sync::oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let worker = app.clone();
+    let task = tokio::spawn(async move {
+        aside(&worker, move |_| {
+            started.send(()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+        })
+        .await
+    });
+    wait.await.unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert_eq!(slots.available_permits(), available - 1);
+    release.send(()).unwrap();
+    let _all = tokio::time::timeout(Duration::from_secs(2), slots.acquire_many(available as u32)).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_file_workers_are_not_a_cache_miss() {
+    let place = Place::new().await;
+    let mut candidate = place.upload("Film.2026.1080p");
+    candidate.ready = Some("/nuvio/film.mkv".into());
+    place.app.altmount.file_slots.close();
+    assert_eq!(reuse(&place.app, &film(), &candidate).await, Err(Failure::Unavailable));
+    assert_eq!(fetch_nzb(&place.app, &candidate.release, false).await, Err(Trouble::Outage));
+}
