@@ -91,4 +91,10 @@ fn weekly_wrestling_by_date_the_american_one_first() {
     assert_eq!(ask(&title), ["search&q=WWE SmackDown 2026 11 27&cat=5000", "search&q=WWE SmackDown 2026 11 28&cat=5000"]);
     title.aired_at = Some("2026-11-27T20:00:00Z".into());
     assert_eq!(ask(&title), ["search&q=WWE SmackDown 2026 11 27&cat=5000"]);
+    // A date without a time is saved as midnight UTC.
+    title.aired_at = Some("2026-11-28T00:00:00Z".into());
+    assert_eq!(ask(&title), ["search&q=WWE SmackDown 2026 11 27&cat=5000", "search&q=WWE SmackDown 2026 11 28&cat=5000"]);
+    // Every series has a date; only these shows are uploaded by it.
+    title.original_name = None;
+    assert_eq!(ask(&title), ["tvsearch&q=Raw&season=27", "tvsearch&q=Raw&season=27&ep=48"]);
 }
