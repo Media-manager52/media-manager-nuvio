@@ -1,7 +1,7 @@
 //! What people probably open tonight, for the nightly preparation.
 use std::{collections::HashSet, time::Duration};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 
 use super::{episodes, load, may_open, watchlist};
@@ -9,7 +9,7 @@ use crate::{
     app::App,
     catalog::{data, data::Item},
     db,
-    meta::cinemeta,
+    meta::{cinemeta, tmdb},
     model::{Kind, Person, Profile, Target},
     people,
     playback::history,
@@ -39,13 +39,9 @@ pub async fn likely_tonight(app: &App) -> Vec<Target> {
             if seen.kind != Kind::Series || !may_open(app, person.profile, Kind::Series, &seen.id) {
                 continue;
             }
-            let page = if seen.id.starts_with("tt") {
-                tokio::time::timeout_at(deadline, cinemeta::meta(app, Kind::Series, &seen.id)).await.ok().and_then(Result::ok)
-            } else {
-                None
-            };
-            let item = data::lookup(app, person.profile, Kind::Series, &seen.id).unwrap_or_default();
-            mine.extend(next_episode(&seen, page.as_ref(), shows.get(&seen.id), &item, now));
+            // Without a known next episode that is out there is nothing to prepare.
+            let found = tokio::time::timeout_at(deadline, next_episode(app, person.profile, &seen, &shows, now)).await;
+            mine.extend(found.ok().flatten());
         }
         next.push(mine);
         saved.push(watchlist::saved(app, &person.id, person.profile));
@@ -55,40 +51,76 @@ pub async fn likely_tonight(app: &App) -> Vec<Target> {
     put_together(next, new, saved)
 }
 
-/// None when nothing newer is out. Without an episode list that knows the
-/// episode just seen, the next number is a guess that TMDB's schedule can veto.
-fn next_episode(seen: &Target, page: Option<&Value>, show: Option<&episodes::Show>, item: &Item, now: DateTime<Utc>) -> Option<Target> {
-    let at = |season, episode| Some(Target { season, episode, ..seen.clone() });
-    let page = page.map(|p| p.get("meta").unwrap_or(p));
-    let number = |v: &Value, key: &str| v[key].as_u64().and_then(|n| u16::try_from(n).ok());
-    let mut list: Vec<(u16, u16, &Value)> = page
-        .and_then(|p| p["videos"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|v| Some((number(v, "season")?, number(v, "episode").or_else(|| number(v, "number"))?, v)))
-        .filter(|(season, _, _)| *season > 0)
-        .collect();
-    list.sort_by_key(|(season, episode, _)| (*season, *episode));
-    let here = (seen.season, seen.episode);
-    if list.iter().any(|(season, episode, _)| (*season, *episode) == here) {
-        let (season, episode, video) = list.into_iter().find(|(season, episode, _)| (*season, *episode) > here)?;
-        let released = video["released"].as_str().or(video["firstAired"].as_str())?;
-        let out = DateTime::parse_from_rfc3339(released).is_ok_and(|at| at <= now);
-        return if out { at(season, episode) } else { None };
+/// An episode's season, number and whether it is out.
+type Listed = (u16, u16, bool);
+
+/// Cinemeta's list, and TMDB's when that one does not have the episode just
+/// seen, as with many Danish series.
+async fn next_episode(app: &App, profile: Profile, seen: &Target, shows: &episodes::Shows, now: DateTime<Utc>) -> Option<Target> {
+    if seen.id.starts_with("tt")
+        && let Ok(page) = cinemeta::meta(app, Kind::Series, &seen.id).await
+        && let Some(answer) = after(seen, cinemeta_list(&page, now))
+    {
+        return answer;
     }
-    let newest = show.and_then(|s| s.latest(item, episodes::today(now)));
-    if newest.is_some_and(|e| (e.season, e.episode) <= here) { None } else { at(seen.season, seen.episode + 1) }
+    let item = data::lookup(app, profile, Kind::Series, &seen.id).unwrap_or_default();
+    let saved = shows.get(&seen.id).map_or(0, |show| show.tmdb_id);
+    let id = episodes::tmdb_id(app, &Item { id: seen.id.clone(), ..item.clone() }, saved).await.ok().filter(|id| *id > 0)?;
+    let mut list = Vec::new();
+    for season in [seen.season, seen.season + 1] {
+        // The season after the last one does not exist.
+        if let Ok(page) = tmdb::get(app, &format!("/tv/{id}/season/{season}"), &[("language", "da-DK")], 6 * 3600).await {
+            list.extend(tmdb_list(&page, season, &item, episodes::today(now)));
+        }
+    }
+    after(seen, list).flatten()
+}
+
+fn number(value: &Value, key: &str) -> Option<u16> {
+    value[key].as_u64().and_then(|n| n.try_into().ok())
+}
+
+fn cinemeta_list(page: &Value, now: DateTime<Utc>) -> Vec<Listed> {
+    let videos = page["videos"].as_array().into_iter().flatten();
+    let read = |v: &Value| {
+        let released = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or_default();
+        let out = DateTime::parse_from_rfc3339(released).is_ok_and(|at| at <= now);
+        Some((number(v, "season")?, number(v, "episode").or_else(|| number(v, "number"))?, out))
+    };
+    videos.filter_map(read).collect()
+}
+
+fn tmdb_list(page: &Value, season: u16, item: &Item, today: NaiveDate) -> Vec<Listed> {
+    let list = page["episodes"].as_array().into_iter().flatten();
+    let read = |v: &Value| {
+        let day = v["air_date"].as_str().and_then(|day| day.parse().ok());
+        Some((season, number(v, "episode_number")?, day.is_some_and(|day| episodes::out_on(day, item) <= today)))
+    };
+    list.filter_map(read).collect()
+}
+
+/// None when the list does not have the episode just seen, so it cannot tell.
+/// Else the one after it, when that one is out.
+fn after(seen: &Target, mut list: Vec<Listed>) -> Option<Option<Target>> {
+    let here = (seen.season, seen.episode);
+    list.sort();
+    list.iter().find(|(season, episode, _)| (*season, *episode) == here)?;
+    let next = list.into_iter().find(|(season, episode, _)| (*season, *episode) > here);
+    Some(next.filter(|(_, _, out)| *out).map(|(season, episode, _)| Target { season, episode, ..seen.clone() }))
 }
 
 /// Episodes out in Denmark today: the series people saved first, then the rest
 /// in catalog order, Danish before English.
 fn new_tonight(app: &App, shows: &episodes::Shows, saved: &[Vec<Item>], now: DateTime<Utc>) -> Vec<Target> {
     let today = episodes::today(now);
+    let shows_today = |item: &Item| shows.get(&item.id).is_some_and(|show| show.out_today(item, today).is_some());
     let mut items: Vec<Item> = saved.iter().flatten().filter(|i| i.r#type == "series").cloned().collect();
     for profile in [Profile::Main, Profile::Teen] {
         if let Some(settings) = load(app, profile) {
             let snapshot = data::current(app, profile);
-            items.extend(episodes::shows(&settings, &snapshot, profile, None).into_iter().cloned());
+            let listed = episodes::shows(&settings, &snapshot, profile, None).into_iter();
+            let today = listed.filter(|item| shows_today(item) && may_open(app, profile, Kind::Series, &item.id));
+            items.extend(today.cloned());
         }
     }
     let target = |item: &Item| {
@@ -123,10 +155,7 @@ fn put_together(next: Vec<Vec<Target>>, new: Vec<Target>, saved: Vec<Vec<Target>
 mod tests {
     use serde_json::json;
 
-    use super::{
-        episodes::{Episode, Show},
-        *,
-    };
+    use super::*;
 
     fn part(id: &str, season: u16, episode: u16) -> Target {
         Target { kind: if season > 0 { Kind::Series } else { Kind::Movie }, id: id.into(), season, episode }
@@ -135,27 +164,29 @@ mod tests {
     #[test]
     fn next_episode_crosses_seasons_and_stops_when_caught_up() {
         let now = "2026-12-16T03:00:00Z".parse().unwrap();
+        let seen = part("tt0000401", 1, 8);
         let video = |s: u16, e: u16, day: &str| json!({"season": s, "episode": e, "released": format!("{day}T00:00:00.000Z")});
-        let finale = json!({"meta": {"videos": [video(2, 1, "2020-02-01"), video(1, 8, "2020-01-01"), video(0, 9, "2020-01-02")]}});
-        let not_yet = json!({"videos": [video(1, 8, "2026-12-10"), video(1, 9, "2026-12-17")]});
-        let all_seen = json!({"videos": [video(1, 7, "2020-01-01"), video(1, 8, "2020-01-08")]});
-        let other = json!({"videos": [video(1, 1, "2020-01-01")]});
-        let show = |last: u16, next: Option<&str>| Show {
-            last: Some(Episode { season: 1, episode: last, air_date: "2026-12-09".parse().unwrap(), ..Default::default() }),
-            next: next.map(|day| Episode { season: 1, episode: last + 1, air_date: day.parse().unwrap(), ..Default::default() }),
-            ..Default::default()
-        };
-        for (name, page, show, want) in [
-            ("season boundary", Some(&finale), None, Some((2, 1))),
-            ("not out yet", Some(&not_yet), None, None),
-            ("caught up", Some(&all_seen), None, None),
-            ("no list", None, None, Some((1, 9))),
-            ("a list without the episode", Some(&other), None, Some((1, 9))),
-            ("TMDB: nothing newer", None, Some(show(8, Some("2026-12-17"))), None),
-            ("TMDB: one more", None, Some(show(8, Some("2026-12-15"))), Some((1, 9))),
+        for (name, videos, want) in [
+            ("season boundary", vec![video(2, 1, "2020-02-01"), video(1, 8, "2020-01-01"), video(0, 9, "2020-01-02")], Some(Some((2, 1)))),
+            ("not out yet", vec![video(1, 8, "2026-12-10"), video(1, 9, "2026-12-17")], Some(None)),
+            ("no date", vec![video(1, 8, "2026-12-10"), json!({"season": 1, "episode": 9})], Some(None)),
+            ("caught up", vec![video(1, 7, "2020-01-01"), video(1, 8, "2020-01-08")], Some(None)),
+            ("a list without the episode", vec![video(1, 1, "2020-01-01"), video(2, 1, "2020-01-01")], None),
+            ("no list", vec![], None),
         ] {
-            let got = next_episode(&part("tt0000401", 1, 8), page, show.as_ref(), &Item::default(), now);
-            assert_eq!(got.map(|t| (t.season, t.episode)), want, "{name}");
+            let got = after(&seen, cinemeta_list(&json!({ "videos": videos }), now));
+            assert_eq!(got.map(|next| next.map(|t| (t.season, t.episode))), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn tmdbs_seasons_follow_the_danish_day() {
+        let today = "2026-12-16".parse().unwrap();
+        let page = json!({"episodes": [{"episode_number": 8, "air_date": "2026-12-09"}, {"episode_number": 9, "air_date": "2026-12-16"}, {"episode_number": 10, "air_date": null}]});
+        for (language, seen, want) in [("da", 8, Some(9)), ("en", 8, None), ("da", 9, None), ("da", 10, None)] {
+            let item = Item { language: language.into(), ..Default::default() };
+            let got = after(&part("tt1", 1, seen), tmdb_list(&page, 1, &item, today)).flatten();
+            assert_eq!(got.map(|t| t.episode), want, "{language} {seen}");
         }
     }
 

@@ -73,25 +73,25 @@ fn nordic(item: &Item) -> bool {
 
 /// The day an episode is out in Denmark: a Nordic show on its air date; an
 /// American date means that evening over there, so the day after here.
-fn out_on(episode: &Episode, item: &Item) -> NaiveDate {
-    episode.air_date + chrono::Duration::days(i64::from(!nordic(item)))
+pub fn out_on(air_date: NaiveDate, item: &Item) -> NaiveDate {
+    air_date + chrono::Duration::days(i64::from(!nordic(item)))
 }
 
 impl Show {
     /// The newest episode that is out. The announced one counts once its day
     /// has come, so the rows stay right between two checks.
     pub fn latest(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        let next = self.next.as_ref().filter(|e| out_on(e, item) <= today);
+        let next = self.next.as_ref().filter(|e| out_on(e.air_date, item) <= today);
         next.or_else(|| self.last.as_ref().filter(|e| e.air_date <= today))
     }
 
     fn upcoming(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        self.next.as_ref().filter(|e| out_on(e, item) > today)
+        self.next.as_ref().filter(|e| out_on(e.air_date, item) > today)
     }
 
     /// The episode that is new in Denmark exactly today.
     pub fn out_today(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        [&self.next, &self.last].into_iter().flatten().find(|e| out_on(e, item) == today)
+        [&self.next, &self.last].into_iter().flatten().find(|e| out_on(e.air_date, item) == today)
     }
 
     /// Running shows every few hours, because TMDB often adds the next episode
@@ -297,13 +297,7 @@ where
 
 /// A show TMDB does not have is an empty answer, not a failure.
 async fn fetch(app: &App, item: Item, known: u32) -> Result<Show> {
-    let mut id = if item.tmdb_id > 0 { item.tmdb_id } else { known };
-    if let Some(tmdb) = item.id.strip_prefix("tmdb:") {
-        id = tmdb.parse().unwrap_or(0);
-    } else if id == 0 && known_id(&item.id) {
-        let found = tmdb::get(app, &format!("/find/{}", item.id), &[("external_source", "imdb_id")], 7 * DAY).await;
-        id = or_missing(found)?["tv_results"][0]["id"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0);
-    }
+    let id = tmdb_id(app, &item, known).await?;
     if id == 0 {
         return Ok(Show::default());
     }
@@ -311,11 +305,22 @@ async fn fetch(app: &App, item: Item, known: u32) -> Result<Show> {
     Ok(read_show(&show, id, db::now()))
 }
 
+/// 0 when TMDB does not know the series.
+pub async fn tmdb_id(app: &App, item: &Item, known: u32) -> Result<u32> {
+    if let Some(id) = item.id.strip_prefix("tmdb:") {
+        return Ok(id.parse().unwrap_or(0));
+    }
+    let id = if item.tmdb_id > 0 { item.tmdb_id } else { known };
+    if id > 0 || !known_id(&item.id) {
+        return Ok(id);
+    }
+    let found = tmdb::get(app, &format!("/find/{}", item.id), &[("external_source", "imdb_id")], 7 * DAY).await;
+    Ok(or_missing(found)?["tv_results"][0]["id"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0))
+}
+
 fn or_missing(answer: Result<Value>) -> Result<Value> {
-    answer.or_else(|error| {
-        let status = error.chain().find_map(|e| e.downcast_ref::<reqwest::Error>()).and_then(|e| e.status());
-        if status == Some(reqwest::StatusCode::NOT_FOUND) { Ok(Value::Null) } else { Err(error) }
-    })
+    // `meta` says this for HTTP 404.
+    answer.or_else(|error| if error.to_string() == "the title is not known there" { Ok(Value::Null) } else { Err(error) })
 }
 
 fn read_show(show: &Value, tmdb_id: u32, now: i64) -> Show {

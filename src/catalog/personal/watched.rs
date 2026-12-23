@@ -8,7 +8,7 @@ use crate::{
     altmount,
     app::App,
     catalog::data::Item,
-    db, library,
+    db, library, measure,
     model::{Candidate, Kind, Profile, Target},
     people,
     playback::history::{self, Watched},
@@ -105,10 +105,18 @@ pub async fn ready(app: &App, profile: Profile, kind: Kind, limit: usize, for_yo
             if items.len() >= limit {
                 break;
             }
-            if !known_id(id) || seen.contains(id) || !may_open(&app, profile, kind, id) {
+            if seen.contains(id) {
                 continue;
             }
-            let files = if title.library { library::find(&app, &title.target) } else { altmount::ready_for(&app, &title.target) };
+            if !known_id(id) || !may_open(&app, profile, kind, id) {
+                // A season has a row for each episode; one look is enough.
+                seen.insert(id.clone());
+                continue;
+            }
+            let mut files = if title.library { library::find(&app, &title.target) } else { altmount::ready_for(&app, &title.target) };
+            if for_you {
+                measure::apply(&app, &title.target, &mut files);
+            }
             if !files.iter().any(|file| suits(file, profile, for_you)) {
                 continue;
             }
@@ -126,8 +134,8 @@ fn suits(file: &Candidate, profile: Profile, for_you: bool) -> bool {
     !for_you || file.measured.as_ref().is_some_and(|m| !profile.children() || m.audio.iter().any(|language| language == "da"))
 }
 
-/// Prepared files that are not to be avoided. The limit only bounds the work
-/// when many files are gone.
+/// What was prepared, newest first; `ready_for` knows what is still good. The
+/// limit only bounds the work when many files are gone.
 fn prepared(app: &App, kind: Kind) -> anyhow::Result<Vec<Prepared>> {
     app.db.with(|c| {
         let mut query = c.prepare(
@@ -135,13 +143,12 @@ fn prepared(app: &App, kind: Kind) -> anyhow::Result<Vec<Prepared>> {
                COALESCE((SELECT title FROM history h WHERE h.title_id=p.title_id ORDER BY last_at DESC LIMIT 1),
                         (SELECT title FROM watchlist w WHERE w.title_id=p.title_id LIMIT 1), '')
              FROM prepared p
-             WHERE (p.episode>0)=?1 AND NOT EXISTS (SELECT 1 FROM avoid a
-               WHERE a.upload=p.upload AND a.until>?2 AND a.title_id IN ('', p.title_id))
+             WHERE (p.episode>0)=?1
              GROUP BY p.title_id, p.season, p.episode
              ORDER BY MAX(p.prepared_at) DESC, p.title_id, p.season, p.episode LIMIT 2000",
         )?;
         query
-            .query_map(params![kind == Kind::Series, db::now()], |r| {
+            .query_map(params![kind == Kind::Series], |r| {
                 let target = Target { kind, id: r.get(0)?, season: r.get(1)?, episode: r.get(2)? };
                 Ok(Prepared { target, known: Known { title: r.get(3)?, ..Default::default() }, library: false })
             })?
@@ -221,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_titles_without_the_avoided_ones() {
+    fn newest_prepared_first_and_the_library_by_year() {
         let folder = tempfile::tempdir().unwrap();
         let app = App::test(folder.path(), |_, _| {});
         app.db
@@ -231,8 +238,6 @@ mod tests {
                        ('a',0,0,'tt0000001','A','{}','/a',10), ('b',0,0,'tt0000002','B','{}','/b',30),
                        ('c',0,0,'tt0000003','C','{}','/c',20), ('d',0,0,'tt0000004','D','{}','/d',5),
                        ('p',1,1,'tt0000009','P','{}','/p1',40), ('p',1,2,'tt0000009','P','{}','/p2',40);
-                     INSERT INTO avoid VALUES ('a','','A','dead',9999999999), ('c','tt0000007','C','wrong film',9999999999),
-                       ('d','','D','failed',1);
                      INSERT INTO watchlist VALUES ('x','tt0000002','movie','Gemt',NULL,0,1);
                      INSERT INTO library(id,title_id,kind,season,episode,title,year,name,path) VALUES
                        ('1','tt0000020','series',2,0,'Pakke',2001,'n','/n'), ('2','tt0000021','movie',0,0,'Film',1999,'n','/m')",
@@ -242,7 +247,7 @@ mod tests {
         let ids = |titles: Vec<Prepared>| titles.iter().map(|t| t.target.stremio_id()).collect::<Vec<_>>().join(" ");
         let movies = prepared(&app, Kind::Movie).unwrap();
         assert_eq!(movies[0].known.title, "Gemt");
-        assert_eq!(ids(movies), "tt0000002 tt0000003 tt0000004");
+        assert_eq!(ids(movies), "tt0000002 tt0000003 tt0000001 tt0000004");
         assert_eq!(ids(prepared(&app, Kind::Series).unwrap()), "tt0000009:1:1 tt0000009:1:2");
         assert_eq!(ids(from_library(&app, Kind::Series).unwrap()), "tt0000020:2:1");
         assert_eq!(ids(from_library(&app, Kind::Movie).unwrap()), "tt0000021");

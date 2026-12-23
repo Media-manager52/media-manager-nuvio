@@ -58,46 +58,6 @@ pub async fn row(app: &App, viewer: &Viewer, row: &str) -> Option<Vec<Item>> {
     })
 }
 
-/// A row the settings do not name but the manifest should list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Listed {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub kind: Kind,
-    pub home: bool,
-}
-
-/// The rows above that have a title for this viewer right now. "Min liste"
-/// comes first and belongs at the top; the rest belong after the catalog.
-pub async fn listed(app: &App, viewer: &Viewer) -> Vec<Listed> {
-    let profile = viewer.person.profile;
-    let mut out = Vec::new();
-    let saved = watchlist::saved(app, &viewer.person.id, profile);
-    for kind in [Kind::Movie, Kind::Series] {
-        if saved.iter().any(|i| i.r#type == kind.as_str()) {
-            out.push(Listed { id: MY_LIST, name: "Min liste", kind, home: true });
-        }
-    }
-    for kind in [Kind::Movie, Kind::Series] {
-        if !watched::ready(app, profile, kind, 1, true).await.is_empty() {
-            out.push(Listed { id: READY_FOR_YOU, name: "Klar til dig", kind, home: false });
-        }
-    }
-    for (id, name) in [(NEW_EPISODES, "Nye afsnit"), (UPCOMING_EPISODES, "Kommende afsnit")] {
-        if row(app, viewer, id).await.is_some_and(|items| !items.is_empty()) {
-            out.push(Listed { id, name, kind: Kind::Series, home: true });
-        }
-    }
-    for (id, name, kind) in
-        [(READY_MOVIES, "Klar med det samme · Film", Kind::Movie), (READY_SERIES, "Klar med det samme · Serier", Kind::Series)]
-    {
-        if !watched::ready(app, profile, kind, 1, false).await.is_empty() {
-            out.push(Listed { id, name, kind, home: true });
-        }
-    }
-    out
-}
-
 fn load(app: &App, profile: Profile) -> Option<settings::Settings> {
     settings::load(&settings::path(app, profile)).inspect_err(|error| tracing::warn!("catalog settings: {error:#}")).ok()
 }
@@ -107,12 +67,10 @@ fn known_id(id: &str) -> bool {
     (id.starts_with("tt") || id.starts_with("tmdb:")) && Target::parse("movie", id).is_some()
 }
 
-fn title_target(kind: Kind, id: &str) -> Target {
-    Target { kind, id: id.into(), season: 0, episode: 0 }
-}
-
+/// Every title in these rows passes here: being watched, saved or prepared by
+/// somebody does not make it a children's title.
 fn may_open(app: &App, profile: Profile, kind: Kind, id: &str) -> bool {
-    !profile.children() || people::may_open(app, profile, &title_target(kind, id))
+    people::may_open(app, profile, &Target { kind, id: id.into(), season: 0, episode: 0 })
 }
 
 /// What is remembered about a title that may have left the catalog.
@@ -165,7 +123,7 @@ mod tests {
         let item = complete(None, Kind::Series, "tt0000003", &known).unwrap();
         assert_eq!((&*item.r#type, &*item.name, &*item.release_info), ("series", "Remembered", "1999"));
         assert_eq!(item.poster, "https://images.metahub.space/poster/medium/tt0000003/img");
-        assert_eq!(complete(None, Kind::Movie, "tt1", &Known::default()), None);
+        assert!(complete(None, Kind::Movie, "tt1", &Known::default()).is_none());
     }
 
     #[test]
