@@ -274,14 +274,14 @@ async fn a_stopped_film_does_not_come_back_as_another_upload() {
 async fn a_dead_upload_gives_way_to_a_prepared_one() {
     let home = home();
     let (dead, cold, ready) = (choice("dead", 1, "A", "a"), choice("cold", 2, "B", "b"), choice("ready", 3, "C", "c"));
-    for choice in [&dead, &cold, &ready] {
-        home.save(choice);
-    }
+    home.save(&dead);
+    home.save(&cold);
     avoid(&home.app, &dead, "dead", "", UNPLAYABLE);
     // No indexer in this test can deliver, so nothing plays and it says so.
     let (status, _, body) = home.ask(Profile::Main, "cold", false, &[("x-mm-prepare", "1")]).await;
     assert_eq!((status, body.is_empty()), (503, false));
     // Prepared since the list was shown.
+    home.save(&ready);
     std::fs::create_dir(home.folder.path().join("mount/c")).unwrap();
     home.file("c/c.mkv", "0123456789");
     let candidate = serde_json::json!(ready.candidate).to_string();
