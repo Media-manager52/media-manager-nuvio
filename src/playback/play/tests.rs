@@ -46,8 +46,7 @@ fn ready_ones_smallest_first() {
 
 #[test]
 fn only_a_fault_in_the_upload_is_worth_another_grab() {
-    for (failure, want) in
-        [(Failure::Dead, true), (Failure::Failed, true), (Failure::EpisodeMissing, true), (Failure::Unavailable, false)]
+    for (failure, want) in [(Failure::Dead, true), (Failure::Failed, true), (Failure::EpisodeMissing, true), (Failure::Unavailable, false)]
     {
         assert_eq!(Trouble::from(failure.clone()).upload, want, "{failure:?}");
     }
@@ -79,6 +78,23 @@ fn the_next_episode_is_asked_for_once_and_only_when_really_watched() {
     let mut film = choice("b", 1, "A", "b");
     film.target.kind = Kind::Movie;
     assert!(!state.nearly_done(&liv, &film, 90, 90, 100));
+}
+
+#[test]
+fn an_unplayable_upload_is_known_until_it_is_forgotten() {
+    let home = home();
+    let (film, mut library) = (choice("a", 1, "A", "a"), choice("a", 1, "A", "a"));
+    library.candidate.library = true;
+    avoid(&home.app, &library, "unplayable", "", UNPLAYABLE);
+    avoid(&home.app, &film, "unreadable", "", UNREADABLE);
+    assert!(!unplayable(&home.app, &film));
+    avoid(&home.app, &film, "unplayable", "", UNPLAYABLE);
+    // A shorter verdict never replaces a longer one.
+    avoid(&home.app, &film, "unreadable", "", UNREADABLE);
+    assert!(unplayable(&home.app, &film));
+    assert!(!unplayable(&home.app, &choice("b", 1, "A", "a")));
+    home.app.db.with(|db| db.execute("UPDATE avoid SET until=1", [])).unwrap();
+    assert!(!unplayable(&home.app, &film));
 }
 
 // The rest needs streams::choice, streams::alternatives, altmount::on_mount,
@@ -117,8 +133,7 @@ impl Home {
     }
 
     async fn ask(&self, profile: Profile, id: &str, head: bool, headers: &[(&'static str, &'static str)]) -> (u16, HeaderMap, String) {
-        let headers =
-            headers.iter().map(|(n, v)| (header::HeaderName::from_static(n), header::HeaderValue::from_static(v))).collect();
+        let headers = headers.iter().map(|(n, v)| (header::HeaderName::from_static(n), header::HeaderValue::from_static(v))).collect();
         let (parts, body) = play(self.app.clone(), viewer(profile), id.into(), headers, head).await.into_parts();
         let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
         (parts.status.as_u16(), parts.headers, String::from_utf8_lossy(&body).into())
@@ -159,12 +174,9 @@ async fn children_open_nothing_outside_their_catalog() {
     home.library("film", 1);
     home.file("film.mkv", "0123456789");
     for profile in [Profile::Kids, Profile::Teen] {
-        for (head, headers) in [
-            (false, vec![]),
-            (true, vec![]),
-            (false, vec![("range", "bytes=2-4")]),
-            (false, vec![("x-mm-prepare", "1")]),
-        ] {
+        for (head, headers) in
+            [(false, vec![]), (true, vec![]), (false, vec![("range", "bytes=2-4")]), (false, vec![("x-mm-prepare", "1")])]
+        {
             let (status, _, body) = home.ask(profile, "film", head, &headers).await;
             assert_eq!((status, body.as_str()), (404, ""), "{profile:?} {head} {headers:?}");
         }
@@ -212,7 +224,9 @@ async fn another_episode_never_takes_over() {
 async fn the_first_replacement_is_kept_when_two_requests_meet() {
     let home = home();
     let (a, b, c) = (choice("a", 1, "A", "a"), choice("b", 2, "B", "b"), choice("c", 3, "C", "c"));
-    [&a, &b, &c].map(|choice| home.save(choice));
+    for choice in [&a, &b, &c] {
+        home.save(choice);
+    }
     assert!(replacement(&home.app, &a).is_none());
     assert!(keep_replacement(&home.app, &a, &b).is_none());
     assert_eq!(keep_replacement(&home.app, &a, &c).unwrap().candidate.id, "b");

@@ -31,7 +31,9 @@ const PREPARE_LIMIT: Duration = Duration::from_secs(130);
 /// A replacement stays with its card for as long as the card can play.
 const KEEP_REPLACEMENT: i64 = 24 * 60 * 60;
 /// The first seconds of a film should not share the line with ffprobe.
-const MEASURE_AFTER: Duration = Duration::from_secs(20);
+const MEASURE_AFTER: Duration = Duration::from_secs(5);
+const UNREADABLE: i64 = 2 * 60 * 60;
+const UNPLAYABLE: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Default)]
 pub struct State {
@@ -156,14 +158,17 @@ async fn open_path(app: &App, path: &str, beginning: bool) -> Result<Video, Read
 
 /// Opens the file of one choice, prepared first when it is not there.
 async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trouble> {
+    if beginning && unplayable(app, choice) {
+        return Err(Failure::Failed.into());
+    }
     if let Some(path) = &choice.candidate.ready {
         match open_path(app, path, beginning).await {
             Ok(video) => {
                 measure_later(app, choice, path);
                 return Ok(video);
             }
-            Err(ReadError::Missing) if choice.candidate.library => return Err(Failure::Failed.into()),
-            // AltMount cleaned up: prepare it again.
+            // AltMount cleaned up: prepare it again. For a library file that is
+            // gone, this tells whether the file or the whole mount is missing.
             Err(ReadError::Missing) => {}
             Err(error) => return Err(unreadable(app, choice, error)),
         }
@@ -186,16 +191,32 @@ async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trou
 
 /// A file that opens but whose bytes cannot be read is not offered for a while.
 fn unreadable(app: &App, choice: &Choice, error: ReadError) -> Trouble {
-    let release = &choice.candidate.release;
-    tracing::warn!(upload = %release.name, ?error, "a prepared file could not be read");
-    if error == ReadError::Broken && !choice.candidate.library {
-        let row = params![release.upload_key(), choice.target.stremio_id(), release.name, now() + 2 * 60 * 60];
-        let saved = app.db.with(|db| db.execute("INSERT OR IGNORE INTO avoid VALUES(?1, ?2, ?3, 'unreadable', ?4)", row));
-        if let Err(error) = saved {
-            tracing::warn!("an unreadable upload could not be noted: {error:#}");
-        }
+    tracing::warn!(upload = %choice.candidate.release.name, ?error, "a prepared file could not be read");
+    if error == ReadError::Broken {
+        avoid(app, choice, "unreadable", &choice.target.stremio_id(), UNREADABLE);
     }
     error.into()
+}
+
+fn avoid(app: &App, choice: &Choice, reason: &str, title_id: &str, seconds: i64) {
+    let release = &choice.candidate.release;
+    if choice.candidate.library {
+        return;
+    }
+    let row = params![release.upload_key(), title_id, release.name, reason, now() + seconds];
+    let sql = "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT(upload, title_id) \
+               DO UPDATE SET reason=excluded.reason, until=excluded.until WHERE excluded.until>until";
+    if let Err(error) = app.db.with(|db| db.execute(sql, row)) {
+        tracing::warn!("a bad upload could not be noted: {error:#}");
+    }
+}
+
+/// Did a measurement find no video in it? A player that tries again gets the
+/// next choice. Not asked during a film: the file must not change then.
+fn unplayable(app: &App, choice: &Choice) -> bool {
+    let sql = "SELECT EXISTS(SELECT 1 FROM avoid WHERE upload=?1 AND title_id IN ('',?2) AND reason='unplayable' AND until>?3)";
+    let row = params![choice.candidate.release.upload_key(), choice.target.stremio_id(), now()];
+    !choice.candidate.library && app.db.with(|db| db.query_row(sql, row, |r| r.get(0))).unwrap_or(false)
 }
 
 /// The chosen file, or another upload when this one cannot play. At most one
@@ -293,7 +314,8 @@ fn keep_replacement(app: &App, choice: &Choice, other: &Choice) -> Option<Choice
     }
 }
 
-/// Reads the real languages for next time; never delays the film.
+/// Reads the real languages for next time; never delays the film. A verdict
+/// that the file has no video at all hides the upload.
 fn measure_later(app: &App, choice: &Choice, path: &str) {
     if choice.candidate.library || choice.candidate.measured.is_some() {
         return;
@@ -310,6 +332,11 @@ fn measure_later(app: &App, choice: &Choice, path: &str) {
         tokio::time::sleep(MEASURE_AFTER).await;
         if let Err(error) = measure::measure(&app, &choice.target, &choice.candidate, &path).await {
             tracing::info!(upload = %choice.candidate.release.name, "not measured: {error:#}");
+            if error.downcast_ref::<measure::Unplayable>().is_some() {
+                // Other episodes of a pack may be fine.
+                let episode = if choice.candidate.facts.season_pack { choice.target.stremio_id() } else { String::new() };
+                avoid(&app, &choice, "unplayable", &episode, UNPLAYABLE);
+            }
         }
     });
 }
