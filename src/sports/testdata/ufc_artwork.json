@@ -1,0 +1,25 @@
+{
+  "events": [
+    {
+      "strEvent": "UFC 334 Gane vs Hokit",
+      "idLeague": "4443",
+      "strPoster": "https://img/p334.jpg"
+    },
+    {
+      "strEvent": "Other League Fight",
+      "idLeague": "9999",
+      "strPoster": "https://img/wrong.jpg"
+    },
+    {
+      "strEvent": "UFC Fight Night 294 Procházka vs Stirling",
+      "idLeague": "4443",
+      "strDescriptionEN": " Light heavyweight main event. ",
+      "strVenue": "Arena",
+      "strCity": "Al Rayyan",
+      "strCountry": "Qatar",
+      "strPoster": "https://img/p294.jpg",
+      "strFanart": "https://img/f294.jpg",
+      "strThumb": "https://img/t294.jpg"
+    }
+  ]
+}
