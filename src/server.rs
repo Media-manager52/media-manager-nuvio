@@ -67,7 +67,7 @@ async fn person_page(
     let parts: Vec<&str> = rest.split('/').collect();
     let mut answer = match parts.as_slice() {
         ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 60),
-        ["configure"] => Redirect::temporary(&format!("{}/{token}/min-side", app.config.public_url)).into_response(),
+        ["configure"] => Redirect::temporary(&format!("{}/min-side", viewer.base_url)).into_response(),
         ["catalog", kind, id, extra @ ..] => {
             // A pasted link in the search field holds slashes itself.
             let joined = extra.join("/");
@@ -135,3 +135,6 @@ pub fn router(app: App) -> Router {
         .route("/{token}/{*rest}", get(person_page))
         .with_state(app)
 }
+
+#[cfg(test)]
+mod tests;

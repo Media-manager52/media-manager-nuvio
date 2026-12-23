@@ -307,7 +307,7 @@ fn titles<'a>(view: &'a View, profile: Profile, kind: Kind, rows: &[&str], extra
     items.into_iter().filter(move |item| {
         !item.id.is_empty()
             && item.is(kind)
-            && view.shows(profile, &item.id)
+            && view.shows(profile, kind, &item.id)
             && (search.is_empty() || matches(item, &search))
             && extra.has_genre(item)
             && seen.insert(item.id.as_str())

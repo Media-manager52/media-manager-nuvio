@@ -89,21 +89,24 @@ pub struct View {
     /// What Børn may see: titles in a row the settings have outside the teen
     /// section. A row just switched off is still in the snapshot, and nothing
     /// says there whether it was for teenagers.
-    for_children: HashSet<String>,
+    for_children: HashMap<Kind, HashSet<String>>,
 }
 
 impl View {
     pub fn new(plan: Arc<Plan>, snapshot: Arc<Snapshot>) -> View {
-        let (mut films, mut series, mut for_children, mut genres) = (HashMap::new(), HashMap::new(), HashSet::new(), HashMap::new());
+        let (mut films, mut series, mut for_children, mut genres) =
+            (HashMap::new(), HashMap::new(), HashMap::<Kind, HashSet<String>>::new(), HashMap::new());
         // The order of the settings decides which row answers for a title.
         let mut left: Vec<&str> = snapshot.catalogs.keys().map(String::as_str).filter(|id| plan.row(id).is_none()).collect();
         left.sort();
-        let planned = plan.rows.iter().map(|row| (row.id.as_str(), !row.teen && row.filled == Filled::Nightly));
-        for (row, children) in planned.chain(left.into_iter().map(|id| (id, false))) {
+        let planned = plan.rows.iter().map(|row| (row.id.as_str(), (!row.teen && row.filled == Filled::Nightly).then_some(row.kind)));
+        for (row, children) in planned.chain(left.into_iter().map(|id| (id, None))) {
             let Some(items) = snapshot.catalogs.get(row) else { continue };
             for (place, item) in items.iter().enumerate().filter(|(_, item)| !item.id.is_empty()) {
-                if children {
-                    for_children.insert(item.id.clone());
+                if let Some(kind) = children
+                    && item.is(kind)
+                {
+                    for_children.entry(kind).or_default().insert(item.id.clone());
                 }
                 for (kind, index) in [(Kind::Movie, &mut films), (Kind::Series, &mut series)] {
                     if !item.is(kind) {
@@ -126,13 +129,13 @@ impl View {
 
     pub fn lookup(&self, profile: Profile, kind: Kind, id: &str) -> Option<&Item> {
         let (row, place) = if kind == Kind::Movie { &self.films } else { &self.series }.get(id)?;
-        self.row(row).get(*place).filter(|item| self.shows(profile, &item.id))
+        self.row(row).get(*place).filter(|item| self.shows(profile, kind, &item.id))
     }
 
     /// False for a title Børn must not see. Only for titles already known to
     /// be in this profile's snapshot.
-    pub fn shows(&self, profile: Profile, id: &str) -> bool {
-        profile != Profile::Kids || self.for_children.contains(id)
+    pub fn shows(&self, profile: Profile, kind: Kind, id: &str) -> bool {
+        profile != Profile::Kids || self.for_children.get(&kind).is_some_and(|ids| ids.contains(id))
     }
 }
 
@@ -236,6 +239,19 @@ mod tests {
             (Profile::Main, Kind::Movie, "tt0000001", None),
         ] {
             assert_eq!(sees(profile, kind, id).as_deref(), want, "{profile:?} {kind:?} {id}");
+        }
+    }
+
+    #[test]
+    fn child_movie_does_not_authorize_teen_series_with_same_tmdb_id() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        let catalog = CATALOG.replace("tt0000001", "tmdb:11").replace("tt0388595", "tmdb:11");
+        for catalog in [&catalog, &catalog.replace(r#""type":"movie","#, "")] {
+            write(&app, SETTINGS, catalog);
+            assert!(lookup(&app, Profile::Kids, Kind::Movie, "tmdb:11").is_some());
+            assert!(lookup(&app, Profile::Kids, Kind::Series, "tmdb:11").is_none());
+            assert!(lookup(&app, Profile::Teen, Kind::Series, "tmdb:11").is_some());
         }
     }
 

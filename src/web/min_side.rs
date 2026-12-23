@@ -119,7 +119,10 @@ impl Limits {
 /// Everything below `/{token}/min-side`. Handlers find the person with
 /// `crate::server::viewer`.
 pub fn routes() -> Router<App> {
-    Router::new().route("/{token}/min-side", get(handle).post(handle)).layer(Extension(Arc::new(Limits::default())))
+    Router::new()
+        .route("/{token}/min-side", get(handle).post(handle))
+        .route("/{token}/uden-unge/min-side", get(handle).post(handle))
+        .layer(Extension(Arc::new(Limits::default())))
 }
 
 use page::{View, episode, page};
@@ -146,7 +149,7 @@ async fn handle(
     if post && !same_site(&headers, &app.config.public_url) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(mut viewer) = crate::server::viewer(&app, &token, false, &headers, peer) else {
+    let Some(mut viewer) = crate::server::viewer(&app, &token, uri.path().ends_with("/uden-unge/min-side"), &headers, peer) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let now = db::now();
