@@ -1,22 +1,29 @@
-//! While somebody uses the TV: the top choice of an open list, and the next
+//! While somebody uses the TV: one upload of an open list, and the next
 //! episode. One at a time, so they never get in the way of a real playback.
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+    time::Duration,
+};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Europe::Copenhagen;
 use serde_json::Value;
 use tokio::{sync::Mutex as Turn, time::timeout};
 
-use super::{Trouble, choose, prepare_and_measure, ready};
+use super::{Trouble, choose, plan, prepare_and_measure, ready};
 use crate::{
     app::App,
+    cards,
     db::now,
+    indexers::budget,
     meta,
     model::{Kind, Resolution, Target, Viewer},
     streams::{self, Choice},
 };
 
-const LISTS_PER_DAY: u32 = 150;
+/// Children have their own share, however much the adults browse.
+const LISTS_PER_DAY: u32 = 100;
 const NEXT_PER_DAY: u32 = 200;
 /// A title is not prepared ahead again for this long.
 const TITLE_PAUSE: i64 = 30 * 60;
@@ -35,8 +42,14 @@ struct Memory {
     /// What was asked for, and until when it is not done again.
     pauses: HashMap<String, i64>,
     day: NaiveDate,
-    lists: u32,
-    next: u32,
+    used: [u32; 3],
+}
+
+#[derive(Clone, Copy)]
+enum Why {
+    AdultList,
+    ChildList,
+    NextEpisode,
 }
 
 impl Memory {
@@ -50,12 +63,13 @@ impl Memory {
         true
     }
 
-    fn within_day(&mut self, list: bool, now: DateTime<Utc>) -> bool {
+    fn within_day(&mut self, why: Why, now: DateTime<Utc>) -> bool {
         let day = now.with_timezone(&Copenhagen).date_naive();
         if self.day != day {
-            (self.day, self.lists, self.next) = (day, 0, 0);
+            (self.day, self.used) = (day, [0; 3]);
         }
-        let (used, limit) = if list { (&mut self.lists, LISTS_PER_DAY) } else { (&mut self.next, NEXT_PER_DAY) };
+        let limit = if matches!(why, Why::NextEpisode) { NEXT_PER_DAY } else { LISTS_PER_DAY };
+        let used = &mut self.used[why as usize];
         let free = *used < limit;
         *used += free as u32;
         free
@@ -73,21 +87,38 @@ pub fn well_into(size: u64, position: u64, sent: u64, watched_seconds: i64) -> b
     size > 0 && watched_seconds >= 5 * 60 && position as f64 >= 0.6 * size as f64 && sent as f64 >= 0.25 * size as f64
 }
 
-/// For `streams::list`, with the finished list, best first: gets the top choice
-/// ready while the person reads. Returns at once. Does nothing when something
-/// can already start, or while another title is being prepared ahead.
-pub fn list_opened(app: &App, choices: &[Choice]) {
-    let order = top_of_list(choices);
-    let Some(target) = order.first().map(|c| c.target.clone()) else { return };
+/// For `streams::list`, with the finished list: prepares and measures the most
+/// useful upload while the person reads. Returns at once. Only that one is
+/// tried, and never with the downloads kept for people. Does nothing when
+/// something good can start already or another title is being prepared ahead.
+pub fn list_opened(app: &App, viewer: &Viewer, choices: &[Choice]) {
+    let children = viewer.person.profile.children();
+    if covered(viewer, choices) {
+        return;
+    }
+    let held = plan::held_back(&app.config.indexers, &budget::usage(app), now());
+    let Some(choice) = choose::pick(choices, children, &HashSet::new(), &held, true).cloned() else { return };
     let app = app.clone();
     tokio::spawn(async move {
         let Ok(_turn) = app.nightly.ahead.turn.try_lock() else { return };
-        let free = memory(&app, |m| m.claim(title_key(&target), now(), TITLE_PAUSE) && m.within_day(true, Utc::now()));
-        if free {
-            // The person is waiting, so this is not background work.
-            first_that_works(&app, &order, false).await;
+        let why = if children { Why::ChildList } else { Why::AdultList };
+        let key = format!("list {children} {}", title_key(&choice.target));
+        if memory(&app, |m| m.claim(key, now(), TITLE_PAUSE) && m.within_day(why, Utc::now())) {
+            first_that_works(&app, &[choice], true).await;
         }
     });
+}
+
+/// Can something good start at once? For a child only with Danish speech.
+fn covered(viewer: &Viewer, choices: &[Choice]) -> bool {
+    let children = viewer.person.profile.children();
+    choices.iter().any(|choice| {
+        let c = &choice.candidate;
+        if children {
+            return choose::covers(c, true);
+        }
+        c.library || c.ready.is_some() && !c.facts.cam && !cards::last_resort(viewer, &choice.target, &choice.title, c)
+    })
 }
 
 /// Somebody is well into an episode (see `well_into`): get the next one ready.
@@ -119,7 +150,7 @@ async fn prepare_next(app: &App, viewer: &Viewer, playing: &Choice) {
     }
     let _turn = app.nightly.ahead.turn.lock().await;
     // Another person may have got it ready during the wait.
-    if memory(app, |m| m.claim(title_key(&next), now(), TITLE_PAUSE) && m.within_day(false, Utc::now())) {
+    if memory(app, |m| m.claim(title_key(&next), now(), TITLE_PAUSE) && m.within_day(Why::NextEpisode, Utc::now())) {
         first_that_works(app, &order, true).await;
     }
 }
@@ -142,14 +173,6 @@ async fn first_that_works(app: &App, order: &[Choice], background: bool) {
 
 fn starts_at_once(choices: &[Choice]) -> bool {
     choices.iter().any(|c| c.candidate.ready.is_some() || c.candidate.library)
-}
-
-/// The top choice and those after it, or nothing when no preparation is needed.
-fn top_of_list(choices: &[Choice]) -> Vec<Choice> {
-    if starts_at_once(choices) || choices.first().is_none_or(|c| choose::whole_series(&c.candidate)) {
-        return Vec::new();
-    }
-    choices.iter().filter(|c| !choose::whole_series(&c.candidate)).take(super::MAX_TRIES).cloned().collect()
 }
 
 /// The player goes on in the same picture quality, so that choice is first; else
@@ -188,6 +211,7 @@ fn next_aired(page: &Value, after: &Target, now: DateTime<Utc>) -> Option<Target
 #[cfg(test)]
 mod tests {
     use super::{super::choose::tests::choice, *};
+    use crate::model::{Candidate, Measured, Profile};
 
     fn names(order: &[Choice]) -> Vec<&str> {
         order.iter().map(|c| c.candidate.release.name.as_str()).collect()
@@ -249,15 +273,33 @@ mod tests {
 
     #[test]
     fn nothing_to_prepare_when_something_starts_at_once() {
-        let mut choices = list(&["F.1080p-A", "F.720p-B", "F.720p-C"]);
-        assert_eq!(names(&top_of_list(&choices)), ["F.1080p-A", "F.720p-B"]);
-        choices[2].candidate.ready = Some("/f.mkv".into());
-        assert!(top_of_list(&choices).is_empty() && for_next_episode(&choices, Resolution::P1080).is_empty());
-        choices[2].candidate.ready = None;
-        choices[2].candidate.library = true;
-        assert!(top_of_list(&choices).is_empty());
-        assert!(top_of_list(&list(&["S.COMPLETE.1080p-A", "S.S01.1080p-B"])).is_empty());
-        assert!(top_of_list(&[]).is_empty());
+        let mut adult = Viewer::default();
+        let mut child = Viewer::default();
+        child.person.profile = Profile::Kids;
+        let with = |change: &dyn Fn(&mut Candidate)| {
+            let mut choices = list(&["F.1080p-A", "F.720p-B"]);
+            change(&mut choices[1].candidate);
+            choices
+        };
+        let read = |c: &mut Candidate, audio: &str, dolby_vision| {
+            c.ready = Some("/f.mkv".into());
+            c.measured = Some(Measured { audio: vec![audio.into()], dolby_vision, ..Default::default() });
+        };
+        for (name, choices, adults, children) in [
+            ("nothing ready", with(&|_| {}), false, false),
+            ("ready", with(&|c| c.ready = Some("/f.mkv".into())), true, false),
+            ("library", with(&|c| c.library = true), true, false),
+            ("English speech", with(&|c| read(c, "en", None)), true, false),
+            ("Danish speech", with(&|c| read(c, "da", None)), true, true),
+            ("Dolby Vision only", with(&|c| read(c, "da", Some(5))), false, false),
+            ("a foreign dub", with(&|c| read(c, "de", None)), false, false),
+            ("a cinema recording", with(&|c| (c.ready, c.facts.cam) = (Some("/f.mkv".into()), true)), false, false),
+        ] {
+            assert_eq!((covered(&adult, &choices), covered(&child, &choices)), (adults, children), "{name}");
+        }
+        adult.person.dolby_vision = Some(true);
+        assert!(covered(&adult, &with(&|c| read(c, "da", Some(5)))));
+        assert!(for_next_episode(&with(&|c| c.library = true), Resolution::P1080).is_empty());
     }
 
     #[test]
@@ -267,9 +309,9 @@ mod tests {
         assert!(!memory.claim("a".into(), TITLE_PAUSE - 1, TITLE_PAUSE));
         assert!(memory.claim("a".into(), TITLE_PAUSE, TITLE_PAUSE));
         let day: DateTime<Utc> = "2026-12-05T10:00:00Z".parse().unwrap();
-        assert_eq!((0..LISTS_PER_DAY + 9).filter(|_| memory.within_day(true, day)).count(), LISTS_PER_DAY as usize);
-        assert!(memory.within_day(false, day), "the next episode has its own limit");
-        assert!(!memory.within_day(true, "2026-12-05T22:59:00Z".parse().unwrap()));
-        assert!(memory.within_day(true, "2026-12-05T23:00:00Z".parse().unwrap()), "a new day in Denmark");
+        assert_eq!((0..LISTS_PER_DAY + 9).filter(|_| memory.within_day(Why::AdultList, day)).count(), LISTS_PER_DAY as usize);
+        assert!(memory.within_day(Why::ChildList, day) && memory.within_day(Why::NextEpisode, day), "each has its own limit");
+        assert!(!memory.within_day(Why::AdultList, "2026-12-05T22:59:00Z".parse().unwrap()));
+        assert!(memory.within_day(Why::AdultList, "2026-12-05T23:00:00Z".parse().unwrap()), "a new day in Denmark");
     }
 }

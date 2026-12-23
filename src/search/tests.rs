@@ -91,8 +91,8 @@ async fn one_search_is_shared_and_survives_who_started_it() {
     assert!(first.await.unwrap_err().is_cancelled());
     gate.add_permits(10);
     for other in others {
-        let (uploads, complete) = other.await.unwrap().unwrap();
-        assert_eq!((names(&uploads), complete), (vec!["Film.DANiSH"; 2], true));
+        let (uploads, gaps) = other.await.unwrap().unwrap();
+        assert_eq!((names(&uploads), gaps), (vec!["Film.DANiSH"; 2], Gaps::default()));
     }
     // And the answer is kept.
     person().await.unwrap().unwrap();
@@ -113,8 +113,8 @@ async fn waited(fast: &'static str, slow: &'static str) -> (Duration, Vec<String
         }
     };
     let started = Instant::now();
-    let (uploads, complete) = gather(&state, &indexers(&["a", slow]), search(movie(), false, ask), &FAST, |_| true).await.unwrap();
-    (started.elapsed(), uploads.into_iter().map(|u| u.release.name).collect(), complete, open, state)
+    let (uploads, gaps) = gather(&state, &indexers(&["a", slow]), search(movie(), false, ask), &FAST, |_| true).await.unwrap();
+    (started.elapsed(), uploads.into_iter().map(|u| u.release.name).collect(), gaps.loading, open, state)
 }
 
 #[tokio::test]
@@ -125,10 +125,10 @@ async fn waits_longer_for_oldboys_and_without_danish() {
         ("Film.English", "b", FAST.no_danish),
         ("Film.English", "oldboys", FAST.oldboys),
     ] {
-        let (time, found, complete, ..) = waited(fast, slow).await;
+        let (time, found, loading, ..) = waited(fast, slow).await;
         assert!(time >= least, "{fast} {slow}: {time:?}");
         assert!(slow != "oldboys" || time < FAST.no_danish, "{fast} {slow}: {time:?}");
-        assert_eq!((found, complete), (vec![fast.to_string()], false));
+        assert_eq!((found, loading), (vec![fast.to_string()], true));
     }
 }
 
@@ -139,15 +139,15 @@ async fn a_late_answer_is_used_next_time_and_not_waited_for_twice() {
     let both = indexers(&["a", "b"]);
     let again = || gather(&state, &both, search(movie(), false, never), &FAST, |_| true);
     let started = Instant::now();
-    let (uploads, complete) = again().await.unwrap();
-    assert_eq!((names(&uploads), complete), (vec!["Film.English"], false));
+    let (uploads, gaps) = again().await.unwrap();
+    assert_eq!((names(&uploads), gaps.loading), (vec!["Film.English"], true));
     assert!(started.elapsed() < FAST.no_danish);
 
     gate.add_permits(1);
     let mut late = lock(&state.0).queries[&("b".to_string(), movie())].answer.clone();
     late.wait_for(Option::is_some).await.unwrap();
-    let (uploads, complete) = again().await.unwrap();
-    assert_eq!((names(&uploads), complete), (vec!["Film.English", "Film.Late"], true));
+    let (uploads, gaps) = again().await.unwrap();
+    assert_eq!((names(&uploads), gaps), (vec!["Film.English", "Film.Late"], Gaps::default()));
 }
 
 #[tokio::test]
@@ -162,18 +162,19 @@ async fn pages_that_come_later_are_in_the_next_list() {
             async move { Ok((pages, !first)) }
         };
         let search = Search { target: movie(), background: false, ask, read };
-        let (uploads, complete) = gather(&state, &indexers(&["oldboys"]), search, &FAST, |_| true).await.unwrap();
-        assert_eq!((names(&uploads), complete, asked.load(SeqCst)), (want, all, requests));
+        let (uploads, gaps) = gather(&state, &indexers(&["oldboys"]), search, &FAST, |_| true).await.unwrap();
+        assert_eq!((names(&uploads), !gaps.loading, asked.load(SeqCst)), (want, all, requests));
     }
 }
 
 #[tokio::test]
 async fn failures() {
+    let b_failed = || Gaps { loading: false, failed: vec!["b".into()] };
     static FORGETS: Limits = Limits { keep: Duration::ZERO, keep_failure: Duration::ZERO, ..FAST };
     for (working, limits, asked_twice, want) in [
         // One failed: a shorter list, and the broken indexer gets a pause.
-        (true, &FAST, 2, Ok(false)),
-        (true, &FORGETS, 4, Ok(false)),
+        (true, &FAST, 2, Ok(b_failed())),
+        (true, &FORGETS, 4, Ok(b_failed())),
         // All failed: an error, and trying again asks again.
         (false, &FAST, 4, Err(())),
     ] {
@@ -191,7 +192,7 @@ async fn failures() {
                 }
             };
             let got = gather(&state, &indexers(&["a", "b"]), search(movie(), false, ask), limits, |_| true).await;
-            assert_eq!(got.map(|(_, complete)| complete).map_err(|_| ()), want);
+            assert_eq!(got.map(|(_, gaps)| gaps).map_err(|_| ()), want);
         }
         assert_eq!(asked.load(SeqCst), asked_twice, "working {working}");
     }
@@ -211,8 +212,8 @@ async fn a_person_never_waits_for_a_background_search() {
     });
     let _ = entered.acquire().await.unwrap();
     let ask = |_: Indexer| async { Ok(vec![release("a", "1", "Film.DANiSH")]) };
-    let (uploads, complete) = gather(&state, &indexers(&["a"]), search(movie(), false, ask), &LIMITS, |_| true).await.unwrap();
-    assert_eq!((uploads.len(), complete), (1, true));
+    let (uploads, gaps) = gather(&state, &indexers(&["a"]), search(movie(), false, ask), &LIMITS, |_| true).await.unwrap();
+    assert_eq!((uploads.len(), gaps), (1, Gaps::default()));
     // A background search uses what the person found.
     let never = |_: Indexer| async { panic!("asked again") };
     gather(&state, &indexers(&["a"]), search(movie(), true, never), &LIMITS, |_| true).await.unwrap();
@@ -357,5 +358,34 @@ fn sport() {
     ] {
         let target = Target { id: id.into(), ..movie() };
         assert_eq!(is_sport(&target, &Title { name: name.into(), ..Default::default() }), want, "{id} {name}");
+    }
+}
+
+#[tokio::test]
+async fn an_indexer_that_used_its_day_is_not_waited_for() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+    let empty = MockServer::start().await;
+    let feed = "<rss><channel></channel></rss>";
+    Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_string(feed)).mount(&empty).await;
+    let title = Title { name: "Film".into(), year: 1999, ..Default::default() };
+    for (used, complete) in [(true, true), (false, false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |c, _| {
+            let indexer = |name: &str, url: String| Indexer {
+                name: name.into(),
+                kind: "newznab".into(),
+                url,
+                api_key: "key".into(),
+                searches_per_day: 100,
+                ..Default::default()
+            };
+            c.indexers = vec![indexer("works", format!("{}/api", empty.uri())), indexer("gone", "http://127.0.0.1:9/api".into())];
+        });
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO indexer_requests SELECT 'gone','search',?1 FROM n";
+        if used {
+            app.db.with(|c| c.execute(sql, [crate::db::now()])).unwrap();
+        }
+        let found = find(&app, &movie(), &title, false).await.unwrap();
+        assert_eq!((found.loading, found.complete), (false, complete), "used up: {used}");
     }
 }
