@@ -159,5 +159,5 @@ static SPORT: LazyLock<Regex> = LazyLock::new(|| {
 /// The owner uses OldBoys for films and series only.
 pub fn sport(target: &Target, title: &Title) -> bool {
     let names = [Some(&title.name), title.original_name.as_ref(), title.english_name.as_ref(), title.danish_name.as_ref()];
-    matches!(target.id.split(':').next(), Some("ufc" | "boxing" | "wrestling")) || names.into_iter().flatten().any(|n| SPORT.is_match(n))
+    target.is_event() || names.into_iter().flatten().any(|n| SPORT.is_match(n))
 }

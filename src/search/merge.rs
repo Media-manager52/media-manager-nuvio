@@ -161,7 +161,7 @@ pub fn is_sport(target: &Target, title: &Title) -> bool {
         )
         .expect("fixed pattern")
     });
-    ["ufc:", "boxing:", "wrestling:"].iter().any(|p| target.id.starts_with(p))
+    target.is_event()
         || [Some(&title.name), title.original_name.as_ref(), title.english_name.as_ref(), title.danish_name.as_ref()]
             .into_iter()
             .flatten()
