@@ -78,8 +78,7 @@ fn fight_part(name: &str) -> u8 {
     static FIGHT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^(?:UFC|Bellator|PFL|ONE|BKFC|KSW|Cage[. _-]Warriors)[. _-]").unwrap());
     static EARLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[. _-])early[. _-]?prelim").unwrap());
-    static PRELIMS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:^|[. _-])prelim(?:s|inary|inaries)?(?:[. _-]|$)").unwrap());
+    static PRELIMS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[. _-])prelim(?:s|inary|inaries)?(?:[. _-]|$)").unwrap());
     match name {
         name if !FIGHT.is_match(name) => 0,
         name if EARLY.is_match(name) => 2,
@@ -95,8 +94,7 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
     let (a, b) = (&chosen.candidate, &other.candidate);
     let original = chosen.title.original_language.as_deref();
     let limit = picture(a);
-    let fits = matches!(limit, Resolution::Unknown | Resolution::P2160)
-        || picture(b) != Resolution::Unknown && picture(b) <= limit;
+    let fits = matches!(limit, Resolution::Unknown | Resolution::P2160) || picture(b) != Resolution::Unknown && picture(b) <= limit;
     chosen.target == other.target
         && a.id != b.id
         && fits
@@ -131,9 +129,7 @@ pub fn early_answer(children: bool, local: &[Candidate]) -> Option<(Vec<Candidat
 /// list. None when something good can start already.
 pub fn worth_preparing(children: bool, choices: &[Choice]) -> Option<&Choice> {
     let good = |c: &Choice| {
-        !needs_dolby_vision(&c.candidate)
-            && last_resort(&c.candidate, c.title.original_language.as_deref()) == 0
-            && !c.candidate.facts.cam
+        !needs_dolby_vision(&c.candidate) && last_resort(&c.candidate, c.title.original_language.as_deref()) == 0 && !c.candidate.facts.cam
     };
     let covered = |c: &Choice| {
         let file = &c.candidate;

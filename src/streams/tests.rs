@@ -1,0 +1,407 @@
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+use super::*;
+use crate::{
+    db::now,
+    model::{Kind, Measured, NameFacts, Profile, Release, Resolution},
+    search::Found,
+};
+
+fn movie() -> Target {
+    Target { kind: Kind::Movie, id: "tt0133093".into(), season: 0, episode: 0 }
+}
+
+fn upload(indexer: &str, name: &str) -> Candidate {
+    Candidate {
+        release: Release { indexer: indexer.into(), guid: format!("guid-{name}"), name: name.into(), ..Default::default() },
+        facts: NameFacts { resolution: Resolution::P1080, ..Default::default() },
+        sources: 1,
+        ..Default::default()
+    }
+}
+
+fn ready(name: &str, languages: &[&str], width: u32) -> Candidate {
+    let measured = Measured { audio: languages.iter().map(|l| l.to_string()).collect(), width, ..Default::default() };
+    Candidate { ready: Some(format!("/nuvio/{name}/film.mkv")), measured: Some(measured), ..upload("A", name) }
+}
+
+fn option(id: &str, rank: u32, change: impl FnOnce(&mut Choice)) -> Choice {
+    let mut candidate = upload("A", &format!("Film.1999.1080p-{id}"));
+    candidate.id = id.into();
+    let title = Title { name: "Film".into(), year: 1999, original_language: Some("en".into()), ..Default::default() };
+    let mut choice = Choice { target: movie(), title, candidate, list_id: "list".into(), rank };
+    change(&mut choice);
+    choice
+}
+
+fn app(change: impl FnOnce(&App)) -> (tempfile::TempDir, App) {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    change(&app);
+    (folder, app)
+}
+
+fn ids(choices: &[Choice]) -> Vec<&str> {
+    choices.iter().map(|c| c.candidate.id.as_str()).collect()
+}
+
+fn viewer(profile: Profile, dolby_vision: Option<bool>) -> Viewer {
+    let mut viewer = Viewer::default();
+    (viewer.person.profile, viewer.person.dolby_vision) = (profile, dolby_vision);
+    viewer
+}
+
+fn avoid(app: &App, upload: &str, title: &str, name: &str, until: i64) {
+    app.db.with(|c| c.execute("INSERT INTO avoid VALUES(?1,?2,?3,'dead',?4)", (upload, title, name, until))).unwrap();
+}
+
+fn four_at_a_time(mut all: Vec<Candidate>) -> Vec<Candidate> {
+    all.truncate(4);
+    all
+}
+
+#[test]
+fn a_ready_file_stands_for_the_same_upload_and_keeps_the_others() {
+    let mut twice = upload("B", "film.1999.1080p-g");
+    twice.sources = 3;
+    let all = merge(vec![ready("Film.1999.1080p-G", &["da"], 1920)], vec![twice, upload("B", "Other")], |n| n.to_lowercase());
+    assert_eq!(all.len(), 2);
+    assert_eq!((all[0].release.indexer.as_str(), all[0].sources, all[0].ready.is_some()), ("A", 3, true));
+    assert_eq!(all[1].release.name, "Other");
+}
+
+#[test]
+fn shows_what_was_ranked_and_keeps_the_rest_behind_it() {
+    let all: Vec<_> = (0..30).map(|n| upload("A", &format!("{n:02}"))).collect();
+    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), all, four_at_a_time);
+    assert_eq!((list.shown, list.choices.len()), (4, KEPT));
+    for (at, choice) in list.choices.iter().enumerate() {
+        assert_eq!((choice.rank as usize, choice.candidate.release.name.as_str()), (at + 1, format!("{at:02}").as_str()));
+        assert_eq!(choice.list_id, list.choices[0].list_id);
+    }
+    // What the ranking refuses is not shown.
+    let list = arrange(&movie(), &Title::default(), &mut Ids::default(), vec![upload("A", "x")], |_| Vec::new());
+    assert!(list.choices.is_empty() && list.shown == 0);
+}
+
+#[test]
+fn an_upload_keeps_its_id_within_a_list() {
+    let mut list = Ids::default();
+    let mut first = [ready("Film", &[], 0)];
+    list.assign(&mut first);
+    let mut later = [upload("A", "New"), upload("A", "Film"), upload("B", "Film")];
+    list.assign(&mut later);
+    assert_eq!(first[0].id, later[1].id);
+    assert!(later[0].id != later[1].id && later[1].id != later[2].id);
+    // Library files have no upload behind them.
+    let file = |path: &str| Candidate { library: true, ready: Some(path.into()), ..Default::default() };
+    let mut files = [file("/a"), file("/b"), file("/a")];
+    list.assign(&mut files);
+    assert!(files[0].id != files[1].id && files[0].id == files[2].id);
+    let mut another = [upload("A", "Film")];
+    Ids::default().assign(&mut another);
+    assert_ne!(another[0].id, first[0].id);
+}
+
+#[test]
+fn the_first_card_says_so_once() {
+    let mut cards = vec![Card { name: "4K".into(), ..Default::default() }, Card { name: "1080p".into(), ..Default::default() }];
+    mark_first(&mut cards);
+    mark_first(&mut cards);
+    assert_eq!((cards[0].name.as_str(), cards[1].name.as_str()), ("▶ Førstevalg · 4K", "1080p"));
+    mark_first(&mut []);
+}
+
+#[test]
+fn waits_only_as_long_as_the_ready_files_deserve() {
+    let (hd, uhd, unknown) = (ready("hd", &["da"], 1920), ready("uhd", &["en"], 3840), ready("x", &[], 0));
+    let mut name_only = ready("DANISH", &[], 0);
+    name_only.measured = None;
+    name_only.facts.audio = vec!["da".into()];
+    for (children, files, want) in [
+        (false, vec![], None),
+        (false, vec![&hd], Some((1, 300))),
+        (false, vec![&uhd], Some((1, 1200))),
+        (false, vec![&uhd, &hd], Some((2, 0))),
+        (false, vec![&unknown], Some((1, 300))),
+        (true, vec![&hd], Some((1, 300))),
+        // A child waits for the search until Danish speech is certain.
+        (true, vec![&uhd], None),
+        (true, vec![&name_only], None),
+        (true, vec![&uhd, &hd], Some((1, 300))),
+    ] {
+        let files: Vec<_> = files.into_iter().cloned().collect();
+        let got = rules::early_answer(children, &files).map(|(ready, delay)| (ready.len(), delay.as_millis() as u64));
+        assert_eq!(got, want, "children {children}, {} files", files.len());
+    }
+}
+
+#[tokio::test]
+async fn a_slow_search_does_not_hold_a_ready_file() {
+    let soon = || Instant::now() + Duration::from_millis(20);
+    let slow = || {
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            "full"
+        })
+    };
+    assert_eq!(full_or_early(tokio::spawn(async { "full" }), soon(), async { Some("early") }).await, Some("full"));
+    assert_eq!(full_or_early(slow(), soon(), async { Some("early") }).await, Some("early"));
+    // The ready file could not be offered after all.
+    assert_eq!(full_or_early(slow(), soon(), async { None }).await, Some("full"));
+}
+
+#[tokio::test]
+async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
+    let (searches, calls) = (Searches::default(), Arc::new(AtomicUsize::new(0)));
+    let start = |target: &Target, answer: Option<Found>| {
+        let calls = calls.clone();
+        searches.start(target, async { Ok(Title { name: "Film".into(), ..Default::default() }) }, move |_| async move {
+            calls.fetch_add(1, SeqCst);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            answer.context("offline")
+        })
+    };
+    let found = |complete, count| Found { candidates: vec![upload("A", "Film"); count], complete };
+    // The one who started it leaves; the others still get the answer.
+    assert!(searches.open(&movie()).is_none());
+    drop(start(&movie(), Some(found(true, 1))));
+    let (one, two) = (start(&movie(), None), start(&movie(), None));
+    assert_eq!(one.title().await.unwrap().name, "Film");
+    assert!(!one.finished());
+    assert_eq!(one.found().await.unwrap().candidates.len(), 1);
+    assert!(two.finished() && Arc::ptr_eq(&two, &start(&movie(), None)) && searches.open(&movie()).is_some());
+    assert_eq!(calls.load(SeqCst), 1);
+    // Adults and children have their own list of the same search.
+    let list = |v: &Viewer| one.with_ids(v, |ids| ids.list.clone());
+    let (adult, child) = (viewer(Profile::Main, None), viewer(Profile::Kids, None));
+    assert_eq!(list(&adult), list(&adult));
+    assert!(list(&adult) != list(&child) && list(&adult) != list(&viewer(Profile::Main, Some(false))));
+
+    for (n, (answer, seconds)) in
+        [(Some(found(true, 1)), 300), (Some(found(false, 1)), 30), (Some(found(true, 0)), 30), (None, 0)].into_iter().enumerate()
+    {
+        let target = Target { id: format!("tt{n}"), ..movie() };
+        let search = start(&target, answer);
+        assert_eq!(search.found().await.is_none(), seconds == 0);
+        let kept = search.kept_for().unwrap().as_secs_f64();
+        assert!(kept <= seconds as f64 && kept > seconds as f64 - 2.0, "{n}: kept {kept}");
+        assert_eq!(searches.open(&target).is_some(), seconds > 0);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_title_or_a_crash_ends_the_wait() {
+    let searches = Searches::default();
+    let none = |_| async { Ok(Found::default()) };
+    let search = searches.start(&movie(), async { anyhow::bail!("unknown") }, none);
+    assert!(search.title().await.is_none() && search.found().await.is_none());
+    let search = searches.start(&movie(), async { panic!("a crash in this test is expected") }, none);
+    assert!(search.title().await.is_none() && search.found().await.is_none());
+    assert!(searches.open(&movie()).is_none());
+}
+
+#[test]
+fn a_choice_plays_after_a_restart_and_is_forgotten_after_a_day() {
+    let (_folder, app) = app(|_| {});
+    let shown = option("one", 1, |c| c.candidate.ready = Some("/nuvio/a.mkv".into()));
+    assert!(choices::save(&app, std::slice::from_ref(&shown), true));
+    let got = choice(&app, "one").unwrap();
+    assert_eq!((got.target, got.title, got.candidate), (shown.target.clone(), shown.title.clone(), shown.candidate.clone()));
+    assert_eq!((got.list_id.as_str(), got.rank), ("list", 1));
+    assert!(choice(&app, "two").is_none());
+
+    // An early answer never changes the order the full list saved.
+    let mut early = shown.clone();
+    early.rank = 7;
+    assert!(choices::save(&app, &[early.clone()], false));
+    assert_eq!(choice(&app, "one").unwrap().rank, 1);
+    assert!(choices::save(&app, &[early], true));
+    assert_eq!(choice(&app, "one").unwrap().rank, 7);
+
+    app.db.with(|c| c.execute("UPDATE choices SET created_at=?1", [now() - 25 * 3600])).unwrap();
+    assert!(choices::save(&app, &[option("two", 1, |_| {})], true));
+    assert!(choice(&app, "one").is_none() && choice(&app, "two").is_some());
+
+    app.db.with(|c| c.execute("UPDATE choices SET candidate='broken'", [])).unwrap();
+    assert!(choice(&app, "two").is_none());
+    app.db.with(|c| c.execute("DROP TABLE choices", [])).unwrap();
+    assert!(!choices::save(&app, &[shown], true));
+}
+
+#[test]
+fn alternatives_follow_the_list_the_person_saw() {
+    let (_folder, app) = app(|_| {});
+    let mut all: Vec<_> = ["a", "b", "c", "d", "e"].iter().zip(1..).map(|(id, rank)| option(id, rank, |_| {})).collect();
+    all.push(option("other-film", 3, |c| c.target.id = "tt1".into()));
+    all.push(option("other-list", 3, |c| c.list_id = "newer".into()));
+    assert!(choices::save(&app, &all, true));
+    let next = |id| choices_of(&app, id);
+    assert_eq!(next("b"), ["c", "d", "e"]);
+    assert_eq!(next("e"), [""; 0]);
+    assert_eq!(next("other-list"), [""; 0]);
+
+    // Dead since, dead for another title, and no longer avoided.
+    let key = |at: usize| all[at].candidate.release.upload_key();
+    avoid(&app, &key(2), "", "", now() + 60);
+    avoid(&app, &key(3), "tt1", "", now() + 60);
+    avoid(&app, &key(4), "", "", now() - 60);
+    assert_eq!(next("b"), ["d", "e"]);
+    avoid(&app, &key(3), "tt0133093", "", now() + 60);
+    assert_eq!(next("b"), ["e"]);
+}
+
+fn choices_of(app: &App, id: &str) -> Vec<String> {
+    ids(&alternatives(app, &choice(app, id).unwrap())).into_iter().map(String::from).collect()
+}
+
+#[test]
+fn a_ban_counts_everywhere_but_a_dead_upload_only_at_its_indexer() {
+    let (_folder, app) = app(|_| {});
+    let holds = |app: &App, c: &Candidate| choices::avoided(app, &movie()).holds(c, |n| n.to_lowercase().replace('.', " "));
+    let (one, two) = (upload("A", "Film.1080p"), upload("B", "film 1080p"));
+    assert!(!holds(&app, &one));
+    avoid(&app, &one.release.upload_key(), "", "Film.1080p", now() + 60);
+    assert!(holds(&app, &one) && !holds(&app, &two));
+    avoid(&app, "Film.1080p", "", "Film.1080p", now() + 60);
+    assert!(holds(&app, &two) && !holds(&app, &upload("A", "Film.2160p")));
+}
+
+#[test]
+fn only_an_equal_copy_replaces_a_choice() {
+    let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let danish = |c: &mut Choice| c.candidate.facts.audio = vec!["da".into()];
+    let tagged = |c: &mut Choice| c.candidate.facts.nordic = true;
+    let measured = |c: &mut Choice, m: Measured| c.candidate.measured = Some(m);
+    let nothing = |_: &mut Choice| {};
+    type Change<'a> = &'a dyn Fn(&mut Choice);
+    let cases: &[(&str, Change, Change, bool)] = &[
+        ("the same", &nothing, &nothing, true),
+        ("another episode", &nothing, &|c| c.target.episode = 5, false),
+        ("another season", &nothing, &|c| c.target.season = 2, false),
+        ("another title", &nothing, &|c| c.target.id = "tt1".into(), false),
+        ("no Danish speech", &danish, &nothing, false),
+        ("also Danish speech", &danish, &danish, true),
+        (
+            "measured without the promised speech",
+            &danish,
+            &|c| measured(c, Measured { audio: words(&["en"]), ..Default::default() }),
+            false,
+        ),
+        ("fewer subtitles", &tagged, &nothing, false),
+        ("reported subtitles", &tagged, &|c| c.candidate.release.subtitles = words(&["en", "da"]), true),
+        ("subtitles without Danish", &nothing, &|c| c.candidate.release.subtitles = words(&["en"]), false),
+        ("heavier picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P2160, false),
+        ("lighter picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P720, true),
+        ("unknown picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::Unknown, false),
+        (
+            "4K accepts all",
+            &|c| c.candidate.facts.resolution = Resolution::P2160,
+            &|c| c.candidate.facts.resolution = Resolution::Unknown,
+            true,
+        ),
+        (
+            "a cropped 1080p film is 1080p",
+            &nothing,
+            &|c| measured(c, Measured { width: 1920, height: 800, subtitles: words(&["da"]), ..Default::default() }),
+            true,
+        ),
+        (
+            "Dolby Vision only",
+            &nothing,
+            &|c| measured(c, Measured { width: 1920, dolby_vision: Some(5), subtitles: words(&["da"]), ..Default::default() }),
+            false,
+        ),
+        (
+            "Dolby Vision with HDR10",
+            &nothing,
+            &|c| measured(c, Measured { width: 1920, dolby_vision: Some(8), subtitles: words(&["da"]), ..Default::default() }),
+            true,
+        ),
+        ("3D", &nothing, &|c| c.candidate.facts.three_d = true, false),
+        ("a German dub", &nothing, &|c| c.candidate.facts.audio = words(&["de"]), false),
+        ("German and English", &nothing, &|c| c.candidate.facts.audio = words(&["de", "en"]), true),
+        ("MULTi", &nothing, &|c| c.candidate.facts.audio = words(&["fr", "multi"]), true),
+        (
+            "the title's own language",
+            &|c| c.title.original_language = Some("no".into()),
+            &|c| c.candidate.facts.audio = words(&["nb"]),
+            true,
+        ),
+        ("the whole series", &nothing, &|c| c.candidate.facts.complete_series = true, false),
+        ("one season", &nothing, &|c| c.candidate.facts.seasons = vec![1], true),
+        (
+            "prelims for the main card",
+            &|c| c.candidate.release.name = "UFC.325.1080p-A".into(),
+            &|c| c.candidate.release.name = "UFC.325.Prelims.1080p-B".into(),
+            false,
+        ),
+        (
+            "early prelims for prelims",
+            &|c| c.candidate.release.name = "UFC.325.Prelims.1080p-A".into(),
+            &|c| c.candidate.release.name = "UFC.325.Early.Prelims-B".into(),
+            false,
+        ),
+        (
+            "the same part",
+            &|c| c.candidate.release.name = "UFC.325.Prelims.1080p-A".into(),
+            &|c| c.candidate.release.name = "UFC 325 Prelims 720p-B".into(),
+            true,
+        ),
+        ("a film called Prelims", &nothing, &|c| c.candidate.release.name = "The.Prelims.1999".into(), true),
+    ];
+    for (name, chosen, other, want) in cases {
+        let (chosen, other) = (option("a", 1, chosen), option("b", 2, other));
+        assert_eq!(rules::may_replace(&chosen, &other), *want, "{name}");
+    }
+    let one = option("a", 1, nothing);
+    assert!(!rules::may_replace(&one, &one));
+}
+
+#[test]
+fn prepares_the_most_useful_unknown_upload() {
+    let plain = |id: &str| option(id, 1, |_| {});
+    let read = |id: &str, languages: &[&str], ready: bool| {
+        option(id, 1, |c| {
+            let audio = languages.iter().map(|l| l.to_string()).collect();
+            c.candidate.measured = Some(Measured { audio, ..Default::default() });
+            c.candidate.ready = ready.then(|| "/nuvio/x.mkv".into());
+        })
+    };
+    let treasure = option("treasure", 1, |c| c.candidate.release.indexer = "Treasure-Maps".into());
+    let cam = option("cam", 1, |c| c.candidate.facts.cam = true);
+    let series = option("series", 1, |c| c.candidate.facts.seasons = vec![1, 2, 3]);
+    let nordic = option("nordic", 1, |c| c.candidate.facts.nordic_audio = true);
+    let pack = option("pack", 1, |c| c.candidate.facts.season_pack = true);
+    let library = option("library", 1, |c| c.candidate.library = true);
+    for (children, list, want) in [
+        (false, vec![plain("a"), plain("b")], Some("a")),
+        (false, vec![treasure, cam, series, plain("a")], Some("a")),
+        // A pack covers the season; NORDiC.ENG may hold Danish speech.
+        (false, vec![plain("a"), pack.clone()], Some("pack")),
+        (true, vec![plain("a"), pack, nordic], Some("nordic")),
+        // Something good can start already.
+        (false, vec![plain("a"), read("ready", &["en"], true)], None),
+        (false, vec![plain("a"), library.clone()], None),
+        // For a child only Danish speech is good enough.
+        (true, vec![plain("a"), read("ready", &["en"], true), library], Some("a")),
+        (true, vec![plain("a"), read("ready", &["da"], true)], None),
+        // Measured, but the file is gone.
+        (true, vec![plain("a"), read("gone", &["en"], false)], Some("a")),
+        (true, vec![plain("a"), read("gone", &["da"], false)], Some("gone")),
+        (false, vec![], None),
+    ] {
+        let got = rules::worth_preparing(children, &list).map(|c| c.candidate.id.as_str());
+        assert_eq!(got, want, "children {children}: {:?}", ids(&list));
+    }
+}
+
+#[test]
+fn a_title_is_prepared_once_in_half_an_hour() {
+    let (state, now) = (ahead::State::default(), std::time::Instant::now());
+    let after = |minutes: u64| now + Duration::from_secs(minutes * 60);
+    assert!(state.claim(false, &movie(), now));
+    assert!(!state.claim(false, &movie(), after(29)));
+    assert!(state.claim(true, &movie(), after(29)));
+    assert!(state.claim(false, &movie(), after(31)));
+}

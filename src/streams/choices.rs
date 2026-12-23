@@ -2,7 +2,7 @@
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
 
-use super::{Choice, rules};
+use super::Choice;
 use crate::{
     app::App,
     db::now,
@@ -34,7 +34,8 @@ fn write(app: &App, choices: &[Choice], conflict: &str) -> Result<()> {
         let change = db.transaction()?;
         change.execute("DELETE FROM choices WHERE created_at<?1", [now() - KEEP_SECONDS])?;
         {
-            let mut insert = change.prepare(&format!("INSERT OR {conflict} INTO choices(id, {COLUMNS}, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)"))?;
+            let mut insert =
+                change.prepare(&format!("INSERT OR {conflict} INTO choices(id, {COLUMNS}, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)"))?;
             for (c, (target, title, candidate)) in &rows {
                 insert.execute(params![c.candidate.id, target, title, candidate, c.list_id, c.rank, now()])?;
             }
@@ -58,16 +59,13 @@ fn read(row: &Row) -> rusqlite::Result<Option<Choice>> {
     })())
 }
 
-/// The choice behind a play address. The caller must still ask
-/// `people::may_open` for the person who plays it.
-pub fn choice(app: &App, id: &str) -> Option<Choice> {
+pub fn by_id(app: &App, id: &str) -> Option<Choice> {
     let found = app.db.with(|db| db.query_row(&format!("SELECT {COLUMNS} FROM choices WHERE id=?1"), [id], read).optional());
     found.inspect_err(|e| tracing::error!("a choice could not be read: {e:#}")).ok()??
 }
 
-/// The next choices of the same list, for when this one cannot play. Never a
-/// card above the chosen one: it may have been skipped on purpose.
-pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
+/// What came after this choice in the list the person saw, in its order.
+pub fn after(app: &App, choice: &Choice) -> Vec<Choice> {
     if choice.list_id.is_empty() {
         return Vec::new();
     }
@@ -76,17 +74,18 @@ pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
         query.query_map(params![choice.list_id, choice.rank], read)?.collect::<rusqlite::Result<Vec<_>>>()
     });
     let later = later.inspect_err(|e| tracing::error!("choices could not be read: {e:#}")).unwrap_or_default();
-    let avoid = avoided(app, &choice.target);
-    later.into_iter().flatten().filter(|c| rules::may_replace(choice, c) && !avoid.holds(&c.candidate)).collect()
+    later.into_iter().flatten().collect()
 }
 
 /// Uploads that are dead, failing or banned right now.
 pub struct Avoided(Vec<(String, String)>);
 
 impl Avoided {
-    /// Another indexer's upload of the same name is another upload.
-    pub fn holds(&self, c: &Candidate) -> bool {
-        self.0.iter().any(|(upload, name)| *name == c.release.name && upload.contains(&c.release.guid))
+    /// A row names one exact upload, or bans a name at every indexer.
+    pub fn holds(&self, c: &Candidate, name_key: impl Fn(&str) -> String) -> bool {
+        self.0.iter().any(|(upload, name)| {
+            if upload.contains('|') { *upload == c.release.upload_key() } else { name_key(name) == name_key(&c.release.name) }
+        })
     }
 }
 

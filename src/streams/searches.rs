@@ -43,7 +43,7 @@ impl Ids {
             let upload = if c.library || c.release.guid.is_empty() {
                 format!("file\0{}\0{}", c.ready.as_deref().unwrap_or_default(), c.release.name)
             } else {
-                format!("{}\0{}", c.release.indexer, c.release.guid)
+                c.release.upload_key()
             };
             c.id = self.uploads.entry(upload).or_insert_with(|| Uuid::new_v4().to_string()).clone();
         }

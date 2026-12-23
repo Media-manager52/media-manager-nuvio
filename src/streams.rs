@@ -3,6 +3,8 @@ mod ahead;
 mod choices;
 mod rules;
 mod searches;
+#[cfg(test)]
+mod tests;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -12,7 +14,6 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
-pub use choices::{alternatives, choice};
 use searches::{Ids, Search, Searches};
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     app::App,
     cards, library, measure, meta,
     model::{Candidate, Card, Target, Title, Viewer},
-    people, search, sports,
+    names, people, search, sports,
 };
 
 /// AltMount's folder is a network mount: a hanging one must not hold the TV.
@@ -53,6 +54,24 @@ struct List {
     shown: usize,
 }
 
+/// The choice behind a play address. The caller must still ask
+/// `people::may_open` for the person who plays it.
+pub fn choice(app: &App, id: &str) -> Option<Choice> {
+    choices::by_id(app, id)
+}
+
+/// The next choices of the same list, for when this one cannot play. Never a
+/// card above the chosen one: it may have been skipped on purpose.
+pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
+    let mut later = choices::after(app, choice);
+    later.retain(|c| rules::may_replace(choice, c));
+    if !later.is_empty() {
+        let avoid = choices::avoided(app, &choice.target);
+        later.retain(|c| !avoid.holds(&c.candidate, names::same_upload_key));
+    }
+    later
+}
+
 /// Fast when something is ready; never waits longer than the TV allows.
 pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     if !people::may_open(app, viewer.person.profile, target) {
@@ -70,8 +89,7 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
         Some((ready, delay)) => full_or_early(full, started + delay, early_list(app, viewer, target, &search, ready)).await,
     };
     let list = list.unwrap_or_default();
-    let mut cards: Vec<Card> =
-        list.choices[..list.shown].iter().map(|c| cards::card(viewer, target, &c.title, &c.candidate)).collect();
+    let mut cards: Vec<Card> = list.choices[..list.shown].iter().map(|c| cards::card(viewer, target, &c.title, &c.candidate)).collect();
     mark_first(&mut cards);
     cards
 }
@@ -187,6 +205,8 @@ async fn local_files(app: &App, target: &Target) -> Vec<Candidate> {
     let work = tokio::task::spawn_blocking(move || {
         let mut files = altmount::ready_for(&app, &target);
         files.extend(library::find(&app, &target));
+        let avoid = choices::avoided(&app, &target);
+        files.retain(|c| !avoid.holds(c, names::same_upload_key));
         measure::apply(&app, &target, &mut files);
         files
     });
@@ -203,9 +223,9 @@ fn combine(app: &App, target: &Target, local: Vec<Candidate>, found: Option<&sea
     let mut found = found.map(|f| f.candidates.clone()).unwrap_or_default();
     // Uploads can have died since the search, which is kept for minutes.
     let avoid = choices::avoided(app, target);
-    found.retain(|c| !avoid.holds(c));
+    found.retain(|c| !avoid.holds(c, names::same_upload_key));
     measure::apply(app, target, &mut found);
-    merge(local, found, crate::names::same_upload_key)
+    merge(local, found, names::same_upload_key)
 }
 
 /// A ready file stands for the same upload in the search.
