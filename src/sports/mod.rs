@@ -85,7 +85,7 @@ pub fn owns(id: &str) -> bool {
 }
 
 /// One event, however it was found.
-struct Event {
+pub struct Event {
     item: Item,
     /// `YYYY-MM-DD`, the local date of the event.
     date: String,

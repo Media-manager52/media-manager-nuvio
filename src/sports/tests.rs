@@ -23,7 +23,7 @@ const BROKEN: [&str; 5] = [
     "==Past events==",
     "==Past events==\n|-\n|{{dts|2026|Nov|21}}",
     "==Scheduled events==\n{|",
-    "==Past events==\n{|id=\"Past_events_2026\"\n|-\n|May 1\n|-\n|May 2\n|é[[\n|}",
+    "==Past events==\n{|id=\"Past_events_2026\"\n|-\n|May 1\n|-\n|May 2\n|[[\n|}",
 ];
 
 #[test]
@@ -362,4 +362,40 @@ async fn every_row_has_backgrounds() {
         assert!(items.len() == 1 && !items[0].background.is_empty(), "{id}");
     }
     assert!(row_at(&app, "popular", now).await.is_none());
+}
+
+#[tokio::test]
+#[ignore = "needs meta::tmdb, which is another part"]
+async fn wrestling_from_wikipedia_and_tmdb() {
+    let server = MockServer::start().await;
+    let wiki = ResponseTemplate::new(200).set_body_json(file("wrestling_wwe_wiki.json"));
+    Mock::given(path("/w/api.php")).respond_with(wiki).mount(&server).await;
+    let mania =
+        json!({"id": 1, "title": "WrestleMania 42", "poster_path": "/wm.jpg", "backdrop_path": "/wmb.jpg", "release_date": "2026-04-19"});
+    let company = ResponseTemplate::new(200).set_body_json(json!({ "results": [mania] }));
+    Mock::given(path("/discover/movie")).respond_with(company).mount(&server).await;
+    // Only a search by name knows the Royal Rumble.
+    let rumble = json!({"id": 4, "title": "Royal Rumble 2026", "poster_path": "/rr.jpg", "release_date": "2026-01-31"});
+    let named = ResponseTemplate::new(200).set_body_json(json!({ "results": [rumble] }));
+    let query = wiremock::matchers::query_param("query", "Royal Rumble");
+    Mock::given(path("/search/movie")).and(query).respond_with(named).mount(&server).await;
+    let raw = ResponseTemplate::new(200).set_body_json(json!({ "tv_results": [{ "backdrop_path": "/rawb.jpg" }], "movie_results": [] }));
+    Mock::given(path("/find/tt0185103")).respond_with(raw).mount(&server).await;
+    let none = ResponseTemplate::new(200).set_body_json(json!({ "results": [] }));
+    Mock::given(path("/search/movie")).respond_with(none).mount(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, hosts| {
+        config.keys.tmdb = "key".into();
+        (hosts.wikipedia, hosts.tmdb) = (server.uri(), server.uri());
+    });
+
+    let shows = row(&app, "wrestling-wwe-events").await.unwrap();
+    let show = |id: &str| shows.iter().find(|show| show.id == id).unwrap();
+    assert_eq!(show("wwe:2026-04-18").background, "https://image.tmdb.org/t/p/w1280/wmb.jpg");
+    assert_eq!(show("wwe:2026-01-31").poster, "https://image.tmdb.org/t/p/w500/rr.jpg");
+    assert!(shows.iter().all(|show| !show.poster.is_empty()));
+    let weekly = row(&app, "wrestling-wwe-weekly").await.unwrap();
+    assert_eq!((weekly.len(), weekly[0].background.as_str()), (3, "https://image.tmdb.org/t/p/w1280/rawb.jpg"));
+    let target = Target { kind: Kind::Movie, id: "nxt:2026-03-07".into(), season: 0, episode: 0 };
+    assert_eq!(title(&app, &target).await.unwrap().name, "WWE NXT Vengeance Day 2026");
 }
