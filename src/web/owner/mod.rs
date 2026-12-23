@@ -2,6 +2,7 @@
 //! check) and what each button does. `health` finds the facts, `pages` shows them.
 mod health;
 mod pages;
+mod problems;
 #[cfg(test)]
 mod tests;
 
@@ -269,7 +270,8 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
     match path {
         [] | ["login"] => {
             let facts = health::gather(app, door.started).await;
-            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), now()))
+            let reports = problems::unread(app).map_err(|e| plain(&e));
+            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()))
         }
         ["drift"] => show("drift", "Drift", pages::operation(&health::gather(app, door.started).await, now())),
         ["indexere"] => show("indexere", "Indexere", pages::indexers(&health::indexers(app), now())),
@@ -288,7 +290,11 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             Ok(all) => {
                 let person = query.get("person").map_or("", String::as_str);
                 let limit = query.get("antal").and_then(|n| n.parse().ok()).unwrap_or(50).clamp(1, 1000);
-                show("historik", "Historik", pages::history(&history::recent(app, person, limit), &all, person, limit, now()))
+                // The reports belong to the whole house, not to one person's list.
+                let reports = if person.is_empty() { problems::section(app, query.contains_key("ok"), now()) } else { Ok(String::new()) };
+                let reports = reports.unwrap_or_else(|e| pages::notice(Err(&plain(&e))));
+                let watched = history::recent(app, person, limit);
+                show("historik", "Historik", pages::history(&watched, &all, person, &reports, limit, now()))
             }
             Err(text) => failed(text),
         },
@@ -302,6 +308,8 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
     let (done, back): (Result<String>, &[&str]) = match path {
         ["logout"] => return log_out(app, headers),
         ["stop"] => (Ok(if live::stop(app, field("key")) { "/admin?ok=stoppet" } else { "/admin?ok=slut" }.into()), &[]),
+        ["problem", "vis"] => (problems::show_again(app, form).map(|()| "/admin/historik?ok=vist".into()), &["historik"]),
+        ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
         ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
             (ask_for_job(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
         }
