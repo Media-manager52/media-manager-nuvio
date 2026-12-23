@@ -1,0 +1,220 @@
+use super::*;
+use crate::model::{Candidate, Person, Profile, Target, Title};
+
+fn choice(id: &str, rank: u32, indexer: &str, name: &str) -> Choice {
+    let mut candidate = Candidate { id: id.into(), ..Default::default() };
+    candidate.release.indexer = indexer.into();
+    candidate.release.guid = format!("guid-{id}");
+    candidate.release.name = name.into();
+    Choice {
+        target: Target { kind: Kind::Series, id: "tt7631058".into(), season: 1, episode: 4 },
+        title: Title { name: "Rings".into(), year: 2022, ..Default::default() },
+        candidate,
+        list_id: "list".into(),
+        rank,
+    }
+}
+
+fn viewer(profile: Profile) -> Viewer {
+    let person = Person { id: "p1".into(), name: "Liv".into(), profile, ..Default::default() };
+    Viewer { person, base_url: "https://addon.test/token".into(), address: "198.51.100.7".into() }
+}
+
+#[test]
+fn the_same_upload_first_then_the_next_card() {
+    let selected = choice("a", 2, "A", "Rings.S01.1080p-X");
+    let next = |others: Vec<Choice>| in_order(&selected, others).1.map(|c| c.candidate.id);
+    let third = choice("third", 3, "B", "Rings.S01.1080p-Y");
+    let fourth = choice("fourth", 4, "B", "Rings.S01.1080p-Z");
+    assert_eq!(next(vec![fourth.clone(), third.clone(), choice("copy", 9, "C", "rings s01 1080p x")]), Some("copy".into()));
+    assert_eq!(next(vec![fourth, third]), Some("third".into()));
+    assert_eq!(next(vec![choice("the same dead files", 5, "A", "Rings.S01.1080p.X")]), None);
+    assert_eq!(next(vec![]), None);
+}
+
+#[test]
+fn ready_ones_smallest_first() {
+    let mut others = Vec::new();
+    for (id, size, ready) in [("unknown", 0, true), ("large", 9, true), ("cold", 1, false), ("small", 4, true)] {
+        let mut c = choice(id, 5, "B", id);
+        (c.candidate.release.size, c.candidate.ready) = (size, ready.then(|| "/x.mkv".into()));
+        others.push(c);
+    }
+    let (ready, _) = in_order(&choice("a", 1, "A", "a"), others);
+    assert_eq!(ready.iter().map(|c| c.candidate.id.as_str()).collect::<Vec<_>>(), ["small", "large", "unknown"]);
+}
+
+#[test]
+fn only_a_fault_in_the_upload_is_worth_another_grab() {
+    for (failure, want) in
+        [(Failure::Dead, true), (Failure::Failed, true), (Failure::EpisodeMissing, true), (Failure::Unavailable, false)]
+    {
+        assert_eq!(Trouble::from(failure.clone()).upload, want, "{failure:?}");
+    }
+    assert!(Trouble::from(ReadError::Broken).upload);
+    assert!(!Trouble::from(ReadError::Missing).upload);
+    let hangs = Trouble::from(ReadError::Hangs);
+    assert!(hangs.hangs && !hangs.upload);
+}
+
+#[test]
+fn the_next_episode_is_asked_for_once_and_only_when_really_watched() {
+    let state = State::default();
+    let (liv, episode) = (viewer(Profile::Main), choice("a", 1, "A", "a"));
+    let nearly = |bytes, position| state.nearly_done(&liv, &episode, bytes, position, 100);
+    // Everything fetched in the first minutes is a player filling its buffer.
+    assert!(!nearly(90, 90));
+    let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(301)) else { return };
+    let set = |sent| {
+        for p in state.progress.lock().unwrap().values_mut() {
+            (p.since, p.sent) = (earlier, sent);
+        }
+    };
+    set(10);
+    assert!(!nearly(1, 90), "a jump to the end");
+    set(50);
+    assert!(!nearly(1, 59));
+    assert!(nearly(1, 60));
+    assert!(!nearly(1, 61));
+    let mut film = choice("b", 1, "A", "b");
+    film.target.kind = Kind::Movie;
+    assert!(!state.nearly_done(&liv, &film, 90, 90, 100));
+}
+
+// The rest needs streams::choice, streams::alternatives, altmount::on_mount,
+// altmount::ready_for, altmount::prepare (reuse of a prepared file) and live.
+
+struct Home {
+    folder: tempfile::TempDir,
+    app: App,
+}
+
+fn home() -> Home {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("mount")).unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    Home { folder, app }
+}
+
+impl Home {
+    fn file(&self, name: &str, body: &str) {
+        std::fs::write(self.folder.path().join("mount").join(name), body).unwrap();
+    }
+
+    fn save(&self, c: &Choice) {
+        let json = |v: serde_json::Value| v.to_string();
+        let (target, title, candidate) =
+            (json(serde_json::json!(c.target)), json(serde_json::json!(c.title)), json(serde_json::json!(c.candidate)));
+        let row = params![c.candidate.id, target, title, candidate, c.list_id, c.rank, now()];
+        self.app.db.with(|db| db.execute("INSERT INTO choices VALUES(?1,?2,?3,?4,?5,?6,?7)", row)).unwrap();
+    }
+
+    /// A card for a file from the old library.
+    fn library(&self, id: &str, rank: u32) {
+        let mut c = choice(id, rank, "", id);
+        (c.candidate.library, c.candidate.ready) = (true, Some(format!("/{id}.mkv")));
+        self.save(&c);
+    }
+
+    async fn ask(&self, profile: Profile, id: &str, head: bool, headers: &[(&'static str, &'static str)]) -> (u16, HeaderMap, String) {
+        let headers =
+            headers.iter().map(|(n, v)| (header::HeaderName::from_static(n), header::HeaderValue::from_static(v))).collect();
+        let (parts, body) = play(self.app.clone(), viewer(profile), id.into(), headers, head).await.into_parts();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+        (parts.status.as_u16(), parts.headers, String::from_utf8_lossy(&body).into())
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn plays_a_library_file_and_prepares_without_playing() {
+    let home = home();
+    home.library("film", 1);
+    home.file("film.mkv", "0123456789");
+    let (status, headers, body) = home.ask(Profile::Main, "film", false, &[("range", "bytes=2-4")]).await;
+    assert_eq!((status, body.as_str()), (206, "234"));
+    assert_eq!(headers[header::CONTENT_TYPE], "video/x-matroska");
+    let (status, headers, body) = home.ask(Profile::Main, "film", false, &[("range", "bytes=2-4"), ("x-mm-prepare", "1")]).await;
+    assert_eq!((status, body.as_str()), (204, ""));
+    assert!(!headers.contains_key(header::CONTENT_RANGE));
+    let (status, headers, body) = home.ask(Profile::Main, "film", true, &[]).await;
+    assert_eq!((status, headers[header::CONTENT_LENGTH].to_str().unwrap(), body.as_str()), (200, "10", ""));
+    assert_eq!(home.ask(Profile::Main, "unknown", false, &[]).await.0, 410);
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn head_never_prepares_and_does_not_call_the_film_empty() {
+    let home = home();
+    home.save(&choice("cold", 1, "A", "Rings.S01E04"));
+    let (status, headers, _) = home.ask(Profile::Main, "cold", true, &[]).await;
+    assert_eq!((status, headers[header::ACCEPT_RANGES].to_str().unwrap()), (200, "bytes"));
+    assert!(!headers.contains_key(header::CONTENT_LENGTH));
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn children_open_nothing_outside_their_catalog() {
+    let home = home();
+    home.library("film", 1);
+    home.file("film.mkv", "0123456789");
+    for profile in [Profile::Kids, Profile::Teen] {
+        for (head, headers) in [
+            (false, vec![]),
+            (true, vec![]),
+            (false, vec![("range", "bytes=2-4")]),
+            (false, vec![("x-mm-prepare", "1")]),
+        ] {
+            let (status, _, body) = home.ask(profile, "film", head, &headers).await;
+            assert_eq!((status, body.as_str()), (404, ""), "{profile:?} {head} {headers:?}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn another_file_takes_over_and_stays_for_seeks() {
+    let home = home();
+    home.library("gone", 1);
+    home.library("also-gone", 2);
+    home.library("here", 3);
+    home.library("later", 4);
+    home.file("here.mkv", "HEALTHY111");
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=0-6")]).await;
+    assert_eq!((status, body.as_str()), (206, "HEALTHY"));
+    // Neither a file that turns up later nor the first one is mixed in.
+    home.file("gone.mkv", "XXXXXXXXXX");
+    home.file("also-gone.mkv", "YYYYYYYYYY");
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=7-9")]).await;
+    assert_eq!((status, body.as_str()), (206, "111"));
+    // When that one goes as well, a third is not tried.
+    std::fs::remove_file(home.folder.path().join("mount/here.mkv")).unwrap();
+    home.file("later.mkv", "ZZZZZZZZZZ");
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[]).await;
+    assert_eq!(status, 503);
+    assert!(body.contains("Vælg en anden kilde"), "{body}");
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn another_episode_never_takes_over() {
+    let home = home();
+    home.library("gone", 1);
+    let mut other = choice("other", 2, "", "other");
+    (other.candidate.library, other.candidate.ready, other.target.episode) = (true, Some("/other.mkv".into()), 5);
+    home.save(&other);
+    home.file("other.mkv", "0123456789");
+    assert_eq!(home.ask(Profile::Main, "gone", false, &[]).await.0, 503);
+}
+
+#[tokio::test]
+#[ignore = "needs streams, altmount and live"]
+async fn the_first_replacement_is_kept_when_two_requests_meet() {
+    let home = home();
+    let (a, b, c) = (choice("a", 1, "A", "a"), choice("b", 2, "B", "b"), choice("c", 3, "C", "c"));
+    [&a, &b, &c].map(|choice| home.save(choice));
+    assert!(replacement(&home.app, &a).is_none());
+    assert!(keep_replacement(&home.app, &a, &b).is_none());
+    assert_eq!(keep_replacement(&home.app, &a, &c).unwrap().candidate.id, "b");
+    assert_eq!(replacement(&home.app, &a).unwrap().candidate.id, "b");
+}

@@ -239,7 +239,10 @@ impl Video {
         };
         let mut chunk = match first {
             Ok(chunk) => chunk,
-            Err(error) => return error.into_response(),
+            Err(error) => {
+                let (status, text) = error.answer();
+                return refusal(status, text);
+            }
         };
         let (sender, mut receiver) = mpsc::channel::<Bytes>(1);
         let reads = reads.clone();
@@ -301,15 +304,14 @@ pub fn refusal(status: StatusCode, text: &str) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], text.to_string()).into_response()
 }
 
-impl IntoResponse for ReadError {
-    fn into_response(self) -> Response {
+impl ReadError {
+    pub fn answer(self) -> (StatusCode, &'static str) {
         match self {
-            ReadError::Hangs => refusal(StatusCode::GATEWAY_TIMEOUT, "Filen svarer ikke lige nu. Prøv igen om lidt."),
-            _ => refusal(StatusCode::BAD_GATEWAY, "Filen kan ikke læses lige nu. Prøv igen om lidt."),
+            ReadError::Hangs => (StatusCode::GATEWAY_TIMEOUT, "Filen svarer ikke lige nu. Prøv igen om lidt."),
+            _ => (StatusCode::BAD_GATEWAY, "Filen kan ikke læses lige nu. Prøv igen om lidt."),
         }
     }
 }
 
 #[cfg(test)]
-#[path = "send_tests.rs"]
 mod tests;
