@@ -24,21 +24,40 @@ mod sports;
 mod streams;
 mod web;
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::net::SocketAddr;
 
 use anyhow::{Result, bail};
+
+/// Docker asks this; the image has no other program to ask with.
+async fn healthcheck(listen: &str) -> Result<()> {
+    let mut address: SocketAddr = listen.parse()?;
+    if address.ip().is_unspecified() {
+        address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build()?;
+    client.get(format!("http://{address}/healthz")).send().await?.error_for_status()?;
+    Ok(())
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    let path = PathBuf::from(std::env::var("MM_CONFIG").unwrap_or_else(|_| "/data/config.toml".into()));
+    let path = backup::config_path();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before anything is read or opened: the settings may be what is broken.
+    if let ["restore", file] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        println!("{}", backup::restore(file.as_ref(), &path)?);
+        return Ok(());
+    }
     let config = config::Config::load(&path)?;
+    if args == ["healthcheck"] {
+        return healthcheck(&config.listen).await;
+    }
     std::fs::create_dir_all(&config.data_dir)?;
     let db = db::Db::open(&config.data_dir.join("mm.sqlite"))?;
     let app = app::App::new(config, db);
-    let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] | ["serve"] => {}
         ["import", folder] => {
@@ -53,11 +72,12 @@ async fn main() -> Result<()> {
             println!("{}", backup::run(&app).await?.display());
             return Ok(());
         }
-        _ => bail!("usage: mm [serve | import <folder> | build-catalog | backup]"),
+        _ => bail!("usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck]"),
     }
     let listener = tokio::net::TcpListener::bind(&app.config.listen).await?;
     tracing::info!(address = %app.config.listen, "ready");
     tokio::spawn(jobs::forever(app.clone()));
+    tokio::spawn(catalog::personal::episodes::refresh_forever(app.clone()));
     let service = server::router(app).into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service)
         .with_graceful_shutdown(async {

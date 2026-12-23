@@ -2,6 +2,7 @@
 //! check) and what each button does. `health` finds the facts, `pages` shows them.
 mod health;
 mod pages;
+mod problems;
 #[cfg(test)]
 mod tests;
 
@@ -86,7 +87,7 @@ async fn admin(
             "Afvist",
             "<h1>Afvist</h1><p>Knappen blev ikke trykket på denne side. Åbn siden igen, og prøv derfra.</p>",
         ),
-        Method::POST if path == ["login"] => log_in(&app, &door, &address(&headers, peer), &read(&body)),
+        Method::POST if path == ["login"] => log_in(&app, &door, &crate::server::client_address(&headers, peer), &read(&body)),
         Method::POST if !signed_in(&app, &headers) => go("/admin/login"),
         Method::POST => act(&app, &door, &headers, &path, &read(&body)).await,
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
@@ -127,17 +128,6 @@ fn plain(error: &anyhow::Error) -> String {
 }
 
 // ---- the door ----
-
-/// Only the proxy on this server or a private network may name the client.
-fn address(headers: &HeaderMap, peer: SocketAddr) -> String {
-    let peer = peer.ip().to_canonical();
-    let private = match peer {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
-        std::net::IpAddr::V6(ip) => ip.is_loopback(),
-    };
-    let named = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next());
-    named.filter(|_| private).map_or_else(|| peer.to_string(), |v| v.trim().to_string())
-}
 
 /// Browsers say where a form was sent from; a write without that is refused.
 fn same_origin(app: &App, headers: &HeaderMap) -> bool {
@@ -269,7 +259,8 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
     match path {
         [] | ["login"] => {
             let facts = health::gather(app, door.started).await;
-            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), now()))
+            let reports = problems::unread(app).map_err(|e| plain(&e));
+            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()))
         }
         ["drift"] => show("drift", "Drift", pages::operation(&health::gather(app, door.started).await, now())),
         ["indexere"] => show("indexere", "Indexere", pages::indexers(&health::indexers(app), now())),
@@ -288,7 +279,11 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             Ok(all) => {
                 let person = query.get("person").map_or("", String::as_str);
                 let limit = query.get("antal").and_then(|n| n.parse().ok()).unwrap_or(50).clamp(1, 1000);
-                show("historik", "Historik", pages::history(&history::recent(app, person, limit), &all, person, limit, now()))
+                // The reports belong to the whole house, not to one person's list.
+                let reports = if person.is_empty() { problems::section(app, query.contains_key("ok"), now()) } else { Ok(String::new()) };
+                let reports = reports.unwrap_or_else(|e| pages::notice(Err(&plain(&e))));
+                let watched = history::recent(app, person, limit);
+                show("historik", "Historik", pages::history(&watched, &all, person, &reports, limit, now()))
             }
             Err(text) => failed(text),
         },
@@ -302,6 +297,8 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
     let (done, back): (Result<String>, &[&str]) = match path {
         ["logout"] => return log_out(app, headers),
         ["stop"] => (Ok(if live::stop(app, field("key")) { "/admin?ok=stoppet" } else { "/admin?ok=slut" }.into()), &[]),
+        ["problem", "vis"] => (problems::show_again(app, form).map(|()| "/admin/historik?ok=vist".into()), &["historik"]),
+        ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
         ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
             (ask_for_job(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
         }
