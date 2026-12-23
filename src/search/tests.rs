@@ -6,7 +6,7 @@ use super::{
     merge::{Avoid, full_disc, is_sport, merge},
     *,
 };
-use crate::model::{NameFacts, Resolution};
+use crate::model::{Kind, NameFacts, Resolution};
 
 const FAST: Limits = Limits {
     enough: Duration::from_millis(60),
@@ -15,7 +15,6 @@ const FAST: Limits = Limits {
     indexer: Duration::from_secs(5),
     keep: Duration::from_secs(60),
     keep_failure: Duration::from_secs(60),
-    keep_season: Duration::from_secs(60),
 };
 
 fn indexers(names: &[&str]) -> Vec<Indexer> {
@@ -31,20 +30,12 @@ fn movie() -> Target {
     Target { kind: Kind::Movie, id: "tt1".into(), season: 0, episode: 0 }
 }
 
-fn episode(episode: u16) -> Target {
-    Target { kind: Kind::Series, id: "tt2".into(), season: 1, episode }
-}
-
-/// `Film…` is the film; `E2…` holds episode 2 and `Pack…` them all.
-fn read(target: Target) -> impl Fn(&Release) -> Option<Upload> + Clone + Send + 'static {
-    move |r| {
-        let wanted = match target.kind {
-            Kind::Movie => r.name.starts_with("Film"),
-            Kind::Series => r.name.starts_with("Pack") || r.name.starts_with(&format!("E{}.", target.episode)),
-        };
-        let audio = if r.name.contains("DANiSH") { vec!["da".into()] } else { vec![] };
-        wanted.then(|| Upload { release: r.clone(), facts: NameFacts { audio, ..Default::default() }, key: r.name.to_lowercase() })
-    }
+/// `Film…` is the film. Locked uploads and full discs never get here.
+fn read(r: &Release) -> Option<Upload> {
+    assert!(!r.password && !r.name.contains("COMPLETE"));
+    let audio = if r.name.contains("DANiSH") { vec!["da".into()] } else { vec![] };
+    let upload = Upload { release: r.clone(), facts: NameFacts { audio, ..Default::default() }, key: r.name.to_lowercase() };
+    r.name.starts_with("Film").then_some(upload)
 }
 
 type Asking = futures::future::BoxFuture<'static, Result<(Vec<Release>, bool)>>;
@@ -59,7 +50,7 @@ fn search<F: Future<Output = Result<Vec<Release>>> + Send + 'static>(
         let answer = ask(i);
         Box::pin(async move { Ok((answer.await?, true)) })
     };
-    Search { read: read(target.clone()), target, background, ask }
+    Search { read, target, background, ask }
 }
 
 fn names(uploads: &[Upload]) -> Vec<&str> {
@@ -76,7 +67,14 @@ async fn one_search_is_shared_and_survives_who_started_it() {
             async move {
                 asked.fetch_add(1, SeqCst);
                 let _ = gate.acquire().await?;
-                Ok(vec![release(&i.name, "1", "Film.DANiSH"), release(&i.name, "2", "Other"), release(&i.name, "1", "Film.DANiSH")])
+                let locked = Release { password: true, ..release(&i.name, "3", "Film.locked") };
+                Ok(vec![
+                    locked,
+                    release(&i.name, "4", "Film.COMPLETE.BLURAY"),
+                    release(&i.name, "1", "Film.DANiSH"),
+                    release(&i.name, "2", "Other"),
+                    release(&i.name, "1", "Film.DANiSH"),
+                ])
             }
         }
     };
@@ -163,7 +161,7 @@ async fn pages_that_come_later_are_in_the_next_list() {
             pages.truncate(if first { 1 } else { 2 });
             async move { Ok((pages, !first)) }
         };
-        let search = Search { target: movie(), background: false, ask, read: read(movie()) };
+        let search = Search { target: movie(), background: false, ask, read };
         let (uploads, complete) = gather(&state, &indexers(&["oldboys"]), search, &FAST, |_| true).await.unwrap();
         assert_eq!((names(&uploads), complete, asked.load(SeqCst)), (want, all, requests));
     }
@@ -197,30 +195,6 @@ async fn failures() {
         }
         assert_eq!(asked.load(SeqCst), asked_twice, "working {working}");
     }
-}
-
-#[tokio::test]
-async fn a_season_answer_serves_the_next_episodes() {
-    let (state, asked) = (State::default(), Arc::new(AtomicUsize::new(0)));
-    for (number, requests, want) in
-        [(1, 1, vec!["E1.x"]), (2, 1, vec!["E2.x"]), (3, 2, vec!["E3.new"]), (3, 2, vec!["E3.new"]), (2, 2, vec!["E2.x"])]
-    {
-        let counter = asked.clone();
-        let ask = move |_: Indexer| {
-            let first = counter.fetch_add(1, SeqCst) == 0;
-            async move {
-                let locked = Release { password: true, ..release("a", "3", "E3.locked") };
-                Ok(if first {
-                    vec![release("a", "1", "E1.x"), release("a", "2", "E2.x"), locked]
-                } else {
-                    vec![release("a", "4", "E3.new"), release("a", "2", "E2.x")]
-                })
-            }
-        };
-        let (uploads, _) = gather(&state, &indexers(&["a"]), search(episode(number), false, ask), &FAST, |_| true).await.unwrap();
-        assert_eq!((names(&uploads), asked.load(SeqCst)), (want, requests), "episode {number}");
-    }
-    assert_eq!(lock(&state.0).seasons.values().next().unwrap().releases.len(), 4);
 }
 
 #[tokio::test]
@@ -267,9 +241,8 @@ fn memory_stays_bounded() {
         memory.make_room(&FAST);
         let query = Query { started: Instant::now(), background: false, answer: answer.clone() };
         memory.queries.insert((n.to_string(), movie()), query);
-        memory.add_to_season((n.to_string(), "tt2".into(), 1), &[release("a", "1", "E1.x")]);
     }
-    assert_eq!((memory.queries.len(), memory.seasons.len()), (MOST_QUERIES, MOST_SEASONS));
+    assert_eq!(memory.queries.len(), MOST_QUERIES);
     assert!(!memory.queries.contains_key(&("0".to_string(), movie())));
 }
 

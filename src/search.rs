@@ -2,7 +2,8 @@
 //!
 //! Each indexer's answer is its own task that nobody can cancel. Everybody who
 //! asks for the same target watches the same tasks, and an answer that came too
-//! late for one list is simply there for the next.
+//! late for one list is simply there for the next. (A season's answer is kept for
+//! its other episodes by `indexers`.)
 mod merge;
 #[cfg(test)]
 mod tests;
@@ -25,14 +26,13 @@ use crate::{
     app::App,
     config::Indexer,
     indexers, matching,
-    model::{Candidate, Kind, Release, Target, Title},
+    model::{Candidate, Release, Target, Title},
     names,
 };
 
 /// Uploads kept from one indexer, and choices in one answer.
 const MOST: usize = 300;
 const MOST_QUERIES: usize = 512;
-const MOST_SEASONS: usize = 200;
 
 struct Limits {
     /// How long a list waits for an indexer once something Danish is found …
@@ -45,7 +45,6 @@ struct Limits {
     indexer: Duration,
     keep: Duration,
     keep_failure: Duration,
-    keep_season: Duration,
 }
 
 const LIMITS: Limits = Limits {
@@ -55,7 +54,6 @@ const LIMITS: Limits = Limits {
     indexer: Duration::from_secs(35),
     keep: Duration::from_secs(5 * 60),
     keep_failure: Duration::from_secs(90),
-    keep_season: Duration::from_secs(2 * 60 * 60),
 };
 
 #[derive(Default)]
@@ -64,13 +62,6 @@ pub struct State(Arc<Mutex<Memory>>);
 #[derive(Default)]
 struct Memory {
     queries: HashMap<(String, Target), Query>,
-    /// Raw answers by indexer, title and season, for the next episodes.
-    seasons: HashMap<(String, String, u16), Season>,
-}
-
-struct Season {
-    releases: Arc<Vec<Release>>,
-    since: Instant,
 }
 
 /// One indexer asked for one target, running or answered.
@@ -131,22 +122,10 @@ fn lock(memory: &Mutex<Memory>) -> MutexGuard<'_, Memory> {
 impl Memory {
     fn make_room(&mut self, limits: &Limits) {
         self.queries.retain(|_, q| q.fresh(limits));
-        self.seasons.retain(|_, s| s.since.elapsed() < limits.keep_season);
         while self.queries.len() >= MOST_QUERIES {
             let Some(oldest) = self.queries.iter().min_by_key(|(_, q)| q.started).map(|(key, _)| key.clone()) else { break };
             self.queries.remove(&oldest);
         }
-        while self.seasons.len() >= MOST_SEASONS {
-            let Some(oldest) = self.seasons.iter().min_by_key(|(_, s)| s.since).map(|(key, _)| key.clone()) else { break };
-            self.seasons.remove(&oldest);
-        }
-    }
-
-    fn add_to_season(&mut self, key: (String, String, u16), found: &[Release]) {
-        let season = self.seasons.entry(key).or_insert_with(|| Season { releases: Default::default(), since: Instant::now() });
-        let known: HashSet<&str> = season.releases.iter().map(|r| r.guid.as_str()).collect();
-        let new: Vec<Release> = found.iter().filter(|r| !known.contains(r.guid.as_str())).cloned().collect();
-        Arc::make_mut(&mut season.releases).extend(new);
     }
 }
 
@@ -299,12 +278,16 @@ where
         let query = Query { started: Instant::now(), background: search.background, answer };
         memory.queries.insert((indexer.name.clone(), search.target.clone()), query.clone());
         queries.push(query);
-        let (memory, indexer, search) = (state.0.clone(), indexer.clone(), search.clone());
+        let (indexer, search) = (indexer.clone(), search.clone());
         tokio::spawn(async move {
             let name = indexer.name.clone();
             let started = Instant::now();
             // A crash counts as a failure, so the indexer gets the same pause.
-            let asking = AssertUnwindSafe(ask_one(&memory, indexer, search)).catch_unwind();
+            let asking = AssertUnwindSafe(async move {
+                let (releases, whole) = (search.ask)(indexer).await?;
+                anyhow::Ok((read_all(&releases, &search.read), whole))
+            })
+            .catch_unwind();
             let answer = match tokio::time::timeout(limits.indexer, asking).await {
                 Ok(Ok(Ok((uploads, whole)))) => {
                     tracing::debug!(indexer = name, uploads = uploads.len(), ms = started.elapsed().as_millis() as u64, "indexer answered");
@@ -328,30 +311,6 @@ where
         });
     }
     queries
-}
-
-async fn ask_one<A, F, R>(memory: &Mutex<Memory>, indexer: Indexer, search: Search<A, R>) -> Result<(Vec<Upload>, bool)>
-where
-    A: Fn(Indexer) -> F,
-    F: Future<Output = Result<(Vec<Release>, bool)>>,
-    R: Fn(&Release) -> Option<Upload>,
-{
-    let target = &search.target;
-    // OldBoys is asked by name and keeps those pages itself.
-    let season =
-        (target.kind == Kind::Series && indexer.kind != "oldboys").then(|| (indexer.name.clone(), target.id.clone(), target.season));
-    if let Some(key) = &season {
-        let known = lock(memory).seasons.get(key).map(|s| s.releases.clone());
-        let uploads = read_all(&known.unwrap_or_default(), &search.read);
-        if !uploads.is_empty() {
-            return Ok((uploads, true));
-        }
-    }
-    let (found, whole) = (search.ask)(indexer).await?;
-    if let Some(key) = season {
-        lock(memory).add_to_season(key, &found);
-    }
-    Ok((read_all(&found, &search.read), whole))
 }
 
 fn read_all(releases: &[Release], read: &impl Fn(&Release) -> Option<Upload>) -> Vec<Upload> {
