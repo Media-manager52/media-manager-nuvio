@@ -1,5 +1,6 @@
 //! Finds files on AltMount's read-only mount, and never outside it.
 use std::{
+    cmp::Reverse,
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -117,14 +118,22 @@ pub fn import_folder(path: &str, category: &str) -> Option<String> {
 }
 
 /// Every episode a file name states, with where in the name it does so.
-/// `S01E01-E03` and `S01E01-03` are ranges; `S01E01-264` is a codec.
+/// `S04E19-20`, `S04E19-E20` and `S04E19E20` are both episodes in one file;
+/// in `S01E01-264`, `S04E04-30.Days.Without` and `S01E01-12-00.A.M` the second
+/// number is no episode.
 pub fn episodes_in(stem: &str) -> Vec<(u16, u16, usize)> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         regex(
-            r"(?i)(?:^|[^a-z0-9])S0*([0-9]{1,3})[.\s_-]?E0*([0-9]{1,4})((?:[.\s_-]*-[.\s_-]*(?:E0*[0-9]{1,4}|0*[0-9]{1,3})|[.\s_-]*E0*[0-9]{1,4})*)(?:[^a-z0-9]|$)",
+            r"(?i)(?:^|[^a-z0-9])S0*([0-9]{1,3})[.\s_-]?E([0-9]{1,4})((?:[.\s_-]*-[.\s_-]*(?:E[0-9]{1,4}|[0-9]{1,3})|[.\s_-]*E[0-9]{1,4})*)(?:[^a-z0-9]|$)",
         )
     });
-    static TAIL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(-[.\s_-]*E?|E)0*([0-9]{1,4})"));
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(-[.\s_-]*E?|E)([0-9]{1,4})"));
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| regex(r"^[-.:][0-9]{2}(?:[^0-9]|$)"));
+    static COUNTED: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r"(?i)^[ ._]+(?:seconds?|minutes?|hours?|days?|nights?|weeks?|months?|years?|miles?|steps?|things?|ways|reasons|angry)(?:[ ._-]|$)",
+        )
+    });
     let mut found = Vec::new();
     let mut offset = 0;
     // One separator can end one episode and begin the next, so the search
@@ -132,17 +141,27 @@ pub fn episodes_in(stem: &str) -> Vec<(u16, u16, usize)> {
     while let Some(m) = TOKEN.captures(&stem[offset..]) {
         let start = offset + m.get(0).map_or(0, |all| all.start());
         let (Ok(season), Ok(first)) = (m[1].parse::<u16>(), m[2].parse::<u16>()) else { break };
-        found.push((season, first, start));
+        let tail = offset + m.get(3).map_or(0, |tail| tail.start());
+        offset = tail + m[3].len();
+        let mut episodes = std::collections::BTreeSet::from([first]);
         for more in TAIL.captures_iter(&m[3]) {
             let Some(last) = more[2].parse::<u16>().ok().filter(|last| *last > first) else { continue };
             let (range, marked) = (more[1].starts_with('-'), more[1].to_lowercase().ends_with('e'));
-            if range && last - first <= if marked { 200 } else { 30 } {
-                found.extend((first + 1..=last).map(|episode| (season, episode, start)));
+            if range && !marked {
+                let rest = &stem[tail + more.get(0).map_or(0, |all| all.end())..];
+                let other_width = m[2].len() > 1 && more[2].len() != m[2].len();
+                let in_title = last > first + 1 && COUNTED.is_match(rest);
+                if other_width || in_title || last - first > 26 || CLOCK.is_match(rest) {
+                    continue;
+                }
+            }
+            if range && last - first <= 200 {
+                episodes.extend(first + 1..=last);
             } else if !range {
-                found.push((season, last, start));
+                episodes.insert(last);
             }
         }
-        offset += m.get(3).map_or(stem.len(), |tail| tail.end());
+        found.extend(episodes.into_iter().map(|episode| (season, episode, start)));
     }
     found
 }
@@ -154,23 +173,26 @@ fn is_extra_file(stem: &str, release: &str, episode_at: usize) -> bool {
     ALWAYS.is_match(stem) || NAMED.is_match(&stem[episode_at..]) || NAMED.is_match(stem) && !NAMED.is_match(release)
 }
 
-/// The best file for each episode of an import, extras left out.
+/// The best file for each episode of an import, extras left out: one with
+/// fewer other episodes in it first, then the largest.
 pub fn episodes(folder: &str, videos: &[File], release: &str) -> BTreeMap<(u16, u16), File> {
-    let mut best = BTreeMap::<(u16, u16), File>::new();
+    let mut best = BTreeMap::<(u16, u16), (Reverse<usize>, &File)>::new();
     for file in videos {
         let inside = file.path.strip_prefix(folder).unwrap_or(&file.path);
         let (folders, name) = inside.rsplit_once('/').unwrap_or(("", inside));
         if folders.split('/').any(is_extra_folder) || !has_extension(name, &PLAYABLE) {
             continue;
         }
-        for (season, episode, at) in episodes_in(stem(name)) {
-            let better = best.get(&(season, episode)).is_none_or(|old| file.size > old.size);
+        let stated = episodes_in(stem(name));
+        let others = Reverse(stated.len());
+        for (season, episode, at) in stated {
+            let better = best.get(&(season, episode)).is_none_or(|(old, kept)| (others, file.size) > (*old, kept.size));
             if better && !is_extra_file(stem(name), release, at) {
-                best.insert((season, episode), file.clone());
+                best.insert((season, episode), (others, file));
             }
         }
     }
-    best
+    best.into_iter().map(|(key, (_, file))| (key, file.clone())).collect()
 }
 
 #[cfg(test)]
@@ -232,6 +254,16 @@ pub mod tests {
             ("Show.S01E01-E02.1080p.mkv", 3, false),
             ("Show.S01E01E02.1080p.mkv", 3, false),
             ("Show.S01E01-264.1080p.mkv", 2, false),
+            ("Show.S01E19-20.1080p.mkv", 19, true),
+            ("Show.S01E19-20.1080p.mkv", 20, true),
+            ("Show.S01E19-20.1080p.mkv", 21, false),
+            ("Show.S01E19-20.mkv", 20, true),
+            ("Show.S01E19-E20.mkv", 20, true),
+            ("Show.S01E19.E20.mkv", 20, true),
+            ("Show.S01E01-02-03.mkv", 3, true),
+            ("Show.S01E04-30.Days.Without.an.Accident.mkv", 9, false),
+            ("Show.S01E04-037.mkv", 9, false),
+            ("24.S01E01-12-00.A.M.mkv", 12, false),
             ("Show.S02E02.1080p.mkv", 2, false),
             ("Show.S01E99999.mkv", 2, false),
             ("Show.S02E01.S01E02.mkv", 2, true),
@@ -276,6 +308,9 @@ pub mod tests {
         let file = |name: &str, size| File { path: format!("/nuvio/T/{name}"), size };
         let boys = [file("Trailer.Park.Boys.S01E02.Trailer.mkv", 5000), file("Trailer.Park.Boys.S01E02.1080p.mkv", 1000)];
         assert_eq!(episodes("/nuvio/T", &boys, "Trailer.Park.Boys.S01.1080p")[&(1, 2)].size, 1000);
+        let double = [file("Show.S04E19-20.mkv", 9000), file("Show.S04E19.mkv", 1000), file("Show.S04E21.mkv", 1000)];
+        let sizes: Vec<_> = episodes("/nuvio/T", &double, "Show.S04").into_iter().map(|(key, file)| (key.1, file.size)).collect();
+        assert_eq!(sizes, [(19, 1000), (20, 9000), (21, 1000)]);
     }
 
     #[test]

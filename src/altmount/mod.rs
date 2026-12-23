@@ -122,6 +122,17 @@ async fn run(app: &App, target: &Target, candidate: &Candidate, background: bool
         for (episode, file) in episodes_beside(app, &found.path, &candidate.release.name).await {
             rows.entry(episode).or_insert(Prepared { path: file.path, size: file.size });
         }
+        // AltMount gives a file without a number only when it is alone, so it
+        // is every episode the upload's name states.
+        let facts = &candidate.facts;
+        if files::episodes_in(files::stem(&found.path)).is_empty()
+            && facts.seasons == [target.season]
+            && facts.episodes.contains(&target.episode)
+        {
+            for episode in &facts.episodes {
+                rows.entry((target.season, *episode)).or_insert_with(|| found.clone());
+            }
+        }
     }
     save(app, target, candidate, &rows);
     Ok(found)
@@ -363,8 +374,8 @@ pub fn ready_for(app: &App, target: &Target) -> Vec<Candidate> {
             .query_map(params![target.id, target.season, target.episode], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<Vec<(String, String, String, String)>>>()?;
         let avoided = c
-            .prepare_cached("SELECT upload, name FROM avoid WHERE title_id IN ('',?1) AND until>?2")?
-            .query_map(params![target.id, now()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare_cached("SELECT upload, name FROM avoid WHERE title_id IN ('',?1,?3) AND until>?2")?
+            .query_map(params![target.id, now(), target.stremio_id()], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
         Ok((rows, avoided))
     });

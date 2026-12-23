@@ -181,6 +181,25 @@ async fn a_season_pack_gives_every_episode() {
 }
 
 #[tokio::test]
+async fn a_double_episode_is_ready_for_both() {
+    for (file, asked, answered) in [("Show.S04E19-20.mkv", 19, true), ("Show.S04E19-20.mkv", 20, false), ("a8f3.mkv", 20, true)] {
+        let place = Place::new().await;
+        let mut upload = place.upload("Show.S04E19-20.1080p");
+        (upload.facts.seasons, upload.facts.episodes) = (vec![4], vec![19, 20]);
+        let path = format!("/nuvio/{}/{file}", import_name(&upload.release.name, NZB));
+        place.file(&path, 5);
+        // AltMount itself does not know that `E19-20` holds episode 20.
+        place.answer(if answered { streams(&[&path]) } else { streams(&[]) }, 1).await;
+        assert_eq!(prepare(&place.app, &episode(4, asked), &upload, false).await.unwrap().path, path);
+        for number in [19, 20] {
+            assert_eq!(ready_for(&place.app, &episode(4, number)).len(), 1, "{file} {asked} {number}");
+            assert_eq!(prepare(&place.app, &episode(4, number), &upload, false).await.unwrap().path, path);
+        }
+        assert!(ready_for(&place.app, &episode(4, 21)).is_empty());
+    }
+}
+
+#[tokio::test]
 async fn specials() {
     let place = Place::new().await;
     let upload = place.upload("Show.Complete");
@@ -229,8 +248,11 @@ async fn failures_are_remembered_as_they_should() {
     }
     let place = Place::new().await;
     let upload = place.upload("Film");
-    drop(place.server);
-    assert_eq!(prepare(&place.app, &film(), &upload, false).await, Err(Failure::Unavailable), "AltMount is off");
+    let off = App::test(place.folder.path(), |config, _| {
+        config.indexers = place.app.config.indexers.clone();
+        config.altmount.url = "http://127.0.0.1:9".into();
+    });
+    assert_eq!(prepare(&off, &film(), &upload, false).await, Err(Failure::Unavailable), "AltMount is off");
 }
 
 #[tokio::test]
@@ -335,7 +357,10 @@ async fn tells_whether_altmount_can_be_used() {
     Mock::given(at("/api/system/stats")).respond_with(ResponseTemplate::new(200).set_body_json(stats)).mount(&place.server).await;
     Mock::given(at("/api/nzb/streams")).respond_with(error(400, "No file provided")).mount(&place.server).await;
     assert_eq!(status(&place.app).await.unwrap(), "v0.4.0-mm.11");
-    drop(place.server);
-    let error = format!("{:?}", status(&place.app).await.unwrap_err());
+    let off = App::test(place.folder.path(), |config, _| {
+        config.altmount.url = "http://127.0.0.1:9".into();
+        config.altmount.api_key = "the-api-key".into();
+    });
+    let error = format!("{:?}", status(&off).await.unwrap_err());
     assert!(error.contains("svarer ikke") && !error.contains("the-api-key") && !error.contains("127.0.0.1"), "{error}");
 }
