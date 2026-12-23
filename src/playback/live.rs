@@ -4,7 +4,7 @@
 //! watching: one person, one title (or episode), one client address. Another
 //! upload of the same title from the same address continues it.
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::{
         Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -14,6 +14,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+use self::speed::Speed;
 use super::history::{self, Row};
 use crate::{
     app::App,
@@ -33,7 +34,6 @@ const FORGET: i64 = 4 * 60_000;
 const FORGET_AT_END: i64 = 90_000;
 /// A stopped playback may not start again for this long.
 const STOPPED: i64 = 2 * 60_000;
-const SPEED_WINDOW: i64 = 45_000;
 const SAVE_EVERY: i64 = 15_000;
 /// Players read a little to look at a file before they play it.
 const SHORT_LOOK: u64 = 1 << 20;
@@ -169,48 +169,6 @@ impl Session {
             self.row.last_at = self.active / 1000;
             self.row.clone()
         })
-    }
-}
-
-/// Cumulative bytes about once a second.
-#[derive(Default)]
-struct Speed {
-    samples: VecDeque<(i64, u64)>,
-    /// When the present run of requests started.
-    burst: (i64, u64),
-}
-
-impl Speed {
-    fn request(&mut self, now: i64, bytes: u64) {
-        if self.samples.back().is_none_or(|last| now - last.0 > SPEED_WINDOW) {
-            self.burst = (now, bytes);
-        }
-    }
-
-    /// True about once a second.
-    fn add(&mut self, now: i64, bytes: u64) -> bool {
-        let count = self.samples.len();
-        let new = count < 2 || now - self.samples[count - 2].0 >= 1000;
-        if !new {
-            self.samples.pop_back();
-        }
-        self.samples.push_back((now, bytes));
-        while self.samples.len() > 1 && now - self.samples[0].0 > SPEED_WINDOW {
-            self.samples.pop_front();
-        }
-        new
-    }
-
-    /// An open transfer shows its real speed. A closed one is a buffer being
-    /// played, so the same bytes are spread over the time until now.
-    fn bits_per_second(&self, open: bool, now: i64) -> u64 {
-        let (Some(&first), Some(&last)) = (self.samples.front(), self.samples.back()) else { return 0 };
-        let per_second = |bytes: u64, ms: i64| (bytes as f64 * 8000.0 / ms as f64) as u64;
-        if open && last.0 > first.0 && last.1 > first.1 {
-            return per_second(last.1 - first.1, last.0 - first.0);
-        }
-        let from = if !open && first.1 < last.1 && first.0 < self.burst.0 { first } else { self.burst };
-        per_second(last.1.saturating_sub(from.1), (now - from.0).max(1000))
     }
 }
 
@@ -528,5 +486,6 @@ fn end(app: &App, key: &str, owner: Option<&str>) -> bool {
     true
 }
 
+mod speed;
 #[cfg(test)]
 mod tests;
