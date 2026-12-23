@@ -35,7 +35,7 @@ impl Target {
         let id = id.strip_suffix(".json").unwrap_or(id);
         let digits = |s: &str, max: usize| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit());
         let parts: Vec<&str> = id.split(':').collect();
-        let event = matches!(parts[0], "ufc" | "boxing" | "wrestling") && parts.len() >= 2;
+        let event = matches!(parts[0], "ufc" | "boxing" | "wwe" | "nxt" | "aew") && parts.len() >= 2;
         if event {
             return (kind == "movie").then(|| Target { kind: Kind::Movie, id: id.into(), season: 0, episode: 0 });
         }

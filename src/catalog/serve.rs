@@ -23,7 +23,7 @@ const VERSION: &str = "3.14.0";
 /// Nuvio asks for the next titles when a page has this many.
 const PAGE: usize = 100;
 
-const WATCHLIST: &str = "mm-min-liste";
+pub const WATCHLIST: &str = "mm-min-liste";
 const READY_FOR_YOU: &str = "mm-klar-til-dig";
 const READY_FILMS: &str = "ready-movies";
 const READY_SERIES: &str = "ready-series";

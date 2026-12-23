@@ -151,7 +151,7 @@ mod tests {
             ("a number too large", "movie", "tmdb:9999999999", false, false),
             ("UFC", "movie", "ufc:2026-11-21", false, false),
             ("boxing", "movie", "boxing:2026-11-21:a-b", false, false),
-            ("wrestling", "movie", "wrestling:raw", false, false),
+            ("wrestling", "movie", "wwe:raw", false, false),
         ] {
             let target = target(kind, id);
             assert_eq!(kids(&target, &snapshot, &settings), for_kids, "Børn: {what}");
