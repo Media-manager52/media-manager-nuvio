@@ -167,6 +167,9 @@ fn air_dates() {
             ("Show.11.21.2026.1080p", ("show".into(), Some("2026-11-21".into()))),
             ("Show.2026.13.45.1080p", ("show".into(), None)),
             ("Film.2026.1080p", ("film".into(), None)),
+            // The day of the upload.
+            ("Film (1995) - 2023-12-22 - HD-1080p", ("film".into(), None)),
+            ("Film.2025.2160p.UHD.BluRay.x265.2025-06-29-j3rico", ("film".into(), None)),
         ],
         |name| {
             let f = parse(name);
@@ -344,6 +347,7 @@ fn pictures() {
         ("The Matrix 1999 4K Remaster 1080p BluRay DTS x264-Geek", P1080),
         ("Movie.2026.1920x1080.WEB-DL", P1080),
         ("Movie.2026.1440p.WEB-DL", P1080),
+        ("Movie.2026.m1080p.BluRay", P1080),
         // Interlaced TV ranks below 1080p, but is good enough to watch.
         ("Show.S01E01.DANiSH.1080i.HDTV.H264", P720),
         ("Show.S01E01.720p", P720),
@@ -449,6 +453,7 @@ fn sources() {
             ("Movie.2001.1080p.BluRay.x264-GRP", "BluRay"),
             ("Movie.2001.1080p.BDRip.x264-GRP", "BluRay"),
             ("Movie.2001.1080p.Blu-ray.x265.10bit-GRP", "BluRay"),
+            ("Movie.2001.German.DL.1080p.HDR.UHDBDRip.AV1-GRP", "BluRay"),
             ("Movie.2001.1080p.BluRay.H.264.DTS-HD.MA.5.1-GRP", "BluRay"),
             ("Movie.2001.NORDiC.1080p.HDR.BluRay.HEVC.TrueHD.7.1-GRP", "BluRay"),
             ("Movie.2001.1080p.BluRay.HDR10.HEVC.10bit.DTS-HD.MA-GRP", "BluRay"),
@@ -504,6 +509,7 @@ fn sound() {
             ("Movie.2026.2160p.WEB-DL.DDP5.1.Atmos", "EAC3 Atmos"),
             ("Movie.2026.2160p.WEB-DL.DDPA5.1", "EAC3 Atmos"),
             ("Movie.1080p.DDP5.1", "EAC3"),
+            ("Movie.DTS-HD.MA.5.1", "DTS-HD MA"),
             ("Movie.1080p.DD+5.1", "EAC3"),
             ("Movie.2026.1080p.WEB-DL.E-AC-3.5.1", "EAC3"),
             ("Movie.2026.1080p.WEB-DL.DD5.1.H.264", "AC3"),
@@ -569,39 +575,13 @@ fn odd_names_do_not_panic() {
         parse(name);
         same_upload_key(name);
         title_key(name);
-        // Cut at every letter.
-        for (at, _) in name.char_indices() {
-            parse(&name[at..]);
-        }
     }
-}
-
-/// For looking at real names: NAMES=file cargo test names::tests::dump -- --ignored --nocapture
-#[test]
-#[ignore]
-fn dump() {
-    let text = std::fs::read_to_string(std::env::var("NAMES").unwrap()).unwrap();
-    let start = std::time::Instant::now();
-    for _ in 0..5 {
-        text.lines().for_each(|name| drop(parse(name)));
+    let name = "[A] Film.S01E01-E02.2026.11.21.NORDiC.ENG.1080p.DV+HDR10.Blu-ray.H.264.DTS-HD.MA5.1-GRP.mkv-xpost";
+    for at in 0..name.len() {
+        parse(&name[at..]);
+        parse(&name[..at]);
+        // Letters of more than one byte, everywhere.
+        parse(&format!("{}ø{}", &name[..at], &name[at..]));
+        parse(&format!("{}ø{}", &name[..at], &name[at + 1..]));
     }
-    let each = start.elapsed() / 5 / text.lines().count() as u32;
-    for name in text.lines() {
-        let f = parse(name);
-        println!(
-            "{name}\n  [{}] {:?} {:?} {} | {} | {:?} {} {} {:?}{}{}",
-            f.title,
-            f.year,
-            f.air_date,
-            scope(name),
-            languages(name),
-            f.resolution,
-            f.source.as_deref().unwrap_or("-"),
-            f.codec.as_deref().unwrap_or("-"),
-            f.audio_format,
-            if f.three_d { " 3D" } else { "" },
-            f.group.map_or(String::new(), |g| format!(" -{g}")),
-        );
-    }
-    println!("{each:?} each");
 }
