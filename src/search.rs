@@ -10,15 +10,16 @@ mod tests;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    panic::AssertUnwindSafe,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
 use anyhow::{Result, bail};
+use futures::FutureExt;
 use tokio::{sync::watch, time::Instant};
 
 use merge::Upload;
-pub use merge::upload_key;
 
 use crate::{
     app::App,
@@ -294,13 +295,19 @@ where
         tokio::spawn(async move {
             let name = indexer.name.clone();
             let started = Instant::now();
-            let uploads = match tokio::time::timeout(limits.indexer, ask_one(&memory, indexer, search)).await {
-                Ok(Ok(uploads)) => {
+            // A crash counts as a failure, so the indexer gets the same pause.
+            let asking = AssertUnwindSafe(ask_one(&memory, indexer, search)).catch_unwind();
+            let uploads = match tokio::time::timeout(limits.indexer, asking).await {
+                Ok(Ok(Ok(uploads))) => {
                     tracing::debug!(indexer = name, uploads = uploads.len(), ms = started.elapsed().as_millis() as u64, "indexer answered");
                     Some(Arc::new(uploads))
                 }
-                Ok(Err(error)) => {
+                Ok(Ok(Err(error))) => {
                     tracing::warn!(indexer = name, %error, "indexer search failed");
+                    None
+                }
+                Ok(Err(_)) => {
+                    tracing::error!(indexer = name, "indexer search crashed");
                     None
                 }
                 Err(_) => {

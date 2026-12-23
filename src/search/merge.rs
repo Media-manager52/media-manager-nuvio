@@ -37,11 +37,6 @@ impl Upload {
     }
 }
 
-/// The value of `upload` in the tables `avoid`, `measured` and `prepared`.
-pub fn upload_key(release: &Release) -> String {
-    format!("{}|{}", release.indexer, release.guid)
-}
-
 /// The rows of `avoid` that count for one title now.
 #[derive(Default)]
 pub struct Avoid {
@@ -77,7 +72,7 @@ impl Avoid {
     }
 
     pub fn covers(&self, upload: &Upload) -> bool {
-        self.names.contains(&upload.key) || (!self.uploads.is_empty() && self.uploads.contains(&upload_key(&upload.release)))
+        self.names.contains(&upload.key) || (!self.uploads.is_empty() && self.uploads.contains(&upload.release.upload_key()))
     }
 }
 
@@ -88,7 +83,7 @@ pub fn merge(uploads: Vec<Upload>, resting: impl Fn(&str) -> bool) -> Vec<Candid
     let mut places: HashMap<String, usize> = HashMap::new();
     for upload in uploads {
         // A name without a single letter or digit is like no other.
-        let key = if upload.key.is_empty() { upload_key(&upload.release) } else { upload.key.clone() };
+        let key = if upload.key.is_empty() { upload.release.upload_key() } else { upload.key.clone() };
         let place = *places.entry(key).or_insert(order.len());
         if place == order.len() {
             order.push(Vec::new());
