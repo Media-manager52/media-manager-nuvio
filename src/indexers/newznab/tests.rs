@@ -101,6 +101,12 @@ async fn the_season_answer_serves_the_next_episodes() {
         assert_eq!(w.sent().await.len(), requests, "{name}");
     }
     assert!(w.sent().await[0].url.query().unwrap().contains("t=tvsearch&q=Show&tvdbid=77&season=1&"));
+    let kept = w.app.db.with(|c| c.query_row("SELECT expires_at FROM cache WHERE key LIKE 'newznab-season:%'", [], |r| r.get::<_, i64>(0)));
+    assert!((kept.unwrap() - crate::db::now() - 2 * 3600).abs() <= 1);
+    // Another season is another question.
+    let (target, title) = episode(1);
+    assert!(w.find(&Target { season: 2, ..target }, &title, "x").await.is_err());
+    assert_eq!(w.sent().await.len(), 3);
 }
 
 #[tokio::test]

@@ -181,3 +181,13 @@ fn the_pause_also_counts_across_a_restart() {
     assert!((17..=20).contains(&wait(1)));
     assert_eq!(wait(60), 0);
 }
+
+#[test]
+fn usage_names_the_indexer_as_the_settings_do() {
+    let folder = tempfile::tempdir().unwrap();
+    let (app, one) = app(folder.path(), Indexer { name: "NZB Finder (Æ)".into(), ..indexer() });
+    cool_down(&app, &one, 60);
+    let usage = usage(&app);
+    assert_eq!(usage[0].indexer, "NZB Finder (Æ)");
+    assert!((usage[0].cooling_down_until.unwrap() - chrono::Utc::now().timestamp() - 60).abs() <= 1);
+}
