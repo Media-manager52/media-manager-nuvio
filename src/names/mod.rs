@@ -11,7 +11,7 @@ mod title;
 
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 
 use crate::model::NameFacts;
@@ -50,7 +50,7 @@ pub fn parse(name: &str) -> NameFacts {
     let mut facts = NameFacts::default();
 
     let scope = episodes::find(&lower);
-    let date = air_date(&lower);
+    let mut date = air_date(&lower);
     let index_at = |words: &[Word], at: usize| words.iter().position(|w| w.start >= at).unwrap_or(words.len());
     let first_quality = (1..words.len()).find(|&i| quality::starts_tags(&words, i));
     let mut end = first_quality.unwrap_or(words.len());
@@ -59,6 +59,16 @@ pub fn parse(name: &str) -> NameFacts {
     }
     if let Some((_, at)) = &date {
         end = end.min(index_at(&words, *at));
+    }
+
+    // `Film.2025.2160p.BluRay.2025-06-29` and `Film (1995) - 2023-12-22`: the
+    // day of the upload, not of a broadcast.
+    if let Some((day, at)) = &date
+        && scope.is_none()
+        && let Some((Some(year), _)) = year(&words, end)
+        && (year != day.year() as u16 || first_quality.is_some_and(|q| words[q].start < *at))
+    {
+        date = None;
     }
 
     // The year is the last one before the season and the quality.

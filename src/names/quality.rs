@@ -9,27 +9,29 @@ fn at<'a>(words: &[Word<'a>], i: usize) -> [&'a str; 3] {
 
 /// `2160p`, `1080i50` and `1920x1080`: the lines, and whether they are interlaced.
 pub fn lines(text: &str) -> Option<(u16, bool)> {
+    // "m1080p", a small encode.
+    let text = text.strip_prefix('m').unwrap_or(text);
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let (number, rest) = text.split_at(digits);
     if !(3..=4).contains(&digits) {
         return None;
     }
-    match (rest.as_bytes().first()?, &rest[1..]) {
-        (kind @ (b'p' | b'i'), rate) if rate.len() < 4 && rate.bytes().all(|b| b.is_ascii_digit()) => {
-            Some((number.parse().ok()?, *kind == b'i'))
-        }
-        (b'x', height) if (3..=4).contains(&height.len()) => Some((height.parse().ok()?, false)),
+    let kind = rest.chars().next()?;
+    let after = &rest[kind.len_utf8()..];
+    let number_of = |digits: std::ops::RangeInclusive<usize>| digits.contains(&after.len()) && after.bytes().all(|b| b.is_ascii_digit());
+    match kind {
+        'p' | 'i' if number_of(0..=3) => Some((number.parse().ok()?, kind == 'i')),
+        'x' if number_of(3..=4) => Some((after.parse().ok()?, false)),
         _ => None,
     }
 }
 
 pub fn is_source_or_codec(text: &str) -> bool {
-    text.split_ascii_whitespace().any(|t| {
-        matches!(
-            t,
+    video_codec([text, "", ""]).is_some()
+        || matches!(
+            text,
             "2160" | "1080" | "4k" | "uhd" | "web" | "webdl" | "webrip" | "hdtv" | "pdtv" | "dsr" | "bluray" | "bdrip" | "brrip" | "dvdrip"
-        ) || video_codec([t, "", ""]).is_some()
-    })
+        )
 }
 
 /// Words no title has: the title ends before them at the latest.
@@ -47,7 +49,9 @@ pub fn starts_tags_without_year(words: &[Word], i: usize) -> bool {
     let [word, next, _] = at(words, i);
     let tag =
         matches!(word, "4k" | "uhd" | "web" | "dvd" | "bd25" | "bd50" | "repack" | "proper" | "amzn" | "dsnp" | "hmax" | "atvp" | "dvdr");
-    (tag || word.starts_with("hdr")) && words.get(i + 1).is_none_or(is_tag) || word == "complete" && matches!(next, "bluray" | "uhd")
+    let sound = ["dts", "truehd", "ddp", "eac3", "ac3", "aac", "flac"].iter().any(|codec| word.starts_with(codec));
+    (tag || sound || word.starts_with("hdr")) && words.get(i + 1).is_none_or(is_tag)
+        || word == "complete" && matches!(next, "bluray" | "uhd")
 }
 
 /// A tag with a dash in it: the "DL" of WEB-DL is no group.
@@ -147,13 +151,14 @@ fn source(words: &[Word], end: usize) -> Option<&'static str> {
         Some(match word {
             _ if word.contains("remux") => 0,
             _ if word.starts_with("bluray") => 1,
-            "bdrip" | "brrip" | "uhdbd" => 1,
+            _ if word.ends_with("bdrip") => 1,
+            "brrip" | "uhdbd" => 1,
             "blu" if next == "ray" => 1,
             "br" if next == "rip" => 1,
             "bd" if tag_follows => 1,
             "webdl" | "webhd" | "amazonhd" | "netflixhd" | "netflixuhd" | "ituneshd" | "itunesuhd" | "disneyhd" => 2,
             "web" if next == "dl" => 2,
-            "webrip" | "hdrip" => 3,
+            "webrip" | "hdrip" | "webhdrip" => 3,
             "web" | "hd" if next == "rip" => 3,
             "hdtv" | "pdtv" | "dsr" | "dtv" | "sdtv" | "tvrip" | "hdtvrip" | "satrip" | "dvbrip" => 4,
             "dvd" if tag_follows => 5,
