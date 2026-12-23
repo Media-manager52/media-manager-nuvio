@@ -335,7 +335,9 @@ fn measure_later(app: &App, choice: &Choice, path: &str) {
             tracing::info!(upload = %choice.candidate.release.name, "not measured: {error:#}");
             if error.downcast_ref::<measure::Unplayable>().is_some() {
                 // Other episodes of a pack may be fine.
-                let seconds = if choice.candidate.facts.season_pack { UNREADABLE } else { UNPLAYABLE };
+                let facts = &choice.candidate.facts;
+                let several = facts.season_pack || facts.complete_series || facts.episodes.len() > 1 || facts.seasons.len() > 1;
+                let seconds = if several { UNREADABLE } else { UNPLAYABLE };
                 avoid(&app, &choice, "unplayable", &choice.target.id, seconds);
             }
         }

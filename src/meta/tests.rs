@@ -10,7 +10,7 @@ use crate::db::now;
 
 /// One server plays all three services.
 async fn world() -> (MockServer, App, TempDir) {
-    let server = MockServer::start().await;
+    let server = MockServer::builder().start().await;
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |config, hosts| {
         (config.keys.tmdb, config.keys.tvdb) = ("long.tmdb.token".into(), "tvdb-key".into());
@@ -341,7 +341,7 @@ async fn too_many_requests_gives_a_pause() {
 async fn keys_never_show_in_errors() {
     let key = "0123456789abcdef0123456789abcdef";
     let folder = tempfile::tempdir().unwrap();
-    let server = MockServer::start().await;
+    let server = MockServer::builder().start().await;
     Mock::given(path("/movie/1"))
         .and(query_param("api_key", key))
         .respond_with(ResponseTemplate::new(200).set_body_string("<html>"))
