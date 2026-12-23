@@ -132,7 +132,6 @@ async fn two_people_share_a_job_that_outlives_them() {
 
 #[tokio::test]
 async fn a_person_does_not_inherit_the_night_jobs_refusal() {
-    let place = Place::new().await;
     let flights = Flights::<Option<u8>>::default();
     let slow = flights.share("a", true, async {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -143,13 +142,41 @@ async fn a_person_does_not_inherit_the_night_jobs_refusal() {
     assert_eq!(flights.share("a", false, async { Some(1) }).await, (Some(Some(1)), false));
     assert_eq!(flights.share("b", false, async { panic!("broken") }).await, (None, false));
     assert_eq!(flights.share("b", false, async { Some(2) }).await, (Some(Some(2)), false), "a panic leaves nothing behind");
-    // No NZB: the night job says nothing about the upload, a person's try does.
-    let mut upload = place.upload("Film.2024");
-    upload.release.guid = "not kept".into();
-    assert_eq!(prepare(&place.app, &film(), &upload, true).await, Err(Failure::Unavailable));
-    assert!(place.avoided().is_empty());
-    assert_eq!(prepare(&place.app, &film(), &upload, false).await, Err(Failure::Failed));
-    assert_eq!(place.avoided(), [("One|not kept".into(), "".into(), "failed".into(), 2)]);
+}
+
+#[tokio::test]
+async fn an_indexer_that_is_out_is_not_the_uploads_fault() {
+    for (answer, want, avoided) in [
+        (ResponseTemplate::new(200).set_body_bytes(NZB), Ok(7), 0),
+        (ResponseTemplate::new(503), Err(Failure::Unavailable), 0),
+        (ResponseTemplate::new(200).set_body_string("<nzb><file>"), Err(Failure::Failed), 1),
+    ] {
+        let mut place = Place::new().await;
+        let (indexer, altmount) = (place.server.uri(), place.server.uri());
+        place.app = App::test(place.folder.path(), |config, _| {
+            config.altmount.url = altmount;
+            config.indexers =
+                vec![Indexer { name: "One".into(), kind: "newznab".into(), url: indexer, api_key: "k".into(), ..Default::default() }];
+        });
+        place.file("/nuvio/f/film.mkv", 7);
+        place.answer(streams(&["/nuvio/f/film.mkv"]), want.is_ok() as u64).await;
+        Mock::given(method("GET")).respond_with(answer).expect(1).mount(&place.server).await;
+        let release = Release { indexer: "One".into(), guid: "abc123".into(), name: "Film".into(), ..Default::default() };
+        let upload = Candidate { release, ..Default::default() };
+        assert_eq!(prepare(&place.app, &film(), &upload, false).await.map(|file| file.size), want);
+        assert_eq!(place.avoided().len(), avoided);
+        if want.is_ok() {
+            // The NZB is kept: another try costs no grab.
+            place.app.db.with(|c| c.execute("DELETE FROM prepared", [])).unwrap();
+            place.server.reset().await;
+            place.answer(streams(&["/nuvio/f/film.mkv"]), 1).await;
+            assert!(prepare(&place.app, &film(), &upload, false).await.is_ok());
+        }
+    }
+    let place = Place::new().await;
+    let mut upload = place.upload("Film");
+    upload.release.indexer = "Removed".into();
+    assert_eq!(prepare(&place.app, &film(), &upload, false).await, Err(Failure::Unavailable));
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     app::App,
     db::now,
-    indexers,
+    indexers::{self, budget::Unavailable},
     model::{Candidate, Kind, Release, Target},
     names,
 };
@@ -39,7 +39,7 @@ const VISIBLE_WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else
 #[derive(Default)]
 pub struct State {
     jobs: Flights<Result<Prepared, Failure>>,
-    nzbs: Flights<Option<Arc<Vec<u8>>>>,
+    nzbs: Flights<Result<Arc<Vec<u8>>, Trouble>>,
     /// When each upload (with title) failed without a clear reason.
     failures: Mutex<HashMap<(String, String), Vec<i64>>>,
 }
@@ -179,11 +179,7 @@ async fn episodes_beside(app: &App, path: &str, release: &str) -> BTreeMap<(u16,
 /// Downloads the NZB and lets AltMount open it.
 async fn make(app: &App, target: &Target, candidate: &Candidate, background: bool) -> Result<String, Trouble> {
     let release = &candidate.release;
-    let Some(nzb) = nzb(app, release, background).await else {
-        // A night job is also refused to keep grabs for people, and that says
-        // nothing about the upload.
-        return Err(if background { Trouble::Outage } else { Trouble::Unclear });
-    };
+    let nzb = nzb(app, release, background).await?;
     let name = import_name(&release.name, &nzb);
     match client::send(app, target, format!("{name}.nzb"), nzb.to_vec()).await {
         // Without a season number AltMount does not look for the episode.
@@ -227,15 +223,15 @@ async fn look(app: &App, target: &Target, import: &str, release: &str, otherwise
     episodes.remove(&(target.season, target.episode)).map(|file| file.path).ok_or(Trouble::NoVideo)
 }
 
-async fn nzb(app: &App, release: &Release, background: bool) -> Option<Arc<Vec<u8>>> {
+async fn nzb(app: &App, release: &Release, background: bool) -> Result<Arc<Vec<u8>>, Trouble> {
     let upload = release.upload_key();
     let mut first = true;
     loop {
         let (app_, release) = (app.clone(), release.clone());
         let work = async move { fetch_nzb(&app_, &release, background).await };
         let (body, was_background) = app.altmount.nzbs.share(&upload, background, work).await;
-        let body = body.flatten();
-        if first && body.is_none() && was_background && !background {
+        let body = body.unwrap_or(Err(Trouble::Outage));
+        if first && was_background && !background && body == Err(Trouble::Outage) {
             first = false;
             continue;
         }
@@ -243,32 +239,26 @@ async fn nzb(app: &App, release: &Release, background: bool) -> Option<Arc<Vec<u
     }
 }
 
-async fn fetch_nzb(app: &App, release: &Release, background: bool) -> Option<Arc<Vec<u8>>> {
+async fn fetch_nzb(app: &App, release: &Release, background: bool) -> Result<Arc<Vec<u8>>, Trouble> {
     let (folder, upload) = (app.config.data_dir.join("nzb"), release.upload_key());
     let (place, key) = (folder.clone(), upload.clone());
     // A removed indexer's cached NZB is not used either.
-    let indexer = app.config.indexers.iter().find(|i| i.name == release.indexer && !i.disabled)?;
+    let indexer = app.config.indexers.iter().find(|i| i.name == release.indexer && !i.disabled).ok_or(Trouble::Outage)?;
     if let Some(body) = aside(app, move |_| nzbs::load(&place, &key)).await.flatten() {
-        return Some(Arc::new(body));
+        return Ok(Arc::new(body));
     }
-    let body = match tokio::time::timeout(Duration::from_secs(60), indexers::download(app, indexer, release, background)).await {
-        Ok(Ok(body)) if nzbs::is_nzb(&body) => Arc::new(body),
-        outcome => {
-            // The error's own text can hold the link; the indexer part logs it.
-            let why = match outcome {
-                Ok(Ok(_)) => "not an NZB",
-                Ok(Err(_)) => "refused",
-                Err(_) => "too slow",
-            };
-            tracing::warn!(indexer = release.indexer, upload = release.name, why, "no NZB");
-            return None;
-        }
-    };
+    let download = tokio::time::timeout(Duration::from_secs(60), indexers::download(app, indexer, release, background));
+    let body = download.await.unwrap_or_else(|_| Err(Unavailable::new(indexer, "is too slow").into())).map_err(|error| {
+        tracing::warn!(upload = release.name, %error, "no NZB");
+        // Limits and outages say nothing about the upload.
+        if error.is::<Unavailable>() { Trouble::Outage } else { Trouble::Unclear }
+    })?;
+    let body = Arc::new(body);
     let copy = body.clone();
     if let Some(Err(error)) = aside(app, move |_| nzbs::store(&folder, &upload, &copy)).await {
         tracing::warn!(%error, "the NZB could not be kept");
     }
-    Some(body)
+    Ok(body)
 }
 
 async fn wait_for(app: &App, path: String) -> Option<Prepared> {
