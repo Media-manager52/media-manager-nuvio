@@ -38,7 +38,7 @@ pub fn add_missing(meta: &mut Map<String, Value>, imdb: &str, tvdb: &[Episode], 
     let videos = list(meta.get("videos").unwrap_or(&Value::Null));
     let at = |v: &Value| Some((number(&v["season"])?, number(&v["episode"])?)).filter(|k| k.0 > 0);
     let key = |e: &Episode| (i64::from(e.season), i64::from(e.number));
-    let mut have: HashSet<(i64, i64)> = videos.iter().filter_map(|v| at(v)).collect();
+    let mut have: HashSet<(i64, i64)> = videos.iter().filter_map(at).collect();
     let ours: HashMap<_, _> = videos.iter().filter_map(|v| Some((at(v)?, day(word(&v["released"]))?))).collect();
     let theirs: HashMap<_, _> = tvdb.iter().filter_map(|e| Some((key(e), day(&e.aired)?))).collect();
     let Some(last_day) = ours.values().max().copied() else { return 0 };
