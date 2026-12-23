@@ -42,11 +42,15 @@ searches_per_day = 0
 grabs_per_day = 0
 disabled = true
 
+# OldBoys: api_key = dit API-token, password = din pass key (PID). username
+# bruges ikke. Tom url = den normale adresse.
+# OldBoys: api_key = your API token, password = your pass key (PID). username is
+# not used. Empty url = the default address.
 [[indexers]]
 name = "OldBoys"
 kind = "oldboys"
-url = "https://oldboys.example.com"
-username = ""
+url = ""
+api_key = ""
 password = ""
 pause_ms = 2000
 no_sport = true

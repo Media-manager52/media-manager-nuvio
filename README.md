@@ -15,7 +15,7 @@ mindst én indexer, en TMDB-nøgle og en https-adresse, der peger på
 1. Lav mappen og filen med indstillinger. Mappen skal ejes af bruger 1000:
 
    ```sh
-   mkdir -p data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
+   mkdir -m 700 data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
    sudo chown -R 1000:1000 data
    ```
 
@@ -79,7 +79,7 @@ least one indexer, a TMDB key and an https address that points to
 1. Make the folder and the settings file. User 1000 must own the folder:
 
    ```sh
-   mkdir -p data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
+   mkdir -m 700 data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
    sudo chown -R 1000:1000 data
    ```
 
