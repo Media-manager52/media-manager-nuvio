@@ -9,7 +9,6 @@ fn item(id: &str, kind: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-#[ignore = "needs catalog::data and altmount; passes with their branches merged"]
 async fn children_get_only_their_own() {
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |c, _| c.keys.tmdb = "k".into());
