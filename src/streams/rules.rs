@@ -17,8 +17,8 @@ fn measured_danish(c: &Candidate) -> bool {
 /// The file decides when it was measured; otherwise the indexer and the name.
 fn danish_speech(c: &Candidate) -> bool {
     match &c.measured {
-        Some(m) if !m.audio.is_empty() => has(&m.audio, "da"),
-        Some(_) => has(&c.release.audio, "da"),
+        Some(m) if !m.audio.is_empty() && !m.unnamed_audio => has(&m.audio, "da"),
+        Some(m) => has(&m.audio, "da") || has(&c.release.audio, "da"),
         None => has(&c.release.audio, "da") || has(&c.facts.audio, "da"),
     }
 }
@@ -60,6 +60,7 @@ fn last_resort(c: &Candidate, original_language: Option<&str>) -> u8 {
         return 0;
     }
     let spoken: Vec<&String> = match &c.measured {
+        Some(m) if m.unnamed_audio => return 0,
         Some(m) => m.audio.iter().collect(),
         None => c.release.audio.iter().chain(&c.facts.audio).collect(),
     };

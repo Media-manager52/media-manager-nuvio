@@ -320,6 +320,29 @@ fn only_an_equal_copy_replaces_a_choice() {
         ),
         ("3D", &nothing, &|c| c.candidate.facts.three_d = true, false),
         ("a German dub", &nothing, &|c| c.candidate.facts.audio = words(&["de"]), false),
+        (
+            "German and a track without a name",
+            &nothing,
+            &|c| {
+                measured(
+                    c,
+                    Measured { width: 1920, audio: words(&["de"]), unnamed_audio: true, subtitles: words(&["da"]), ..Default::default() },
+                )
+            },
+            true,
+        ),
+        (
+            "reported Danish on a track without a name",
+            &danish,
+            &|c| {
+                c.candidate.release.audio = words(&["da"]);
+                measured(
+                    c,
+                    Measured { width: 1920, audio: words(&["en"]), unnamed_audio: true, subtitles: words(&["da"]), ..Default::default() },
+                )
+            },
+            true,
+        ),
         ("German and English", &nothing, &|c| c.candidate.facts.audio = words(&["de", "en"]), true),
         ("MULTi", &nothing, &|c| c.candidate.facts.audio = words(&["fr", "multi"]), true),
         (
