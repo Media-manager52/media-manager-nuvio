@@ -230,7 +230,7 @@ fn source<'a>(view: &'a View, profile: Profile, tmdb: bool, kind: &str, id: &'a 
     (!view.row(id).is_empty()).then_some(Source::Nightly(media?, vec![id]))
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 struct Extra {
     search: String,
     genre: String,
@@ -250,6 +250,10 @@ impl Extra {
         }
         extra
     }
+
+    fn has_genre(&self, item: &Item) -> bool {
+        self.genre.is_empty() || genres::has(&item.genres, &self.genre)
+    }
 }
 
 /// `extra` is the last path part: `genre=Drama&skip=100` or empty.
@@ -267,11 +271,12 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
         Source::Sports => sports::row(app, id).await.unwrap_or_default().iter().map(|item| card(item, None)).collect(),
         Source::Personal(kind) => {
             let items = personal_row(app, viewer, &view, id).await;
-            page(items.iter().filter(|item| kind.is_none_or(|kind| item.is(kind))), kind, &extra)
+            page(items.iter().filter(|item| kind.is_none_or(|kind| item.is(kind)) && extra.has_genre(item)), kind, extra.skip)
         }
-        Source::Nightly(kind, rows) => page(titles(&view, profile, kind, &rows, ""), Some(kind), &extra),
         Source::LibrarySearch(..) if extra.search.is_empty() => Vec::new(),
-        Source::LibrarySearch(kind, rows) => page(titles(&view, profile, kind, &rows, &extra.search), Some(kind), &extra),
+        Source::Nightly(kind, rows) | Source::LibrarySearch(kind, rows) => {
+            page(titles(&view, profile, kind, &rows, &extra), Some(kind), extra.skip)
+        }
     };
     if first_page {
         warm(app, viewer, &metas);
@@ -292,15 +297,16 @@ fn allowed(view: &View, profile: Profile, item: &Item) -> bool {
 }
 
 /// The titles of some rows in order, each once.
-fn titles<'a>(view: &'a View, profile: Profile, kind: Kind, rows: &[&str], search: &str) -> impl Iterator<Item = &'a Item> {
+fn titles<'a>(view: &'a View, profile: Profile, kind: Kind, rows: &[&str], extra: &Extra) -> impl Iterator<Item = &'a Item> {
     let mut seen = std::collections::HashSet::new();
-    let search = search.to_lowercase();
+    let (extra, search) = (extra.clone(), extra.search.to_lowercase());
     let items: Vec<&Item> = rows.iter().flat_map(|row| view.row(row)).collect();
     items.into_iter().filter(move |item| {
         !item.id.is_empty()
             && item.is(kind)
             && view.shows(profile, &item.id)
             && (search.is_empty() || matches(item, &search))
+            && extra.has_genre(item)
             && seen.insert(item.id.as_str())
     })
 }
@@ -322,13 +328,8 @@ fn matches(item: &Item, search: &str) -> bool {
     YEAR.captures(search).is_some_and(|found| name.contains(&found[1]) && item.release_info.contains(&found[2]))
 }
 
-fn page<'a>(items: impl Iterator<Item = &'a Item>, kind: Option<Kind>, extra: &Extra) -> Vec<Value> {
-    items
-        .filter(|item| extra.genre.is_empty() || genres::has(&item.genres, &extra.genre))
-        .skip(extra.skip)
-        .take(PAGE)
-        .map(|item| card(item, kind))
-        .collect()
+fn page<'a>(items: impl Iterator<Item = &'a Item>, kind: Option<Kind>, skip: usize) -> Vec<Value> {
+    items.skip(skip).take(PAGE).map(|item| card(item, kind)).collect()
 }
 
 /// One title in a row. The type is always `movie` or `series`, also when the

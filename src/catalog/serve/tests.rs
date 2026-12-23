@@ -140,7 +140,8 @@ fn children_do_not_see_the_teen_section() {
         assert_eq!(source(&view, Profile::Kids, true, kind, id), Some(Source::Empty), "{id}");
         assert_ne!(source(&view, Profile::Teen, true, kind, id), Some(Source::Empty), "{id}");
     }
-    let row = |profile| titles(&view, profile, Kind::Movie, &["just-switched-off"], "").map(|i| i.id.as_str()).collect::<Vec<_>>();
+    let row =
+        |profile| titles(&view, profile, Kind::Movie, &["just-switched-off"], &Extra::default()).map(|i| i.id.as_str()).collect::<Vec<_>>();
     assert_eq!(row(Profile::Kids), ["tt0000001"]);
     assert_eq!(row(Profile::Teen), ["tt0000001", "tt0000666"]);
     // Neither sport nor a search of everything.
@@ -203,7 +204,7 @@ fn genre_paging_and_search() {
     let view = danish();
     let ids = |rows: &[&str], extra: &str| {
         let extra = Extra::parse(extra);
-        let metas = page(titles(&view, Profile::Main, Kind::Movie, rows, &extra.search), Some(Kind::Movie), &extra);
+        let metas = page(titles(&view, Profile::Main, Kind::Movie, rows, &extra), Some(Kind::Movie), extra.skip);
         metas.iter().map(|meta| meta["id"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",")
     };
     for (rows, extra, want) in [
@@ -233,7 +234,7 @@ fn genre_paging_and_search() {
         assert_eq!(matches(&film, search), want, "{search}");
     }
     let many = films(PAGE + 5);
-    assert_eq!(page(many.iter(), None, &Extra::default()).len(), PAGE);
+    assert_eq!(page(many.iter(), None, 0).len(), PAGE);
 }
 
 #[test]
