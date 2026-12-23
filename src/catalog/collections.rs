@@ -88,14 +88,14 @@ struct Live {
     sports: HashMap<&'static str, String>,
 }
 
-pub async fn collections(app: &App, viewer: &Viewer) -> Value {
+pub async fn collections(app: &App, viewer: &Viewer) -> Option<Value> {
     let profile = viewer.person.profile;
     let settings = match settings::load(&settings::path(app, profile)) {
         Ok(settings) => settings,
         Err(error) => {
-            // No collections leaves the TV as it is; empty ones would clear it.
+            // An error leaves the TV as it is; an empty list would clear it.
             tracing::error!("collections: {error:#}");
-            return json!([]);
+            return None;
         }
     };
     let art = Art::read(app, profile);
@@ -117,7 +117,7 @@ pub async fn collections(app: &App, viewer: &Viewer) -> Value {
         live.sports = join_all(lookups).await.into_iter().flatten().collect();
     }
     let base = viewer.base_url.strip_suffix("/uden-unge").unwrap_or(&viewer.base_url);
-    build(&settings, &data::current(app, profile), profile, base, &art, &live)
+    Some(build(&settings, &data::current(app, profile), profile, base, &art, &live))
 }
 
 /// The rows in use by library, each id once.
