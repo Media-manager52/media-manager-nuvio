@@ -410,7 +410,7 @@ fn rows(count: usize, page: usize) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "needs budget, names and matching"]
+#[ignore = "needs names and matching"]
 async fn the_other_pages_arrive_for_the_next_viewer() {
     let folder = tempfile::tempdir().unwrap();
     let app = app(&folder);
@@ -436,7 +436,6 @@ async fn the_other_pages_arrive_for_the_next_viewer() {
 }
 
 #[tokio::test]
-#[ignore = "needs budget"]
 async fn download_gives_the_file_unchanged() {
     let folder = tempfile::tempdir().unwrap();
     let app = app(&folder);
