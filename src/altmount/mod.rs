@@ -143,7 +143,7 @@ async fn reuse(app: &App, target: &Target, candidate: &Candidate) -> Option<Prep
     let size_of = |path: String| aside(app, move |app| files::size(&app.config.altmount.mount, &path).map(|size| Prepared { path, size }));
     let (upload, wanted) = (candidate.release.upload_key(), (target.season, target.episode));
     let rows = app.db.with(|c| {
-        c.prepare_cached("SELECT season, episode, path FROM prepared WHERE upload=?1 AND title_id=?2 ORDER BY prepared_at DESC")?
+        c.prepare_cached("SELECT season, episode, path FROM prepared WHERE upload=?1 AND title_id IN ('',?2) ORDER BY prepared_at DESC")?
             .query_map([&upload, &target.id], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
             .collect::<rusqlite::Result<Vec<((u16, u16), String)>>>()
     });

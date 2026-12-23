@@ -116,7 +116,7 @@ fn never_sport() {
     for (target, name) in [
         (event("ufc:2026-11-21"), "Fight Night"),
         (event("boxing:2026-10-31"), "Canelo Álvarez vs. Christian Mbilli"),
-        (event("wrestling:x"), "Full Gear"),
+        (event("wwe:x"), "Full Gear"),
         (film(), "UFC 300"),
         (film(), "WWE WrestleMania 41"),
         (film(), "WrestleMania 42"),

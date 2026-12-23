@@ -69,7 +69,7 @@ fn sports_are_asked_for_as_they_are_uploaded() {
         ("tt1", "UFC Freedom 250", 2026, "UFC freedom 250"),
         ("tt1", "UFC: Fight Night 7", 2006, "UFC Fight Night 7"),
         ("tt1", "UFC Fight Night", 2006, "UFC Fight Night 2006"),
-        ("wrestling:x", "WWE Crown Jewel", 2026, "WWE Crown Jewel 2026"),
+        ("wwe:x", "WWE Crown Jewel", 2026, "WWE Crown Jewel 2026"),
         ("tt1", "AEW Revolution 2026", 2026, "AEW Revolution 2026"),
         ("boxing:2026-10-31", "Canelo Álvarez vs. Christian Mbilli", 2026, "alvarez mbilli"),
     ] {
