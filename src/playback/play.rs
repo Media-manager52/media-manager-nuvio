@@ -19,7 +19,7 @@ use crate::{
     app::App,
     db::now,
     measure,
-    model::{Kind, Viewer},
+    model::Viewer,
     nightly, people,
     streams::{self, Choice},
 };
@@ -38,15 +38,7 @@ const UNPLAYABLE: i64 = 7 * 24 * 60 * 60;
 #[derive(Default)]
 pub struct State {
     pub(super) reads: Reads,
-    /// By person and choice.
-    progress: Mutex<HashMap<(String, String), Progress>>,
     measured: Mutex<HashMap<String, Instant>>,
-}
-
-struct Progress {
-    since: Instant,
-    sent: u64,
-    asked: bool,
 }
 
 /// Why a choice did not play, and what to do about it.
@@ -120,16 +112,12 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
         Err(text) => return message::answer(&app, &text, &headers).await,
     };
     transfer.waited(asked.elapsed().as_millis() as u64);
-    let size = video.size;
     let (counter, reads) = (transfer.clone(), app.playback.play.reads.clone());
-    let mut position = start;
     let sent = move |bytes, last| {
-        counter.sent(bytes);
         if last {
             counter.complete();
         }
-        position += bytes;
-        if app.playback.play.nearly_done(&viewer, &playing, bytes, position, size) {
+        if counter.sent(bytes) {
             nightly::next_episode(&app, &viewer, &playing);
         }
     };
@@ -157,13 +145,23 @@ async fn open_path(app: &App, path: &str, beginning: bool) -> Result<Video, Read
     send::open(&app.playback.play.reads, beginning, move || altmount::on_mount(&worker, &path)).await
 }
 
+/// The same for a file that is to be played. AltMount can have found holes in
+/// it since it was prepared; asked only at the beginning of a playback.
+async fn open_sound(app: &App, choice: &Choice, path: &str, beginning: bool) -> Result<Video, ReadError> {
+    let bad = async { beginning && altmount::turned_bad(app, &choice.candidate, path).await };
+    match tokio::join!(open_path(app, path, beginning), bad) {
+        (Ok(_), true) => Err(ReadError::Broken),
+        (video, _) => video,
+    }
+}
+
 /// Opens the file of one choice, prepared first when it is not there.
 async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trouble> {
     if beginning && unplayable(app, choice) {
         return Err(Failure::Failed.into());
     }
     if let Some(path) = &choice.candidate.ready {
-        match open_path(app, path, beginning).await {
+        match open_sound(app, choice, path, beginning).await {
             Ok(video) => {
                 measure_later(app, choice, path);
                 return Ok(video);
@@ -181,7 +179,7 @@ async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trou
         Ok(Ok(prepared)) => prepared?,
         _ => return Err(Failure::Unavailable.into()),
     };
-    match open_path(app, &prepared.path, beginning).await {
+    match open_sound(app, choice, &prepared.path, beginning).await {
         Ok(video) => {
             measure_later(app, choice, &prepared.path);
             Ok(video)
@@ -194,7 +192,7 @@ async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trou
 fn unreadable(app: &App, choice: &Choice, error: ReadError) -> Trouble {
     tracing::warn!(upload = %choice.candidate.release.name, ?error, "a prepared file could not be read");
     if error == ReadError::Broken {
-        avoid(app, choice, "unreadable", &choice.target.stremio_id(), UNREADABLE);
+        avoid(app, choice, "unreadable", &choice.target.id, UNREADABLE);
     }
     error.into()
 }
@@ -216,7 +214,7 @@ fn avoid(app: &App, choice: &Choice, reason: &str, title_id: &str, seconds: i64)
 /// next choice. Not asked during a film: the file must not change then.
 fn unplayable(app: &App, choice: &Choice) -> bool {
     let sql = "SELECT EXISTS(SELECT 1 FROM avoid WHERE upload=?1 AND title_id IN ('',?2) AND reason='unplayable' AND until>?3)";
-    let row = params![choice.candidate.release.upload_key(), choice.target.stremio_id(), now()];
+    let row = params![choice.candidate.release.upload_key(), choice.target.id, now()];
     !choice.candidate.library && app.db.with(|db| db.query_row(sql, row, |r| r.get(0))).unwrap_or(false)
 }
 
@@ -246,7 +244,7 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
     let (ready, next) = in_order(choice, others);
     for other in ready {
         let path = other.candidate.ready.as_deref().unwrap_or_default();
-        match open_path(app, path, beginning).await {
+        match open_sound(app, &other, path, beginning).await {
             Ok(video) => {
                 if let Some(first) = keep_replacement(app, choice, &other) {
                     return open(app, &first, beginning).await.map(|video| (first, video));
@@ -337,30 +335,11 @@ fn measure_later(app: &App, choice: &Choice, path: &str) {
             tracing::info!(upload = %choice.candidate.release.name, "not measured: {error:#}");
             if error.downcast_ref::<measure::Unplayable>().is_some() {
                 // Other episodes of a pack may be fine.
-                let episode = if choice.candidate.facts.season_pack { choice.target.stremio_id() } else { String::new() };
-                avoid(&app, &choice, "unplayable", &episode, UNPLAYABLE);
+                let seconds = if choice.candidate.facts.season_pack { UNREADABLE } else { UNPLAYABLE };
+                avoid(&app, &choice, "unplayable", &choice.target.id, seconds);
             }
         }
     });
-}
-
-impl State {
-    /// True once per person and choice: 60 % into an episode that is really
-    /// being watched, not only looked at.
-    fn nearly_done(&self, viewer: &Viewer, playing: &Choice, bytes: u64, position: u64, size: u64) -> bool {
-        if playing.target.kind != Kind::Series {
-            return false;
-        }
-        let mut progress = self.progress.lock().unwrap_or_else(|e| e.into_inner());
-        if progress.len() >= 1000 {
-            progress.retain(|_, p| p.since.elapsed() < Duration::from_secs(6 * 60 * 60));
-        }
-        let key = (viewer.person.id.clone(), playing.candidate.id.clone());
-        let p = progress.entry(key).or_insert_with(|| Progress { since: Instant::now(), sent: 0, asked: false });
-        p.sent += bytes;
-        let watching = p.since.elapsed() >= Duration::from_secs(5 * 60) && p.sent >= size / 4 && position >= size / 5 * 3;
-        watching && !std::mem::replace(&mut p.asked, true)
-    }
 }
 
 #[cfg(test)]

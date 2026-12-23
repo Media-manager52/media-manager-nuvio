@@ -380,3 +380,32 @@ fn many_at_once_never_pass_the_limit() {
     });
     assert_eq!(open.len(), 2);
 }
+
+#[test]
+fn the_next_episode_is_wanted_when_this_one_is_really_watched() {
+    let home = Home::new();
+    let transfer = home.open(&Play { id: "tt1:1:4", size: 100 * MIB, ..FILM }, 0).unwrap();
+    // Everything in the first minutes is a player filling its buffer.
+    assert!(!transfer.sent(50 * MIB));
+    home.wait(301);
+    assert!(!transfer.sent(5 * MIB));
+    home.wait(2);
+    assert!(transfer.sent(5 * MIB));
+}
+
+#[test]
+fn the_message_address_says_what_is_in_the_way() {
+    let home = Home::new();
+    let person = Person { id: "liv".into(), max_streams: 1, ..Default::default() };
+    let viewer = Viewer { person, address: "192.0.2.9".into(), ..Default::default() };
+    let text = || message(&home.app, &viewer);
+    assert!(text().starts_with("Der er plads igen"));
+    let film = home.open(&FILM, 0).unwrap();
+    film.sent(2 * MIB);
+    assert_eq!(text(), "Der ses allerede på 1 skærm");
+    assert!(stop(&home.app, &home.playing()[0].key));
+    drop(film);
+    assert_eq!(text(), STOPPED_TEXT);
+    home.wait(120);
+    assert!(text().starts_with("Der er plads igen"));
+}

@@ -20,6 +20,7 @@ use crate::{
     app::App,
     cards,
     model::{Kind, Person, Target, Viewer},
+    nightly,
     streams::Choice,
 };
 
@@ -246,16 +247,17 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    /// `bytes` more were handed to the player.
-    pub fn sent(&self, bytes: u64) {
+    /// `bytes` more were handed to the player. True, about once a second, when
+    /// the person is so far into it that the next episode should be made ready.
+    pub fn sent(&self, bytes: u64) -> bool {
         if bytes == 0 {
-            return;
+            return false;
         }
         let total = self.total.fetch_add(bytes, Ordering::Relaxed) + bytes;
         let now = self.app.playback.live.now();
-        let (row, second) = {
+        let (row, second, well_into) = {
             let mut inner = self.app.playback.live.lock();
-            let Some(session) = inner.sessions.get_mut(&self.key).filter(|s| s.serial == self.serial) else { return };
+            let Some(session) = inner.sessions.get_mut(&self.key).filter(|s| s.serial == self.serial) else { return false };
             session.bytes += bytes;
             session.row.sent += bytes;
             session.active = now;
@@ -267,12 +269,15 @@ impl Transfer {
                 session.note_position(self.start, total);
             }
             let second = session.speed.add(now, session.bytes);
-            (session.row_after(now, SAVE_EVERY), second)
+            let watched = now / 1000 - session.row.started_at;
+            let well_into = second && nightly::well_into(session.row.size, session.position, session.row.sent, watched);
+            (session.row_after(now, SAVE_EVERY), second, well_into)
         };
         save(&self.app, row);
         if second {
             tidy(&self.app, now);
         }
+        well_into
     }
 
     /// The whole asked range was sent. Without this, a transfer that ends
@@ -341,6 +346,18 @@ fn tidy(app: &App, now: i64) {
 pub fn refusal(app: &App, viewer: &Viewer, target: &Target) -> Option<String> {
     let state = &app.playback.live;
     state.lock().refusal(state.now(), &viewer.person, &viewer.address, target)
+}
+
+/// The text for the address `besked`, which does not say what was refused.
+pub fn message(app: &App, viewer: &Viewer) -> String {
+    let nothing = Target { kind: Kind::Movie, id: String::new(), season: 0, episode: 0 };
+    if let Some(text) = refusal(app, viewer, &nothing) {
+        return text;
+    }
+    let state = &app.playback.live;
+    let now = state.now();
+    let stopped = state.lock().stopped.values().any(|(until, person)| now < *until && *person == viewer.person.id);
+    if stopped { STOPPED_TEXT.into() } else { "Der er plads igen. Åbn titlen en gang til.".into() }
 }
 
 /// `Err` holds the Danish text to show instead of the video. `size` is the

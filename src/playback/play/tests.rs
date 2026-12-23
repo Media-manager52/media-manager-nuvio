@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Candidate, Person, Profile, Target, Title};
+use crate::model::{Candidate, Kind, Person, Profile, Target, Title};
 
 fn choice(id: &str, rank: u32, indexer: &str, name: &str) -> Choice {
     let mut candidate = Candidate { id: id.into(), ..Default::default() };
@@ -57,30 +57,6 @@ fn only_a_fault_in_the_upload_is_worth_another_grab() {
 }
 
 #[test]
-fn the_next_episode_is_asked_for_once_and_only_when_really_watched() {
-    let state = State::default();
-    let (liv, episode) = (viewer(Profile::Main), choice("a", 1, "A", "a"));
-    let nearly = |bytes, position| state.nearly_done(&liv, &episode, bytes, position, 100);
-    // Everything fetched in the first minutes is a player filling its buffer.
-    assert!(!nearly(90, 90));
-    let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(301)) else { return };
-    let set = |sent| {
-        for p in state.progress.lock().unwrap().values_mut() {
-            (p.since, p.sent) = (earlier, sent);
-        }
-    };
-    set(10);
-    assert!(!nearly(1, 90), "a jump to the end");
-    set(50);
-    assert!(!nearly(1, 59));
-    assert!(nearly(1, 60));
-    assert!(!nearly(1, 61));
-    let mut film = choice("b", 1, "A", "b");
-    film.target.kind = Kind::Movie;
-    assert!(!state.nearly_done(&liv, &film, 90, 90, 100));
-}
-
-#[test]
 fn an_unplayable_upload_is_known_until_it_is_forgotten() {
     let home = home();
     let (film, mut library) = (choice("a", 1, "A", "a"), choice("a", 1, "A", "a"));
@@ -122,9 +98,13 @@ struct Home {
 }
 
 fn home() -> Home {
+    home_with("http://127.0.0.1:9")
+}
+
+fn home_with(altmount: &str) -> Home {
     let folder = tempfile::tempdir().unwrap();
     std::fs::create_dir(folder.path().join("mount")).unwrap();
-    let app = App::test(folder.path(), |_, _| {});
+    let app = App::test(folder.path(), |config, _| config.altmount.url = altmount.into());
     Home { folder, app }
 }
 
@@ -291,4 +271,36 @@ async fn a_dead_upload_gives_way_to_a_prepared_one() {
     let (status, _, body) = home.ask(Profile::Main, "dead", false, &[("range", "bytes=2-4")]).await;
     assert_eq!((status, body.as_str()), (206, "234"));
     assert_eq!(replacement(&home.app, &dead).unwrap().candidate.id, "ready");
+}
+
+#[tokio::test]
+#[ignore = "needs streams and cards"]
+async fn a_file_that_turned_bad_is_replaced_at_the_beginning_only() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+    let altmount = MockServer::start().await;
+    let verdict = serde_json::json!({ "data": [{ "file_path": "/bad.mkv", "status": "degraded" }] });
+    Mock::given(path("/api/health")).respond_with(ResponseTemplate::new(200).set_body_json(verdict)).mount(&altmount).await;
+    let home = home_with(&altmount.uri());
+    home.library("bad", 1);
+    home.library("good", 2);
+    home.file("bad.mkv", "DEGRADED00");
+    home.file("good.mkv", "HEALTHY111");
+    // A seek in a film that is playing never changes the file.
+    let (status, _, body) = home.ask(Profile::Main, "bad", false, &[("range", "bytes=2-5")]).await;
+    assert_eq!((status, body.as_str()), (206, "GRAD"));
+    let (status, _, body) = home.ask(Profile::Main, "bad", false, &[("range", "bytes=0-6")]).await;
+    assert_eq!((status, body.as_str()), (206, "HEALTHY"));
+}
+
+#[tokio::test]
+async fn the_message_address() {
+    use tower::ServiceExt;
+    let app = home().app;
+    let person = people::add(&app, "Liv", Profile::Main, None).unwrap();
+    let mut request = axum::http::Request::get(format!("/{}/besked", person.token)).body(Body::empty()).unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1))));
+    let answer = crate::server::router(app).oneshot(request).await.unwrap();
+    // Without ffmpeg the text itself is the answer.
+    let found = (answer.status().as_u16(), answer.headers()[header::CONTENT_TYPE].to_str().unwrap());
+    assert!(matches!(found, (200, "video/mp4") | (429, "text/plain; charset=utf-8")), "{found:?}");
 }
