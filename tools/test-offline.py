@@ -1,0 +1,206 @@
+"""Linux smoke test. Run after cargo build with
+unshare -Urn sh -ec 'ip link set lo up; python3 tools/test-offline.py'
+
+Uses only loopback, a temporary installation and a synthetic video. Requires
+Python 3 and ffmpeg. Add --release to check a release build. An optional
+--browser chromium (or firefox or webkit) requires Node with Playwright and
+its matching browser already available. No owner settings or media are needed.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+
+
+ORIGIN = "http://127.0.0.1:7000"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+BIN = TARGET / "debug/mm"
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def request(path, status=200, **options):
+    try:
+        response = HTTP.open(urllib.request.Request(ORIGIN + path, **options), timeout=15)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status == status, (path, response.status, status)
+        return response.read(), response.headers
+
+
+def run(*args, success=True):
+    result = subprocess.run([BIN, *args], capture_output=True, timeout=30)
+    assert (result.returncode == 0) == success, (args, result.stderr)
+    return result.stdout
+
+
+@contextmanager
+def server():
+    with subprocess.Popen([BIN, "serve"], stdout=subprocess.DEVNULL) as process:
+        try:
+            for _ in range(100):
+                assert process.poll() is None, "server exited during startup"
+                try:
+                    request("/healthz")
+                    break
+                except urllib.error.URLError:
+                    time.sleep(0.03)
+            run("healthcheck")
+            yield
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+            assert process.returncode == 0, "server did not stop cleanly"
+
+
+def install(root):
+    config = root / "config.toml"
+    os.environ["MM_CONFIG"] = str(config)
+    config.write_text(f'''listen = "127.0.0.1:7000"
+public_url = "{ORIGIN}"
+data_dir = {json.dumps(str(root / "data"))}
+admin_password = "offline-test-only-no-real-password"
+backup_time = ""
+catalog_time = ""
+measure_time = ""
+[altmount]
+url = "http://127.0.0.1:9"
+mount = {json.dumps(str(root / "mount"))}
+api_key = ""
+category = "nuvio"
+[keys]
+tmdb = ""
+''')
+    config.chmod(0o600)
+    return config
+
+
+def fixture(root):
+    video = root / "mount/test.mkv"
+    video.parent.mkdir()
+    subprocess.run([
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+        "testsrc2=size=960x540:rate=24", "-t", "6", "-threads", "2", "-q:v", "3",
+        "-c:v", "mpeg4", video,
+    ], check=True, timeout=30)
+    export = root / "export"
+    files = export / "files"
+    files.mkdir(parents=True)
+    for name in ["viewers", "measured", "history", "avoid", "watchlist"]:
+        (export / f"{name}.jsonl").touch()
+    people = [dict(id=p, name=p, token=p + "-test-only", profile=p)
+              for p in ("main", "teen", "kids")]
+    (export / "people.json").write_text(json.dumps(people))
+    for suffix in ["", "-kids"]:
+        rows = [dict(id="test", name="Film")]
+        library = dict(id="movies", name="Film", type="movie", rows=rows)
+        title = dict(type="movie", name="Test Film", id="tt1234568" if suffix else "tt1234567")
+        (files / f"catalogs{suffix}.json").write_text(json.dumps({"libraries": [library]}))
+        (files / f"catalog-snapshot{suffix}.json").write_text(json.dumps({"catalogs": {"test": [title]}}))
+    record = dict(id="1", kind="movie", title="Test Film", title_id="tt1234567",
+                  year=2020, variant="default", published="Test Film (2020).mkv",
+                  path="test.mkv", upload="Test.Film.2020.DANiSH.1080p.WEB-DL",
+                  size=video.stat().st_size)
+    library_file = export / "library.jsonl"
+    library_file.write_text(json.dumps(record) + "\n")
+    for _ in range(2):
+        assert b"biblioteket: 1" in run("import", export)
+    # A failed import must leave the playable title intact.
+    library_file.write_text("invalid json\n")
+    run("import", export, success=False)
+    return video.read_bytes()
+
+
+def playback(raw):
+    for person in ("kids", "teen", "main"):
+        base = f"/{person}-test-only"
+        request(base + "/manifest.json")
+        request(base + "/min-side")
+        streams = json.loads(request(base + "/stream/movie/tt1234567.json")[0])["streams"]
+        if person != "main":
+            assert not streams
+    address = streams[0]["url"]
+    assert address.startswith(ORIGIN + "/main-test-only/usenet/")
+    path = address.removeprefix(ORIGIN)
+    request(path.replace("main-test-only", "kids-test-only"), 404)
+    body, headers = request(path, method="HEAD")
+    assert not body and int(headers["Content-Length"]) == len(raw)
+    for start, end in [(0, 0), (0, 65535), (123, 456), (len(raw) - 20, len(raw) - 1)]:
+        data, headers = request(path, 206, headers={"Range": f"bytes={start}-{end}"})
+        assert data == raw[start:end + 1]
+        assert headers["Content-Range"] == f"bytes {start}-{end}/{len(raw)}"
+    request(path, 416, headers={"Range": "bytes=999999999-"})
+    assert len(raw) > 1024 * 1024, "fixture should span multiple streaming chunks"
+    assert request(path)[0] == raw
+
+    # Seek past the first chunk and near EOF, including concurrent reads.
+    def seek(offset):
+        end = offset + 131071
+        body, _ = request(path, 206, headers={"Range": f"bytes={offset}-{end}"})
+        assert body == raw[offset:end + 1]
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        list(pool.map(seek, [65535, 65536, 1048575, 1048576, len(raw) - 1]))
+    # A player may close the stream before requesting another part.
+    with HTTP.open(ORIGIN + path, timeout=15) as stream:
+        assert stream.read(1024) == raw[:1024]
+    tail, _ = request(path, 206, headers={"Range": "bytes=-4096"})
+    assert tail == raw[-4096:]
+
+
+def check_page(i):
+    pages = ["/healthz", "/main-test-only/manifest.json", "/kids-test-only/min-side",
+             "/main-test-only/stream/movie/tt1234567.json"]
+    assert request(pages[i % len(pages)])[0]
+
+
+def verify(root, browser):
+    config = install(root)
+    original = config.read_bytes()
+    video = fixture(root)
+    with server():
+        backup = Path(run("backup").decode().splitlines()[-1])
+        assert backup.parent == root / "data/backups"
+        assert backup.stat().st_mode & 0o777 == 0o600
+        run("restore", backup, success=False)
+        playback(video)
+        with concurrent.futures.ThreadPoolExecutor(12) as pool:
+            list(pool.map(check_page, range(400)))
+        if browser:
+            subprocess.run(["node", Path(__file__).with_name("test-browser.cjs"), browser],
+                           check=True, timeout=90)
+    broken = root / "truncated"
+    broken.write_bytes(backup.read_bytes()[:512])
+    run("restore", broken, success=False)
+    config.write_text("broken")
+    run("restore", backup)
+    assert config.read_bytes() == original
+    with server():
+        playback(video)
+    print("Import, playback, profiles, load, backup and recovery passed.")
+
+
+if __name__ == "__main__":
+    if not __debug__ or socket.if_nameindex() != [(1, "lo")]:
+        raise SystemExit("Use unshare with loopback only and enable Python assertions.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--browser", choices=["chromium", "firefox", "webkit"])
+    args = parser.parse_args()
+    if args.release:
+        BIN = TARGET / "release/mm"
+    with tempfile.TemporaryDirectory() as folder:
+        verify(Path(folder).resolve(), args.browser)

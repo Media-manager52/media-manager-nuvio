@@ -222,3 +222,23 @@ async fn a_hanging_mount_is_reported_and_holds_only_its_own_slots() {
     let reads = Reads { wait: SOON, ..reads };
     assert_eq!(reads.run(|| Ok(7)).await, Ok(7));
 }
+
+#[test]
+fn byte_ranges_never_exceed_the_file_even_at_integer_limits() {
+    use Part::{Outside, Range};
+    for size in [1, 2, 255, FIRST_CHUNK, CHUNK, u32::MAX as u64 + 1, u64::MAX] {
+        let edges = [0, 1, size / 2, size - 1, size, size.saturating_add(1), u64::MAX];
+        for start in edges {
+            let open = if start < size { Range { start, length: size - start } } else { Outside };
+            assert_eq!(part(&format!("bytes={start}-"), size), open);
+            let length = start.min(size);
+            let suffix = if length == 0 { Outside } else { Range { start: size - length, length } };
+            assert_eq!(part(&format!("bytes=-{start}"), size), suffix);
+            for end in edges {
+                let expected = if start >= size || start > end { Outside } else { Range { start, length: end.min(size - 1) - start + 1 } };
+                assert_eq!(part(&format!("bytes={start}-{end}"), size), expected);
+            }
+        }
+        assert_eq!(part("bytes=18446744073709551616-", size), Outside);
+    }
+}
