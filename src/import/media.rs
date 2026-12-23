@@ -80,10 +80,11 @@ impl Old {
         }
         (out.width, out.height) = (width, height);
         out.codec = Some(codec.clone()).filter(|c| !c.is_empty());
-        out.dolby_vision = self.dv_profile.filter(|p| *p > 0);
-        // Compatibility 0 is Dolby Vision without an HDR10 picture below it.
-        let only_dolby = out.dolby_vision == Some(5) || (out.dolby_vision.is_some() && self.dv_compatibility == Some(0));
-        out.hdr10 = matches!(transfer, "pq" | "smpte2084") && !only_dolby;
+        // Compatibility 0 is Dolby Vision without another picture below it, and
+        // profile 5 is the number that says so.
+        let profile = self.dv_profile.filter(|p| *p > 0);
+        out.dolby_vision = profile.map(|p| if self.dv_compatibility == Some(0) { 5 } else { p });
+        out.hdr10 = matches!(transfer, "pq" | "smpte2084") && out.dolby_vision != Some(5);
         out.hlg = matches!(transfer, "hlg" | "arib-std-b67");
 
         // Players pick the default track, so it comes first.
@@ -98,10 +99,13 @@ impl Old {
         let nfo = known(&self.nfo_audio);
         if speech.iter().any(|t| t.language().is_none()) {
             nfo.iter().for_each(|code| add(&mut out.audio, code));
+            // The NFO only counts when it names every speech track.
+            out.unnamed_audio = nfo.is_empty();
         } else if out.audio == ["en"] && !nfo.is_empty() && !nfo.contains(&"en") {
             // Matroska calls a track without a language English, and the
             // upload's NFO names only others: neither is trusted.
             out.audio.clear();
+            out.unnamed_audio = true;
         }
 
         let mut subtitles = self.subtitles.unwrap_or_default();

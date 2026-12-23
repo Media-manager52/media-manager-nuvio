@@ -147,7 +147,7 @@ impl Import<'_> {
     fn all(mut self) -> Result<Vec<String>> {
         let people = self.people()?;
         let library = self.library()?;
-        let (measured, prepared) = self.measured()?;
+        let (measured, prepared, untitled) = self.measured()?;
         let avoid = self.avoid()?;
         let history = self.history()?;
         let watchlist = self.watchlist()?;
@@ -156,7 +156,7 @@ impl Import<'_> {
             people,
             format!("Filer i biblioteket: {library}"),
             format!("Målte uploads: {measured}"),
-            format!("Klargjorte filer: {prepared}"),
+            format!("Klargjorte filer: {prepared} ({untitled} uden kendt titel)"),
             format!("Uploads, der ikke skal tilbydes: {avoid}"),
             format!("Afspilninger det seneste år: {history}"),
             format!("Titler på Min liste: {watchlist}"),
@@ -314,8 +314,8 @@ impl Import<'_> {
     }
 
     /// Every measurement also names the prepared file it was read from.
-    fn measured(&mut self) -> Result<(usize, usize)> {
-        let (mut measurements, mut files) = (0, 0);
+    fn measured(&mut self) -> Result<(usize, usize, usize)> {
+        let (mut measurements, mut files, mut untitled) = (0, 0, 0);
         self.rows("measured.jsonl", |me, old: OldMeasured| {
             let path = library::path(old.media.file());
             let media = if old.outcome == "measured" { old.media.measured() } else { None };
@@ -325,7 +325,7 @@ impl Import<'_> {
             };
             let mut release = Release { indexer: me.indexer(&old.indexer), guid: old.guid, name: old.name, ..Default::default() };
             let upload = release.upload_key();
-            // The old size is the file's. `measured.size` is the upload's, which is not known.
+            // `measured.size` stays 0: it is the upload's size, and the old row has the file's.
             me.tx
                 .prepare_cached(
                     "INSERT INTO measured(upload,part,name,media,measured_at) VALUES(?1,?2,?3,?4,?5)
@@ -343,6 +343,7 @@ impl Import<'_> {
             if old.part.is_empty() {
                 release.size = old.size.try_into().unwrap_or(0);
             }
+            untitled += usize::from(old.title_id.is_none());
             let candidate = Candidate {
                 id: uuid::Uuid::new_v4().to_string(),
                 facts: (me.parse)(&release.name),
@@ -373,7 +374,7 @@ impl Import<'_> {
             files += 1;
             Ok(())
         })?;
-        Ok((measurements, files))
+        Ok((measurements, files, untitled))
     }
 
     fn avoid(&mut self) -> Result<usize> {

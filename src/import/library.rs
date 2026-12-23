@@ -60,9 +60,11 @@ pub fn file(old: &Old) -> Result<File, &'static str> {
     };
     // The upload's own name says what the file does not: NORDiC, Dolby Vision,
     // the source and the group.
-    let name = match old.kind {
-        Kind::Movie => upload.map(str::to_string),
-        Kind::Series => upload.and_then(|name| episode_name(name, season, first, last)).or_else(|| {
+    let one_file = old.kind == Kind::Movie || old.variant.contains(":episode:");
+    let name = match one_file {
+        // Also when it counts by air date or another season number.
+        true => upload.map(str::to_string),
+        false => upload.and_then(|name| episode_name(name, season, first, last)).or_else(|| {
             let own = stem(base(&old.path));
             names_episode(own, season, first).then(|| own.to_string())
         }),
@@ -106,9 +108,12 @@ fn episode_name(upload: &str, season: u16, first: u16, last: u16) -> Option<Stri
     let token = SEASON.captures(upload)?;
     let place = token.get(1)?;
     let rest = &upload[place.end()..];
-    let more = MORE_SEASONS.is_match(rest) || SEASON.is_match(rest);
-    if more || token[2].parse() != Ok(season) {
+    if MORE_SEASONS.is_match(rest) || SEASON.is_match(rest) {
         return None; // A pack of several seasons.
+    }
+    // Danish television often counts its seasons by year: S2021.
+    if !token[2].parse().is_ok_and(|n: u16| n == season || (1900..2100).contains(&n)) {
+        return None;
     }
     let until = if last > first { format!("-E{last:02}") } else { String::new() };
     Some(format!("{}S{season:02}E{first:02}{until}{rest}", &upload[..place.start()]))

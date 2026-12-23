@@ -43,16 +43,20 @@ fn a_file_keeps_the_name_of_its_upload() {
         (two, "a/b.mkv", Some("X.S01.NORDiC.1080p"), "X.S01E03-E04.NORDiC.1080p"),
         (one, "a/b.mkv", Some("X.S01E03.DV.2160p-GRP"), "X.S01E03.DV.2160p-GRP"),
         (one, "a/b.mkv", Some("X.s1.720p"), "X.S01E03.720p"),
+        (one, "a/b.mkv", Some("X.S2021.DANiSH.720p"), "X.S01E03.DANiSH.720p"),
         // Several seasons, or no season: the file's own name, else the published one.
         (one, "a/X.S01E03.1080p-GRP.mkv", Some("X.S01-S05.1080p-GRP"), "X.S01E03.1080p-GRP"),
         (one, "a/X.S01E03.1080p-GRP.mkv", Some("X.S01-05.1080p-GRP"), "X.S01E03.1080p-GRP"),
         (one, "a/9f8e.mkv", Some("X.S01.S02.1080p"), "X (2026) - S01E03 - T [1080p]"),
+        (one, "a/9f8e.mkv", Some("X.S02.1080p"), "X (2026) - S01E03 - T [1080p]"),
         (one, "a/9f8e.mkv", Some("X.Complete.1080p"), "X (2026) - S01E03 - T [1080p]"),
         (one, "a/9f8e.mkv", None, "X (2026) - S01E03 - T [1080p]"),
     ] {
         let file = library::file(&old(Kind::Series, "season:01", published, path, upload)).unwrap();
         assert_eq!(file.name, want, "{upload:?}");
     }
+    let dated = library::file(&old(Kind::Series, "season:01:episode:03", one, "a/b.mkv", Some("X.2025.11.12.DANiSH.1080p"))).unwrap();
+    assert_eq!((dated.name.as_str(), dated.first), ("X.2025.11.12.DANiSH.1080p", 3));
     let film = library::file(&old(Kind::Movie, "default", "F/F (2020) [1080p].mkv", "a/b.mkv", Some("F.2020.NORDiC.1080p"))).unwrap();
     assert_eq!((film.name.as_str(), film.path.as_str(), film.first), ("F.2020.NORDiC.1080p", "/a/b.mkv", 0));
 }
@@ -128,11 +132,20 @@ fn measurements_of_uploads() {
         ("hlg", None, None, (false, true, None)),
         ("pq", Some(8), Some(1), (true, false, Some(8))),
         ("pq", Some(5), None, (false, false, Some(5))),
-        ("pq", Some(8), Some(0), (false, false, Some(8))),
+        ("pq", Some(8), Some(0), (false, false, Some(5))),
     ] {
         let m = measured(json!({"width":3840,"height":2160,"dynamic_range":range,"dv_profile":profile,"dv_compatibility":compatibility}))
             .unwrap();
         assert_eq!((m.hdr10, m.hlg, m.dolby_vision), want);
+    }
+    for (audio, nfo, want) in [
+        (json!([{"language":"da"},{}]), json!([]), true),
+        (json!([{"language":"da"},{}]), json!(["da", "en"]), false),
+        (json!([{"language":"en"}]), json!(["da"]), true),
+        (json!([{"language":"da"},{"extra":true}]), json!([]), false),
+    ] {
+        let m = measured(json!({"width":1920,"height":1080,"audio":audio,"nfo_audio":nfo})).unwrap();
+        assert_eq!(m.unnamed_audio, want, "{audio}");
     }
     assert!(measured(json!({"audio":[{"language":"da"}]})).is_none(), "no picture was read");
 }
@@ -219,7 +232,7 @@ fn dump(app: &App) -> Vec<String> {
     let tables = [
         "SELECT id||'|'||name||'|'||profile||'|'||token FROM people ORDER BY id",
         "SELECT id||'|'||title_id||'|'||kind||'|'||season||'|'||episode||'|'||last_episode||'|'||name||'|'||path||'|'||size FROM library",
-        "SELECT upload||'|'||part||'|'||name||'|'||measured_at FROM measured ORDER BY upload",
+        "SELECT upload||'|'||part||'|'||name||'|'||size||'|'||measured_at FROM measured ORDER BY upload",
         "SELECT upload||'|'||season||'|'||episode||'|'||title_id||'|'||path||'|'||size||'|'||candidate FROM prepared ORDER BY upload",
         "SELECT upload||'~'||title_id||'~'||until FROM avoid ORDER BY upload",
         "SELECT id||'|'||person_id||'|'||person||'|'||target||'|'||title_id||'|'||indexer||'|'||position FROM history ORDER BY id",
@@ -249,8 +262,8 @@ fn moves_everything_once() {
             "n1|åse|main|token-a",
             "v2|Barnet|kids|other",
             "l1|tt5|series|1|2|0|S.S01E02.NORDiC.1080p|/media-manager/s/2.mkv|7",
-            "geek|g1|S01E03|S.S01.1080p|1000",
-            "geek|g2||S.S01.1080p|1000",
+            "geek|g1|S01E03|S.S01.1080p|0|1000",
+            "geek|g2||S.S01.1080p|0|1000",
             "geek|g1|1|3|tt5|/nuvio/s/3.mkv|9",
             "geek|g2|0|0||/nuvio/s/3.mkv|9",
             "Bad Name~tt5~253402300799",
