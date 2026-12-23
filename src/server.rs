@@ -113,6 +113,7 @@ async fn person_page(
             None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
         ["art", file] => catalog::collections::art(&app, file).await,
+        ["besked"] => playback::message::answer(&app, &playback::live::message(&app, &viewer), &headers).await,
         ["usenet", id] => playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await,
         _ => not_found(),
     };
