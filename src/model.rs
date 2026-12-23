@@ -173,6 +173,8 @@ pub struct NameFacts {
 #[serde(default)]
 pub struct Measured {
     pub audio: Vec<String>,
+    /// A speech track does not say its language, so `audio` may not be all.
+    pub unnamed_audio: bool,
     pub subtitles: Vec<String>,
     pub audio_format: Option<String>,
     pub audio_channels: Option<u8>,

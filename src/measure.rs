@@ -162,7 +162,7 @@ fn save(app: &App, target: &Target, release: &Release, measured: &Measured) -> R
 /// What one episode says about the others in its pack. Length and picture
 /// belong to that one file.
 fn languages_only(measured: Measured) -> Measured {
-    Measured { audio: measured.audio, subtitles: measured.subtitles, ..Default::default() }
+    Measured { audio: measured.audio, unnamed_audio: measured.unnamed_audio, subtitles: measured.subtitles, ..Default::default() }
 }
 
 /// `S01E` when another episode may speak for this one. A pack of a whole

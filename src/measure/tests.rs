@@ -336,3 +336,15 @@ log-level=none:pools=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:
     }
     assert!(read(&path("missing.mkv"), false).await.unwrap_err().downcast_ref::<Unplayable>().is_none());
 }
+
+#[test]
+fn an_unnamed_speech_track_is_remembered_until_the_nfo_names_it() {
+    let body = br#"{"format":{},"streams":[{"codec_type":"video","codec_name":"h264","width":1920,"height":1080},
+        {"codec_type":"audio","codec_name":"aac","tags":{"language":"eng"}},{"codec_type":"audio","codec_name":"aac"}]}"#;
+    let mut tracks = super::tracks::parse(body).unwrap();
+    assert!(tracks.measured.unnamed_audio && tracks.measured.audio == ["en"]);
+    tracks.use_nfo("nothing useful");
+    assert!(tracks.measured.unnamed_audio);
+    tracks.use_nfo("Audio #1\nLanguage : English\nAudio #2\nLanguage : Danish\n");
+    assert!(!tracks.measured.unnamed_audio && tracks.measured.audio == ["en", "da"]);
+}

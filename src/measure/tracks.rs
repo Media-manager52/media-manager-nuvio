@@ -85,7 +85,6 @@ pub struct Tracks {
     pub measured: Measured,
     pub video_index: u32,
     /// A track of the programme that does not say its language.
-    unnamed_audio: bool,
     unnamed_subtitles: bool,
 }
 
@@ -127,7 +126,7 @@ pub fn parse(body: &[u8]) -> Result<Tracks> {
     for track in speech {
         match track_language(&track.tags) {
             Some(code) => add(&mut measured.audio, code),
-            None => out.unnamed_audio = true,
+            None => measured.unnamed_audio = true,
         }
     }
     // Forced subtitles only translate signs and foreign lines. A track ffprobe
@@ -171,17 +170,20 @@ fn track_language(tags: &Tags) -> Option<&'static str> {
 impl Tracks {
     /// Is there a track the upload's own NFO can name or contradict?
     pub fn nfo_helps(&self) -> bool {
-        self.unnamed_audio || self.unnamed_subtitles || self.measured.audio == ["en"]
+        self.measured.unnamed_audio || self.unnamed_subtitles || self.measured.audio == ["en"]
     }
 
     pub fn use_nfo(&mut self, text: &str) {
         let (audio, subtitles) = (nfo_languages(text, "audio"), nfo_languages(text, "text"));
-        if self.unnamed_audio {
+        if self.measured.unnamed_audio {
             audio.iter().for_each(|code| add(&mut self.measured.audio, code));
+            // A list is only given when the NFO names every speech track.
+            self.measured.unnamed_audio = audio.is_empty();
         } else if self.measured.audio == ["en"] && !audio.is_empty() && !audio.contains(&"en") {
             // Matroska's default English against an NFO that names only other
             // languages: neither is trusted.
             self.measured.audio.clear();
+            self.measured.unnamed_audio = true;
         }
         // An NFO cannot add subtitles to a file without an unnamed track.
         if self.unnamed_subtitles {
