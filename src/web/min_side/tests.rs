@@ -1,8 +1,8 @@
 use axum::{body::Body, http::Request};
 use tower::ServiceExt;
 
-use super::*;
-use crate::model::{Candidate, Release};
+use super::{page::danish_day, *};
+use crate::model::{Candidate, Release, Viewer};
 
 const NOW: i64 = 1_765_713_600; // 14 December 2025, 13:00 in Denmark
 
@@ -32,6 +32,7 @@ fn liv() -> Person {
 fn view(seen: Vec<Watched>) -> View {
     View {
         viewer: Viewer { person: liv(), base_url: "https://addon.test/secret".into(), address: String::new() },
+        playing: vec![],
         seen,
         reported: HashMap::new(),
         list: vec![],
@@ -98,6 +99,25 @@ fn each_title_once_newest_first_and_only_what_fits() {
     assert!(html.contains("Set · i dag") && html.contains("sæson 2, afsnit 3 · 40 % set · i går"), "{html}");
     let resume = html.split("Fortsæt hvor du slap").nth(1).unwrap().split("</section>").next().unwrap();
     assert!(resume.contains("Bluey") && !resume.contains("Frost"));
+}
+
+#[test]
+fn own_playback_can_be_stopped() {
+    let one = |key: &str, person: &str, target: &str| Playing {
+        key: key.into(),
+        person_id: person.into(),
+        target: target.into(),
+        title: format!("Titel {target}"),
+        started_at: NOW,
+        ..Default::default()
+    };
+    let all = vec![one("a", "liv", "tt1"), one("b", "far", "tt2"), one("c", "liv", "tt3")];
+    let mut view = view(vec![]);
+    view.playing = own_playing(all, "liv", |target| target.id != "tt3");
+    let html = page(&view);
+    assert!(html.contains("Titel tt1") && html.contains("I gang siden kl. 13:00") && html.contains(r#"name="id" value="a""#));
+    assert!(html.contains("Ukendt titel") && html.contains(r#"value="c""#));
+    assert!(!html.contains("Titel tt2") && !html.contains("Titel tt3") && !html.contains(r#"value="b""#));
 }
 
 #[test]
@@ -331,7 +351,7 @@ async fn the_page_wins_over_the_general_address() {
 }
 
 #[tokio::test]
-#[ignore = "needs history, catalog and watchlist; run when they are in"]
+#[ignore = "needs catalog::data and catalog::personal; run when they are in"]
 async fn the_whole_page() {
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |_, _| {});
@@ -357,6 +377,7 @@ async fn the_whole_page() {
     assert_eq!(ask(&app, "POST", &address, own, "action=report&id=h2&category=other").await.0, StatusCode::NOT_FOUND);
     assert!(ask(&app, "POST", &address, own, "action=report&id=h1&category=other").await.2.contains("Du har meldt: Andet"));
     assert_eq!(ask(&app, "POST", &address, own, "action=remove&id=tt1&kind=movie").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(ask(&app, "POST", &address, own, "action=stop&id=x").await.0, StatusCode::NOT_FOUND);
     assert_eq!(ask(&app, "POST", &address, own, "action=what").await.0, StatusCode::BAD_REQUEST);
     let catalog = data::Snapshot { catalogs: HashMap::from([("films".into(), vec![item("tt1", "movie", "Frost")])]), ..Default::default() };
     let file = folder.path().join("catalog-snapshot.json");
