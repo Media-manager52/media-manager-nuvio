@@ -7,7 +7,7 @@ mod tests;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tokio::{
     task::JoinHandle,
     time::{Instant, timeout, timeout_at},
@@ -23,7 +23,7 @@ use crate::{
     model::{Candidate, Card, Target, Title, Viewer},
     names, nightly, people,
     playback::live,
-    search, sports,
+    search,
 };
 
 /// AltMount's folder is a network mount: a hanging one must not hold the TV.
@@ -163,7 +163,7 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
             _ => Err(anyhow::anyhow!("the search failed")),
         },
         None => timeout(BACKGROUND_LIMIT, async {
-            let title = title(app, target).await?;
+            let title = meta::title(app, target).await?;
             let found = search::find(app, target, &title, true).await?;
             Ok((title, Arc::new(found)))
         })
@@ -187,18 +187,9 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
 fn start(app: &App, target: &Target) -> Arc<Search> {
     let (a, t) = (app.clone(), target.clone());
     let (b, u) = (app.clone(), target.clone());
-    app.streams.searches.start(
-        target,
-        async move { title(&a, &t).await },
-        move |title| async move { search::find(&b, &u, &title, false).await },
-    )
-}
-
-async fn title(app: &App, target: &Target) -> Result<Title> {
-    if target.id.starts_with("ufc:") || target.id.starts_with("boxing:") || target.id.starts_with("wrestling:") {
-        return sports::title(app, target).await.context("unknown event");
-    }
-    meta::title(app, target).await
+    app.streams
+        .searches
+        .start(target, async move { meta::title(&a, &t).await }, move |title| async move { search::find(&b, &u, &title, false).await })
 }
 
 /// A ready file is shown even when nobody could say what the title is called.
@@ -239,6 +230,9 @@ fn combine(app: &App, target: &Target, local: Vec<Candidate>, found: Option<&sea
 
 /// A ready file stands for the same upload in the search.
 fn merge(mut local: Vec<Candidate>, found: Vec<Candidate>, key: impl Fn(&str) -> String) -> Vec<Candidate> {
+    if found.is_empty() {
+        return local;
+    }
     let keys: Vec<String> = local.iter().map(|c| key(&c.release.name)).collect();
     for candidate in found {
         let name = key(&candidate.release.name);

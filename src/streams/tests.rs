@@ -1,7 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use anyhow::Context;
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
 use super::*;
 use crate::{
+    catalog::data,
+    config::Indexer,
     db::now,
     model::{Kind, Measured, NameFacts, Profile, Release, Resolution},
     search::Found,
@@ -446,4 +451,82 @@ fn only_an_equal_copy_replaces_a_choice() {
     }
     let one = option("a", 1, nothing);
     assert!(!rules::may_replace(&one, &one));
+}
+
+/// One slow local indexer, a catalog that knows the film, and AltMount's folder.
+async fn world(uploads: &[(&str, u64)]) -> (MockServer, tempfile::TempDir, App) {
+    let server = MockServer::start().await;
+    let item = |(name, size): &(&str, u64)| {
+        format!(r#"<item><title>{name}</title><guid>{name}</guid><newznab:attr name="size" value="{size}"/></item>"#)
+    };
+    let items: String = uploads.iter().map(item).collect();
+    let feed = format!(r#"<rss xmlns:newznab="x"><channel>{items}</channel></rss>"#);
+    let answer = ResponseTemplate::new(200).set_body_string(feed).set_delay(Duration::from_millis(700));
+    Mock::given(any()).respond_with(answer).mount(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    let url = format!("{}/api", server.uri());
+    let app = App::test(folder.path(), |c, _| {
+        c.indexers.push(Indexer { name: "one".into(), kind: "newznab".into(), url, api_key: "key".into(), ..Default::default() });
+    });
+    let film = serde_json::json!({ "id": "tt0133093", "type": "movie", "name": "The Matrix", "releaseInfo": "1999" });
+    let snapshot = serde_json::json!({ "catalogs": { "films": [film] } });
+    std::fs::write(data::path(&app, Profile::Main), snapshot.to_string()).unwrap();
+    (server, folder, app)
+}
+
+fn prepared(app: &App, name: &str) {
+    let path = format!("/nuvio/{name}/film.mkv");
+    let file = app.config.altmount.mount.join(&path[1..]);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "video").unwrap();
+    let candidate = upload("one", name);
+    let row = (candidate.release.upload_key(), name, serde_json::to_string(&candidate).unwrap(), path);
+    let sql = "INSERT INTO prepared(upload, title_id, name, candidate, path, prepared_at) VALUES(?1,'tt0133093',?2,?3,?4,1)";
+    app.db.with(|c| c.execute(sql, row)).unwrap();
+}
+
+#[tokio::test]
+async fn a_prepared_film_is_on_the_tv_before_the_slow_indexer_answers() {
+    let (_server, _folder, app) = world(&[]).await;
+    prepared(&app, "The.Matrix.1999.1080p-R");
+    let adult = Viewer { base_url: "https://addon.test/token".into(), ..Default::default() };
+    let started = std::time::Instant::now();
+    let early = list(&app, &adult, &movie()).await;
+    assert!(started.elapsed() < Duration::from_millis(650), "{:?}", started.elapsed());
+    assert_eq!(early.len(), 1);
+    let id = early[0].url.strip_prefix("https://addon.test/token/usenet/").unwrap();
+    let chosen = choice(&app, id).unwrap();
+    assert_eq!((chosen.title.name.as_str(), chosen.title.year, chosen.candidate.ready.is_some()), ("The Matrix", 1999, true));
+
+    let choices = ranked(&app, &adult, &movie(), true).await.unwrap();
+    assert_eq!(ids(&choices), [id], "the same address when the search is done");
+    assert!(choices[0].candidate.ready.is_some());
+    assert_eq!(list(&app, &adult, &movie()).await[0].url, early[0].url);
+    // It died since: gone at once, though the search is kept.
+    avoid(&app, &chosen.candidate.release.upload_key(), "", "", now() + 60);
+    assert!(list(&app, &adult, &movie()).await.is_empty() && ranked(&app, &adult, &movie(), false).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs names"]
+async fn the_search_adds_other_uploads_behind_the_prepared_one() {
+    let (server, _folder, app) = world(&[
+        ("The.Matrix.1999.1080p.BluRay.x264-R", 9 << 30),
+        ("The.Matrix.1999.720p.BluRay.x264-S", 4 << 30),
+        ("The.Matrix.Reloaded.2003.1080p.BluRay.x264-T", 9 << 30),
+    ])
+    .await;
+    prepared(&app, "The.Matrix.1999.1080p.BluRay.x264-R");
+    let adult = Viewer::default();
+    let early = list(&app, &adult, &movie()).await;
+    assert_eq!(early.len(), 1);
+    let chosen = choice(&app, early[0].url.rsplit('/').next().unwrap()).unwrap();
+    app.streams.searches.open(&movie()).unwrap().found().await.unwrap();
+    let full = list(&app, &adult, &movie()).await;
+    assert_eq!((full.len(), &full[0].url), (2, &early[0].url));
+    // The person who got only the early card can still be helped on.
+    let next: Vec<_> = alternatives(&app, &chosen).into_iter().map(|c| c.candidate.release.name).collect();
+    assert_eq!(next, ["The.Matrix.1999.720p.BluRay.x264-S"]);
+    let grabs = server.received_requests().await.unwrap().iter().filter(|r| r.url.query().is_some_and(|q| q.contains("t=get"))).count();
+    assert_eq!(grabs, 0, "nothing is fetched when something is ready");
 }

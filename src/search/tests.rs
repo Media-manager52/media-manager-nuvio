@@ -360,3 +360,32 @@ fn sport() {
         assert_eq!(is_sport(&target, &Title { name: name.into(), ..Default::default() }), want, "{id} {name}");
     }
 }
+
+#[tokio::test]
+async fn an_indexer_that_used_its_day_is_not_waited_for() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+    let empty = MockServer::start().await;
+    let feed = "<rss><channel></channel></rss>";
+    Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_string(feed)).mount(&empty).await;
+    let title = Title { name: "Film".into(), year: 1999, ..Default::default() };
+    for (used, complete) in [(true, true), (false, false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |c, _| {
+            let indexer = |name: &str, url: String| Indexer {
+                name: name.into(),
+                kind: "newznab".into(),
+                url,
+                api_key: "key".into(),
+                searches_per_day: 100,
+                ..Default::default()
+            };
+            c.indexers = vec![indexer("works", format!("{}/api", empty.uri())), indexer("gone", "http://127.0.0.1:9/api".into())];
+        });
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO indexer_requests SELECT 'gone','search',?1 FROM n";
+        if used {
+            app.db.with(|c| c.execute(sql, [crate::db::now()])).unwrap();
+        }
+        let found = find(&app, &movie(), &title, false).await.unwrap();
+        assert_eq!((found.loading, found.complete), (false, complete), "used up: {used}");
+    }
+}

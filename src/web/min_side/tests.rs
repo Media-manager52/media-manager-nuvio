@@ -351,7 +351,6 @@ async fn the_page_wins_over_the_general_address() {
 }
 
 #[tokio::test]
-#[ignore = "needs catalog::data and catalog::personal; run when they are in"]
 async fn the_whole_page() {
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |_, _| {});
