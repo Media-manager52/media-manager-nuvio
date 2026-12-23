@@ -30,14 +30,17 @@ pub async fn forever(app: App) {
         let config = &app.config;
         for (name, time) in [("backup", &config.backup_time), ("catalog", &config.catalog_time), ("measure", &config.measure_time)] {
             let key = format!("job:{name}");
-            let last = app.db.setting::<serde_json::Value>(&key).ok().flatten().and_then(|v| v["started_at"].as_i64());
+            let saved = app.db.setting::<serde_json::Value>(&key).ok().flatten().unwrap_or_default();
+            // The owner pressed "Kør nu"; starting the job clears the mark.
+            let asked = saved["asked"] == true;
+            let last = saved["started_at"].as_i64();
             // A new install waits for its first night instead of starting at once.
             let last = last.unwrap_or_else(|| {
                 let now = crate::db::now();
                 let _ = app.db.set_setting(&key, &serde_json::json!({ "started_at": now }));
                 now
             });
-            if !due(time, last, Utc::now()) {
+            if !asked && !due(time, last, Utc::now()) {
                 continue;
             }
             let started_at = crate::db::now();

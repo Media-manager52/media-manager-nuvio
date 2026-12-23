@@ -33,7 +33,7 @@ pub fn not_found(error: &anyhow::Error) -> bool {
 /// year: without a year a search finds the wrong film. The other names are
 /// only set when they differ from `name`.
 pub async fn title(app: &App, target: &Target) -> Result<Title> {
-    if ["ufc:", "boxing:", "wrestling:"].iter().any(|event| target.id.starts_with(event)) {
+    if target.is_event() {
         return crate::sports::title(app, target).await.context("the sports event is not known");
     }
     let item = [Profile::Main, Profile::Kids].into_iter().find_map(|profile| data::lookup(app, profile, target.kind, &target.id));

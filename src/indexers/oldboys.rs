@@ -219,12 +219,16 @@ fn download_address(indexer: &Indexer, id: &str) -> Result<Url> {
 async fn request(app: &App, indexer: &Indexer, address: Url, kind: Use, background: bool, limit: usize) -> Result<Vec<u8>> {
     // Held until the answer is read and a pause is noted.
     let _permit = budget::permit(app, indexer, kind, background).await?;
-    send(app, indexer, address, limit).await.map_err(|failure| {
-        if let Some(seconds) = failure.pause {
-            budget::cool_down(app, indexer, seconds);
+    let body = send(app, indexer, address, limit).await.map_err(|failure| -> anyhow::Error {
+        match failure.pause {
+            Some(seconds) => budget::cool_down(app, indexer, seconds),
+            None => budget::back_off(app, indexer),
         }
-        failure.error
-    })
+        // None of these say anything about the upload that was asked for.
+        budget::Unavailable::new(indexer, failure.error).into()
+    })?;
+    budget::answered(app, indexer);
+    Ok(body)
 }
 
 #[derive(Debug)]

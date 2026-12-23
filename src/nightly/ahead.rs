@@ -106,7 +106,7 @@ pub fn next_episode(app: &App, viewer: &Viewer, playing: &Choice) {
 }
 
 async fn prepare_next(app: &App, viewer: &Viewer, playing: &Choice) {
-    let Some(page) = meta::page::page(app, viewer, "series", &playing.target.id).await else { return };
+    let Ok(Some(page)) = meta::page::page(app, viewer, "series", &playing.target.id).await else { return };
     let Some(next) = next_aired(&page, &playing.target, Utc::now()) else { return };
     // Usually the season pack being watched holds it already.
     if ready(app, &next, false) {
