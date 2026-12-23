@@ -337,9 +337,9 @@ fn wrestling_events() {
         ("tt1", &slam, "WWE.SummerSlam.Sunday.2025.1080p", false),
         ("tt1", &slam, "WWE.SummerSlam.Sunday.1080p", false),
         ("tt1", &slam, "SummerSlam.WWE.Sunday.2026.1080p", false),
-        ("wrestling:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.05.23.YT.WEB.H264-RBB", true),
-        ("wrestling:2026-05-23", &main_event, "WWE Saturday Nights Main Event 2026 05 24 1080p WEB", true),
-        ("wrestling:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.07.18.WEB.H264-RBB", false),
+        ("wwe:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.05.23.YT.WEB.H264-RBB", true),
+        ("wwe:2026-05-23", &main_event, "WWE Saturday Nights Main Event 2026 05 24 1080p WEB", true),
+        ("wwe:2026-05-23", &main_event, "WWE.Saturday.Nights.Main.Event.2026.07.18.WEB.H264-RBB", false),
     ] {
         assert_eq!(matches(&movie(id), title, &upload(name), &NameFacts::default()), want, "{name}");
     }

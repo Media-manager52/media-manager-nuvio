@@ -19,7 +19,7 @@ impl Kind {
 }
 
 /// One thing to play: a film, a sports event, or one episode.
-/// `id` is `tt123`, `tmdb:123`, `ufc:2026-11-21`, `boxing:…` or `wrestling:…`.
+/// `id` is `tt123`, `tmdb:123`, `ufc:2026-11-21`, `boxing:…` or `wwe:…`, `nxt:…`, `aew:…`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Target {
     pub kind: Kind,
@@ -29,14 +29,15 @@ pub struct Target {
     pub episode: u16,
 }
 
+const EVENTS: [&str; 5] = ["ufc", "boxing", "wwe", "nxt", "aew"];
+
 impl Target {
     /// Reads the id of a Stremio request (`tt1:2:3`, with or without `.json`).
     pub fn parse(kind: &str, id: &str) -> Option<Target> {
         let id = id.strip_suffix(".json").unwrap_or(id);
         let digits = |s: &str, max: usize| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit());
         let parts: Vec<&str> = id.split(':').collect();
-        let event = matches!(parts[0], "ufc" | "boxing" | "wrestling") && parts.len() >= 2;
-        if event {
+        if EVENTS.contains(&parts[0]) && parts.len() >= 2 {
             return (kind == "movie").then(|| Target { kind: Kind::Movie, id: id.into(), season: 0, episode: 0 });
         }
         let used = if parts[0] == "tmdb" { 2 } else { 1 };
@@ -56,6 +57,11 @@ impl Target {
             }
             _ => None,
         }
+    }
+
+    /// A sports event, named by its day (`ufc:2026-11-21`).
+    pub fn is_event(&self) -> bool {
+        self.id.split_once(':').is_some_and(|(first, _)| EVENTS.contains(&first))
     }
 
     pub fn stremio_id(&self) -> String {
