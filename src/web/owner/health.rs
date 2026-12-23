@@ -69,6 +69,8 @@ pub async fn gather(app: &App, started: i64) -> Facts {
         }
         Err(_) => None,
     };
+    let database = ["mm.sqlite", "mm.sqlite-wal"].map(|name| std::fs::metadata(config.data_dir.join(name)).map_or(0, |info| info.len()));
+    let database = database.iter().sum();
     let now = crate::db::now();
     let backups = backup::list(app);
     let times = [&config.backup_time, &config.catalog_time, &config.measure_time];
@@ -80,7 +82,7 @@ pub async fn gather(app: &App, started: i64) -> Facts {
         altmount_check(version.as_deref()),
         mount_check(mount),
         indexer_check(&indexers(app), now),
-        disk_check(disk),
+        disk_check(disk, database),
         backup_check(backups.first().map(|b| b.2), &config.backup_time, now),
     ];
     Facts { checks, jobs: jobs.collect(), backups }
@@ -141,15 +143,23 @@ fn mount_check(open: bool) -> Check {
     Check { level, label: "AltMounts filer", text: text.into() }
 }
 
-pub fn disk_check(disk: Option<(u64, u64)>) -> Check {
+/// Films are streamed, so little is kept: the NZB files (`altmount/nzbs.rs`
+/// stops at 1 GB), the seven backups and the one being made. A night cannot be
+/// done without room for one more copy of the database and what it writes.
+pub fn disk_check(disk: Option<(u64, u64)>, database: u64) -> Check {
+    let (comfortable, least) = (GB + 8 * database, GB / 2 + 2 * database);
     let (level, text) = match disk {
         None => (Level::Note, "Pladsen kan ikke måles.".into()),
         Some((free, total)) => {
-            let text = format!("{} ledig af {}.", gigabytes(free), gigabytes(total));
+            let text = format!("Der er {} fri ud af {}.", gigabytes(free), gigabytes(total));
             match free {
-                0..=9_999_999_999 => (Level::Bad, format!("Næsten fuld: {text} Slet noget, før sikkerhedskopier og afspilning går i stå.")),
-                _ if free < 25 * GB => (Level::Note, format!("Ved at være fuld: {text}")),
-                _ => (Level::Good, text),
+                _ if free < least => {
+                    (Level::Bad, format!("Næsten fuld. {text} Slet noget andet på serveren, før sikkerhedskopier og afspilning går i stå."))
+                }
+                _ if free < comfortable => {
+                    (Level::Note, format!("{text} Det er lidt: Media Manager kan komme til at bruge {}.", gigabytes(comfortable)))
+                }
+                _ => (Level::Good, format!("{text} Det er rigeligt.")),
             }
         }
     };

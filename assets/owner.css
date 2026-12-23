@@ -33,6 +33,7 @@ ul{list-style:none;margin:0;padding:0}
 .dot.note{background:var(--note)}
 .dot.bad{background:var(--bad)}
 .state{padding:16px 18px;border:1px solid var(--green);border-radius:16px;background:#16402b;color:#c9f5dd;font-size:1.2rem;font-weight:700;box-shadow:0 0 40px #3fbf7f33}
+.state.note{border-color:var(--note);background:#46371a;color:#f5d596;box-shadow:none}
 .state.bad,.said.bad{border-color:var(--bad);background:#4a1d1d;color:#fbdada;box-shadow:none}
 .said{padding:12px 16px;border:1px solid var(--green);border-radius:12px;background:#16402b;color:#c9f5dd}
 .tag{display:inline-block;padding:2px 10px;border-radius:99px;background:#1d4a33;color:#9fe3bd;font-size:.85rem;font-weight:600;vertical-align:middle}

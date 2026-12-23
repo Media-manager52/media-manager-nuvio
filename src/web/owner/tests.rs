@@ -260,11 +260,43 @@ fn what_the_checks_say() {
     let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\nmy disk 1000000 400000 600000 40% /data\n";
     assert_eq!(read_df(df), Some((614_400_000, 1_024_000_000)));
     assert_eq!(read_df("df: no such file"), None);
-    let level = |disk| disk_check(disk).level;
-    assert_eq!(
-        [level(None), level(Some((5_000_000_000, 1 << 40))), level(Some((100_000_000_000, 1 << 40)))],
-        [Level::Note, Level::Bad, Level::Good]
-    );
+    const GB: u64 = 1_000_000_000;
+    for (disk, database, level, text) in [
+        (None, 0, Level::Note, "Pladsen kan ikke måles."),
+        (Some((13 * GB, 17 * GB)), GB / 20, Level::Good, "Der er 13 GB fri ud af 17 GB. Det er rigeligt."),
+        (
+            Some((13 * GB, 17 * GB)),
+            2 * GB,
+            Level::Note,
+            "Der er 13 GB fri ud af 17 GB. Det er lidt: Media Manager kan komme til at bruge 17 GB.",
+        ),
+        (
+            Some((GB / 2, 17 * GB)),
+            GB / 20,
+            Level::Bad,
+            "Næsten fuld. Der er 500 MB fri ud af 17 GB. Slet noget andet på serveren, før sikkerhedskopier og afspilning går i stå.",
+        ),
+    ] {
+        let check = disk_check(disk, database);
+        assert_eq!((check.level, check.text.as_str()), (level, text));
+    }
+}
+
+#[test]
+fn the_top_line_agrees_with_the_points() {
+    let point = |level| Check { level, label: "Punkt", text: String::new() };
+    for (levels, reports, class, text) in [
+        (vec![Level::Good, Level::Good], Ok(0), "good", "Alt fungerer normalt"),
+        (vec![Level::Good, Level::Note], Ok(0), "note", "Ingen fejl, men én ting er værd at vide"),
+        (vec![Level::Note, Level::Note], Ok(3), "note", "Ingen fejl, men 3 ting er værd at vide"),
+        (vec![Level::Good], Ok(1), "note", "Ingen fejl, men én ting er værd at vide"),
+        (vec![Level::Bad, Level::Note], Ok(1), "bad", "Én ting skal du se på"),
+        (vec![Level::Bad], Err("x".to_string()), "bad", "2 ting skal du se på"),
+    ] {
+        let facts = Facts { checks: levels.into_iter().map(point).collect(), jobs: vec![], backups: vec![] };
+        let html = pages::overview(&facts, &[], reports, 1_800_000_000);
+        assert!(html.contains(&format!("<p class=\"state {class}\">{text}</p>")), "{text}: {html}");
+    }
 }
 
 #[test]

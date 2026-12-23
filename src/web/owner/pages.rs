@@ -201,14 +201,18 @@ pub fn login(error: &str) -> String {
 
 pub fn overview(facts: &Facts, playing: &[Playing], reports: Result<usize, String>, now: i64) -> String {
     let all = || facts.checks.iter().chain(facts.jobs.iter().map(|j| &j.check));
-    let bad = all().filter(|c| c.level == Level::Bad).count();
-    let (class, headline) = match bad {
-        0 => ("good", "Alt fungerer normalt".to_string()),
-        1 => ("bad", "Én ting skal du se på".into()),
-        n => ("bad", format!("{n} ting skal du se på")),
+    let count = |level| all().filter(|c| c.level == level).count();
+    let bad = count(Level::Bad) + usize::from(reports.is_err());
+    let notes = count(Level::Note) + usize::from(matches!(reports, Ok(1..)));
+    let (class, headline) = match (bad, notes) {
+        (0, 0) => ("good", "Alt fungerer normalt".to_string()),
+        (0, 1) => ("note", "Ingen fejl, men én ting er værd at vide".into()),
+        (0, n) => ("note", format!("Ingen fejl, men {n} ting er værd at vide")),
+        (1, _) => ("bad", "Én ting skal du se på".into()),
+        (n, _) => ("bad", format!("{n} ting skal du se på")),
     };
     let mut out = format!("<h1>Oversigt</h1><p class=\"state {class}\">{headline}</p>");
-    if bad > 0 {
+    if count(Level::Bad) > 0 {
         let rows: String = all().filter(|c| c.level == Level::Bad).map(|c| row(c, "")).collect();
         out += &format!("<section><ul class=\"rows\">{rows}</ul></section>");
     }
