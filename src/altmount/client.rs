@@ -257,7 +257,7 @@ pub async fn status(app: &App) -> anyhow::Result<String> {
         .http_no_redirect
         .post(format!("{}/api/nzb/streams", config.url))
         .header("X-Api-Key", &config.api_key)
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(3))
         .multipart(Form::new().text("timeout", "1"));
     match check.send().await.map(|response| response.status().as_u16()) {
         Ok(400) => {}
@@ -269,7 +269,7 @@ pub async fn status(app: &App) -> anyhow::Result<String> {
             bail!("AltMount svarer ikke")
         }
     }
-    let request = app.http_no_redirect.get(format!("{}/api/system/stats", config.url)).timeout(Duration::from_secs(5));
+    let request = app.http_no_redirect.get(format!("{}/api/system/stats", config.url)).timeout(Duration::from_secs(1));
     let version = async {
         let body = text(request.send().await.ok()?.error_for_status().ok()?).await.ok()??;
         let stats: serde_json::Value = serde_json::from_str(&body).ok()?;

@@ -19,7 +19,10 @@ fn file(folder: &Path, upload: &str) -> PathBuf {
 /// An indexer can answer 200 with a page that is no NZB.
 pub fn is_nzb(body: &[u8]) -> bool {
     let has = |part: &[u8], word: &[u8]| part.windows(word.len()).any(|w| w.eq_ignore_ascii_case(word));
-    body.len() <= 100 << 20 && has(&body[..body.len().min(8192)], b"<nzb") && has(body, b"<segment ") && has(body, b"</nzb>")
+    body.len() <= 100 << 20
+        && has(&body[..body.len().min(8192)], b"<nzb")
+        && has(body, b"<segment ")
+        && has(&body[body.len().saturating_sub(8192)..], b"</nzb>")
 }
 
 fn fresh(info: &std::fs::Metadata) -> bool {

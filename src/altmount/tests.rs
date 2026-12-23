@@ -330,6 +330,7 @@ async fn tells_whether_altmount_can_be_used() {
         let got = status(&place.app).await.unwrap_or_else(|e| e.to_string());
         assert_eq!(got, want);
     }
+    place.server.reset().await;
     let stats = json!({ "success": true, "data": { "system": { "version": "v0.4.0-mm.11" } } });
     Mock::given(at("/api/system/stats")).respond_with(ResponseTemplate::new(200).set_body_json(stats)).mount(&place.server).await;
     Mock::given(at("/api/nzb/streams")).respond_with(error(400, "No file provided")).mount(&place.server).await;
