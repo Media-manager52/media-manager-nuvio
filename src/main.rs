@@ -79,11 +79,17 @@ async fn main() -> Result<()> {
     tokio::spawn(jobs::forever(app.clone()));
     tokio::spawn(catalog::personal::episodes::refresh_forever(app.clone()));
     let service = server::router(app).into_make_service_with_connect_info::<SocketAddr>();
-    axum::serve(listener, service)
-        .with_graceful_shutdown(async {
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
-            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
-        })
-        .await?;
+    let stop = std::sync::Arc::new(tokio::sync::Notify::new());
+    let stopping = stop.clone();
+    let serve = axum::serve(listener, service).with_graceful_shutdown(async move {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        stopping.notify_one();
+    });
+    // A playing film would hold a restart up for hours.
+    tokio::select! {
+        ended = serve.into_future() => ended?,
+        _ = async { stop.notified().await; tokio::time::sleep(std::time::Duration::from_secs(5)).await } => {}
+    }
     Ok(())
 }

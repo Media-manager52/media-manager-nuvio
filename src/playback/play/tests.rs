@@ -137,7 +137,6 @@ impl Home {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn plays_a_library_file_and_prepares_without_playing() {
     let home = home();
     home.library("film", 1);
@@ -154,7 +153,6 @@ async fn plays_a_library_file_and_prepares_without_playing() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn head_never_prepares_and_does_not_call_the_film_empty() {
     let home = home();
     home.save(&choice("cold", 1, "A", "Rings.S01E04"));
@@ -164,7 +162,6 @@ async fn head_never_prepares_and_does_not_call_the_film_empty() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams and catalog::data"]
 async fn children_open_nothing_outside_their_catalog() {
     let home = home();
     home.library("film", 1);
@@ -180,7 +177,6 @@ async fn children_open_nothing_outside_their_catalog() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn another_file_takes_over_and_stays_for_seeks() {
     let home = home();
     home.library("gone", 1);
@@ -204,7 +200,6 @@ async fn another_file_takes_over_and_stays_for_seeks() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn another_episode_never_takes_over() {
     let home = home();
     home.library("gone", 1);
@@ -216,7 +211,6 @@ async fn another_episode_never_takes_over() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn the_first_replacement_is_kept_when_two_requests_meet() {
     let home = home();
     let (a, b, c) = (choice("a", 1, "A", "a"), choice("b", 2, "B", "b"), choice("c", 3, "C", "c"));
@@ -230,7 +224,6 @@ async fn the_first_replacement_is_kept_when_two_requests_meet() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn a_stopped_film_does_not_come_back_as_another_upload() {
     let home = home();
     home.library("film", 1);
@@ -250,7 +243,6 @@ async fn a_stopped_film_does_not_come_back_as_another_upload() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams, altmount and cards"]
 async fn a_dead_upload_gives_way_to_a_prepared_one() {
     let home = home();
     let (dead, cold, ready) = (choice("dead", 1, "A", "a"), choice("cold", 2, "B", "b"), choice("ready", 3, "C", "c"));
@@ -274,7 +266,6 @@ async fn a_dead_upload_gives_way_to_a_prepared_one() {
 }
 
 #[tokio::test]
-#[ignore = "needs streams and cards"]
 async fn a_file_that_turned_bad_is_replaced_at_the_beginning_only() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
     let altmount = MockServer::start().await;

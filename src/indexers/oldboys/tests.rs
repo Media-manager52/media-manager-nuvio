@@ -410,7 +410,6 @@ fn rows(count: usize, page: usize) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "needs names and matching"]
 async fn the_other_pages_arrive_for_the_next_viewer() {
     let folder = tempfile::tempdir().unwrap();
     let app = app(&folder);

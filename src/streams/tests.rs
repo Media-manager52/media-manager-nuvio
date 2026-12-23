@@ -508,7 +508,6 @@ async fn a_prepared_film_is_on_the_tv_before_the_slow_indexer_answers() {
 }
 
 #[tokio::test]
-#[ignore = "needs names"]
 async fn the_search_adds_other_uploads_behind_the_prepared_one() {
     let (server, _folder, app) = world(&[
         ("The.Matrix.1999.1080p.BluRay.x264-R", 9 << 30),
