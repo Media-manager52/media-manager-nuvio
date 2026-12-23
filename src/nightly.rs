@@ -14,8 +14,6 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
-// `next_episode` and `well_into` are for `playback::live`.
-#[allow(unused_imports)]
 pub use ahead::{list_opened, next_episode, well_into};
 
 use crate::{
@@ -24,7 +22,7 @@ use crate::{
     catalog::{data, personal, settings},
     db::now,
     indexers::budget,
-    library, measure,
+    library, measure, meta,
     model::{Candidate, Measured, Person, Profile, Target, Viewer},
     playback::live,
     sports,
@@ -101,7 +99,7 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
     let (mut guesses, mut silent) = (0, 0);
     for (done, job) in jobs.iter().enumerate() {
         let key = job.key();
-        if ready(app, &job.target, job.danish()) {
+        if ready(app, &job.target, job.danish()).await {
             notes.remove(&key);
             report.skipped += 1;
             continue;
@@ -185,11 +183,16 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
 }
 
 /// Is a good file ready already? Asks no indexer.
-fn ready(app: &App, target: &Target, danish: bool) -> bool {
+async fn ready(app: &App, target: &Target, danish: bool) -> bool {
     let mut files: Vec<Candidate> = library::find(app, target);
     files.extend(altmount::ready_for(app, target));
     measure::apply(app, target, &mut files);
-    files.iter().any(|c| choose::covers(c, danish))
+    if files.is_empty() {
+        return false;
+    }
+    // Tells a 3D copy from a film that is called 3D, and a dub from the original.
+    let title = meta::title(app, target).await.unwrap_or_default();
+    files.iter().any(|c| choose::covers(target, &title, c, danish))
 }
 
 /// Waits while somebody watches, and a moment after, so the change to the next
@@ -215,7 +218,7 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         Err(_) => return Outcome::Silent("search took too long"),
     };
     let danish = job.danish();
-    if choices.iter().any(|c| choose::covers(&c.candidate, danish)) {
+    if choices.iter().any(|c| choose::covers(&c.target, &c.title, &c.candidate, danish)) {
         return Outcome::Ready;
     }
     let mut skip = note.skipped_uploads(now());
@@ -245,10 +248,11 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         let upload = choice.candidate.release.upload_key();
         skip.insert(upload.clone());
         match prepare_and_measure(app, choice, true).await {
-            Ok(found) if choose::good(&found, danish) => return Outcome::Measured,
+            Ok(found) if choose::covers_now(choice, &found, danish) => return Outcome::Measured,
             Ok(found) if choose::speech_unknown(&found) && danish => unknown = true,
-            Ok(found) if choose::shows_everywhere(&found) => without_danish = true,
-            Ok(_) => failure = Some("Kræver et tv med Dolby Vision"),
+            Ok(found) if !choose::shows_everywhere(&found) => failure = Some("Kræver et tv med Dolby Vision"),
+            Ok(_) if danish => without_danish = true,
+            Ok(_) => failure = Some("Kun tale på et fremmed sprog"),
             Err(Trouble::Silent) => return Outcome::Silent("no answer while preparing"),
             // Ready now, so measuring it another night costs no download.
             Err(Trouble::NotMeasured) => return Outcome::Failed("Klargjort, men kunne ikke måles".into()),

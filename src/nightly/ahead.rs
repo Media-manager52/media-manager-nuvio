@@ -115,7 +115,7 @@ fn covered(viewer: &Viewer, choices: &[Choice]) -> bool {
     choices.iter().any(|choice| {
         let c = &choice.candidate;
         if children {
-            return choose::covers(c, true);
+            return choose::covers(&choice.target, &choice.title, c, true);
         }
         c.library || c.ready.is_some() && !c.facts.cam && !cards::last_resort(viewer, &choice.target, &choice.title, c)
     })
@@ -140,7 +140,7 @@ async fn prepare_next(app: &App, viewer: &Viewer, playing: &Choice) {
     let Ok(Some(page)) = meta::page::page(app, viewer, "series", &playing.target.id).await else { return };
     let Some(next) = next_aired(&page, &playing.target, Utc::now()) else { return };
     // Usually the season pack being watched holds it already.
-    if ready(app, &next, false) {
+    if ready(app, &next, false).await {
         return;
     }
     let Ok(choices) = streams::ranked(app, viewer, &next, true).await else { return };
@@ -265,7 +265,7 @@ mod tests {
             (Resolution::P1080, &[pack, hd], &[pack, hd]),
             // No such quality: the pack covers the season.
             (Resolution::P2160, &[hd, small_pack], &[small_pack, hd]),
-            (Resolution::P1080, &["S.COMPLETE.1080p-E"], &[]),
+            (Resolution::P1080, &["S.S01-S05.1080p-E"], &[]),
         ] {
             assert_eq!(names(&for_next_episode(&list(choices), playing)), want, "{playing:?} {choices:?}");
         }
