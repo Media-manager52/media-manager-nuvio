@@ -1,0 +1,324 @@
+use axum::{body::Body, http::Request};
+use tower::ServiceExt;
+
+use super::{health::*, *};
+use crate::playback::{history::Watched, live::Playing};
+
+const PASSWORD: &str = "test-password-test-password-test";
+const OURS: (&str, &str) = ("sec-fetch-site", "same-origin");
+
+struct Site(App, Router, tempfile::TempDir);
+
+struct Answer {
+    status: u16,
+    headers: HeaderMap,
+    text: String,
+}
+
+impl Answer {
+    fn head(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+    }
+}
+
+impl Site {
+    fn new() -> Site {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        Site(app.clone(), crate::server::router(app), folder)
+    }
+
+    async fn ask(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+        let mut request = Request::builder().method(method).uri(path).extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let answer = self.1.clone().oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let (parts, body) = answer.into_parts();
+        let text = String::from_utf8(axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec()).unwrap();
+        Answer { status: parts.status.as_u16(), headers: parts.headers, text }
+    }
+
+    async fn log_in(&self) -> String {
+        let answer = self.ask("POST", "/admin/login", &[OURS], &format!("password={PASSWORD}")).await;
+        assert_eq!((answer.status, answer.head("location")), (303, "/admin"));
+        answer.head("set-cookie").split(';').next().unwrap().to_string()
+    }
+}
+
+#[tokio::test]
+async fn the_door() {
+    let site = Site::new();
+    for path in ["/admin", "/admin/", "/admin/personer", "/admin/drift", "/admin/ukendt"] {
+        let answer = site.ask("GET", path, &[], "").await;
+        assert_eq!((answer.status, answer.head("location")), (303, "/admin/login"), "{path}");
+    }
+    let door = site.ask("GET", "/admin/login", &[], "").await;
+    assert_eq!((door.status, door.head("x-frame-options"), door.head("cache-control")), (200, "DENY", "no-store"));
+    let rules = door.head("content-security-policy");
+    assert!(rules.starts_with("default-src 'none'") && !rules.contains("unsafe"), "{rules}");
+    let nonce = rules.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert!(door.text.contains(&format!("<style nonce=\"{nonce}\">")));
+
+    let wrong = site.ask("POST", "/admin/login", &[OURS], "password=nej").await;
+    assert_eq!((wrong.status, wrong.head("set-cookie")), (401, ""));
+
+    let answer = site.ask("POST", "/admin/login", &[OURS], &format!("password={PASSWORD}")).await;
+    let cookie = answer.head("set-cookie");
+    for part in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/admin"] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+    let cookie = cookie.split(';').next().unwrap();
+    let saved = site.0.db.setting::<Value>(SESSIONS).unwrap().unwrap().to_string();
+    assert!(!saved.contains(cookie.split('=').nth(1).unwrap()), "only the hash is saved");
+    assert_eq!(site.ask("GET", "/admin/personer", &[("cookie", cookie)], "").await.status, 200);
+    assert_eq!(site.ask("GET", "/admin/ukendt", &[("cookie", cookie)], "").await.status, 404);
+    assert_eq!(site.ask("GET", "/admin/personer", &[("cookie", "mm_admin=0000")], "").await.status, 303);
+
+    // A link from another site leaves the strict cookie behind: load once more.
+    let linked = site.ask("GET", "/admin", &[("sec-fetch-site", "cross-site")], "").await;
+    assert!(linked.status == 200 && linked.text.contains("http-equiv=\"refresh\""));
+
+    site.ask("POST", "/admin/logout", &[OURS, ("cookie", cookie)], "").await;
+    assert_eq!(site.ask("GET", "/admin/personer", &[("cookie", cookie)], "").await.status, 303);
+}
+
+#[tokio::test]
+async fn an_old_session_ends() {
+    let site = Site::new();
+    let cookie = site.log_in().await;
+    let mut all = sessions(&site.0);
+    all[0].until = now() - 1;
+    site.0.db.set_setting(SESSIONS, &all).unwrap();
+    assert_eq!(site.ask("GET", "/admin/personer", &[("cookie", &cookie)], "").await.status, 303);
+}
+
+#[tokio::test]
+async fn guesses_slow_down() {
+    let site = Site::new();
+    let from = |address| [OURS, ("x-forwarded-for", address)];
+    for _ in 0..5 {
+        assert_eq!(site.ask("POST", "/admin/login", &from("198.51.100.7"), "password=nej").await.status, 401);
+    }
+    let right = format!("password={PASSWORD}");
+    assert_eq!(site.ask("POST", "/admin/login", &from("198.51.100.7"), &right).await.status, 429);
+    assert_eq!(site.ask("POST", "/admin/login", &from("198.51.100.8"), &right).await.status, 303, "the owner is not locked out by others");
+    assert_eq!([4, 5, 6, 9, 10, 99].map(wait_after), [0, 30, 60, 480, 900, 900]);
+}
+
+#[tokio::test]
+async fn writes_from_elsewhere_are_refused() {
+    let site = Site::new();
+    let cookie = site.log_in().await;
+    for (headers, ok) in [
+        (vec![], false),
+        (vec![("sec-fetch-site", "cross-site")], false),
+        (vec![("sec-fetch-site", "same-site")], false),
+        (vec![("sec-fetch-site", "none")], false),
+        (vec![("origin", "https://evil.test")], false),
+        (vec![("origin", "null")], false),
+        (vec![OURS, ("origin", "https://evil.test")], false),
+        (vec![OURS], true),
+        (vec![("origin", "https://addon.test")], true),
+        (vec![("origin", "http://10.0.0.5:7000"), ("host", "10.0.0.5:7000")], true),
+    ] {
+        let mut all = vec![("cookie", cookie.as_str())];
+        all.extend(&headers);
+        let answer = site.ask("POST", "/admin/job/backup", &all, "").await;
+        assert_eq!(answer.status, if ok { 303 } else { 403 }, "{headers:?}");
+    }
+    assert_eq!(site.0.db.setting::<Value>("job:backup").unwrap().unwrap()["asked"], true);
+    assert_eq!(site.ask("POST", "/admin/job/andet", &[OURS, ("cookie", &cookie)], "").await.status, 404);
+    assert_eq!(site.ask("POST", "/admin/job/backup", &[OURS], "").await.head("location"), "/admin/login");
+}
+
+#[tokio::test]
+async fn a_person_from_start_to_end() {
+    let site = Site::new();
+    let cookie = site.log_in().await;
+    let head = [OURS, ("cookie", cookie.as_str())];
+    let made = site.ask("POST", "/admin/personer", &head, "name=Liv+%3Cb%3E&profile=teen&guest=48").await;
+    let liv = people::all(&site.0).unwrap().remove(0);
+    assert_eq!(made.head("location"), format!("/admin/personer/{}?ok=oprettet", liv.id));
+    assert!(liv.expires_at.is_some_and(|end| (end - now() - 48 * 3600).abs() < 60));
+
+    let path = format!("/admin/personer/{}", liv.id);
+    let shown = site.ask("GET", &path, &head, "").await.text;
+    assert!(shown.contains("Liv &lt;b&gt;") && !shown.contains("<b>"));
+    assert!(shown.contains(&format!("https://addon.test/{}/manifest.json", liv.token)));
+    let list = site.ask("GET", "/admin/personer", &head, "").await.text;
+    assert!(list.contains("Liv &lt;b&gt;") && !list.contains(&liv.token), "addresses stay on the person's own page");
+
+    let same_name = site.ask("POST", "/admin/personer", &head, "name=liv+%3CB%3E&profile=kids&guest=").await;
+    assert!(same_name.status == 422 && same_name.text.contains("Der er allerede en person med det navn."));
+    assert_eq!(site.ask("POST", "/admin/personer", &head, "name=Bo&profile=admin").await.status, 422, "never an adult by mistake");
+
+    let form = "name=Liv&profile=kids&dolby_vision=ja&language=danish_audio&max_streams=2&expires=";
+    assert_eq!(site.ask("POST", &path, &head, form).await.status, 303);
+    let saved = people::all(&site.0).unwrap().remove(0);
+    let want = Person {
+        name: "Liv".into(),
+        profile: Profile::Kids,
+        dolby_vision: Some(true),
+        language: "danish_audio".into(),
+        max_streams: 2,
+        expires_at: None,
+        ..liv.clone()
+    };
+    assert_eq!(saved, want);
+
+    site.ask("POST", &format!("{path}/ny-adresse"), &head, "").await;
+    assert_ne!(people::all(&site.0).unwrap()[0].token, liv.token);
+    assert_eq!(site.ask("POST", &format!("{path}/fjern"), &head, "").await.head("location"), "/admin/personer?ok=fjernet");
+    assert!(people::all(&site.0).unwrap().is_empty());
+    assert_eq!(site.ask("GET", &path, &head, "").await.status, 404);
+}
+
+#[test]
+fn the_guest_date() {
+    // 14:00 on 26 December in Denmark.
+    let end = "2026-12-26T13:00:00Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap().timestamp();
+    let last_second = "2027-06-30T21:59:59Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap().timestamp();
+    for (sent, want) in [("2026-12-26", Some(end)), ("", None), ("2027-06-30", Some(last_second))] {
+        let mut person = Person { expires_at: Some(end), ..Default::default() };
+        change(&mut person, &Form::from([("expires".into(), sent.into())])).unwrap();
+        assert_eq!(person.expires_at, want, "{sent}");
+    }
+    assert!(change(&mut Person::default(), &Form::from([("expires".into(), "i morgen".into())])).is_err());
+}
+
+#[test]
+fn what_a_job_says() {
+    let now = "2026-12-23T09:00:00Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap().timestamp();
+    let night = now - 6 * 3600;
+    let restarted = now - 3600;
+    for (name, time, saved, level, text) in [
+        (1, "03:45", json!(null), Level::Note, "Har ikke kørt endnu. Kører hver nat kl. 03.45."),
+        (1, "03:45", json!({"started_at": now}), Level::Note, "Har ikke kørt endnu. Kører hver nat kl. 03.45."),
+        (1, "", json!({"started_at": now}), Level::Note, "Slået fra."),
+        (1, "03:45", json!({"started_at": now - 60, "running": true}), Level::Good, "I gang siden kl. 09.59."),
+        (1, "03:45", json!({"started_at": night, "running": true}), Level::Bad, "Blev afbrudt af en genstart i dag kl. 04.00."),
+        (
+            0,
+            "03:15",
+            json!({"started_at": night, "finished_at": night + 60, "ok": false, "error": "disk"}),
+            Level::Bad,
+            "Mislykkedes i dag kl. 04.01.",
+        ),
+        (0, "03:15", json!({"started_at": night, "ok": true, "report": "a.tar"}), Level::Good, "Færdig i dag kl. 04.00. Gemt."),
+        (0, "03:15", json!({"started_at": now - 40 * 3600, "ok": true}), Level::Bad, "Har ikke kørt siden 21. december kl. 18.00."),
+        (
+            1,
+            "03:45",
+            json!({"started_at": night, "ok": true, "report": {"rows": 90, "titles": 4000, "problems": ["row x"]}}),
+            Level::Note,
+            "Færdig i dag kl. 04.00. 90 rækker med 4000 titler. Noget gik ikke helt efter planen.",
+        ),
+        (
+            2,
+            "04:15",
+            json!({"started_at": night, "ok": true, "report": {"measured": 0, "failed": 7, "skipped": 1}}),
+            Level::Note,
+            "Færdig i dag kl. 04.00. 0 gjort klar, 7 mislykkedes, 1 sprunget over.",
+        ),
+    ] {
+        let job = read_job(JOBS[name], time, &saved, restarted, now);
+        assert_eq!((job.check.level, job.check.text.as_str()), (level, text), "{saved}");
+    }
+}
+
+fn indexer(name: &str, searches: (u32, u32), cooling_until: Option<i64>) -> Indexer {
+    Indexer { name: name.into(), disabled: false, searches, grabs: (0, 0), cooling_until }
+}
+
+#[test]
+fn what_the_checks_say() {
+    let now = 1_800_000_000;
+    let fine = || indexer("A", (3, 100), Some(now - 1));
+    let resting = || indexer("B", (0, 0), Some(now + 600));
+    let used = || indexer("C", (100, 100), None);
+    for (all, level) in [
+        (vec![], Level::Bad),
+        (vec![fine()], Level::Good),
+        (vec![fine(), resting(), used()], Level::Note),
+        (vec![resting(), used()], Level::Bad),
+        (vec![Indexer { disabled: true, ..fine() }], Level::Bad),
+    ] {
+        assert_eq!(indexer_check(&all, now).level, level);
+    }
+    for (newest, time, level) in [
+        (Some(now - 3600), "03:15", Level::Good),
+        (Some(now - 40 * 3600), "03:15", Level::Bad),
+        (None, "03:15", Level::Note),
+        (None, "", Level::Bad),
+    ] {
+        assert_eq!(backup_check(newest, time, now).level, level, "{newest:?} {time}");
+    }
+    let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\nmy disk 1000000 400000 600000 40% /data\n";
+    assert_eq!(read_df(df), Some((614_400_000, 1_024_000_000)));
+    assert_eq!(read_df("df: no such file"), None);
+    let level = |disk| disk_check(disk).level;
+    assert_eq!(
+        [level(None), level(Some((5_000_000_000, 1 << 40))), level(Some((100_000_000_000, 1 << 40)))],
+        [Level::Note, Level::Bad, Level::Good]
+    );
+}
+
+#[test]
+fn outside_text_is_only_text() {
+    let evil = || "\"><script>'&".to_string();
+    let now = 1_800_000_000;
+    let person = Person { id: evil(), name: evil(), token: evil(), language: evil(), ..Default::default() };
+    let playing = Playing {
+        key: evil(),
+        person: evil(),
+        title: evil(),
+        quality: evil(),
+        release_name: evil(),
+        indexer: evil(),
+        address: evil(),
+        ..Default::default()
+    };
+    let watched = Watched {
+        person_id: evil(),
+        person: evil(),
+        target: "tt1:2:3".into(),
+        title: evil(),
+        quality: evil(),
+        release_name: evil(),
+        indexer: evil(),
+        ..Default::default()
+    };
+    let job = read_job(JOBS[0], "03:15", &json!({"started_at": now, "ok": false, "error": evil()}), 0, now);
+    let facts =
+        Facts { checks: vec![indexer_check(&[indexer(&evil(), (9, 9), None)], now)], jobs: vec![job], backups: vec![(evil(), 5, now)] };
+    let history = pages::history(&[watched], std::slice::from_ref(&person), &evil(), 1, now);
+    assert!(history.contains("Sæson 2, afsnit 3") && history.contains("antal=151"));
+    for html in [
+        history,
+        pages::overview(&facts, &[playing], now),
+        pages::operation(&facts, now),
+        pages::people(std::slice::from_ref(&person), now),
+        pages::person(&person, "https://addon.test", now),
+        pages::indexers(&[indexer(&evil(), (1, 2), None)], now),
+        pages::notice(Err(&evil())),
+    ] {
+        assert!(html.contains("&quot;&gt;&lt;script&gt;&#39;&amp;") && !html.contains("<script>"), "{html}");
+    }
+}
+
+#[test]
+fn danish_time_and_size() {
+    let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap().timestamp();
+    let now = at("2026-12-31T22:30:00Z");
+    for (time, want) in [
+        ("2026-12-31T19:14:00Z", "i dag kl. 20.14"),
+        ("2026-12-30T22:59:00Z", "i går kl. 23.59"),
+        ("2026-12-31T23:10:00Z", "i morgen kl. 00.10"),
+        ("2026-07-01T10:00:00Z", "1. juli kl. 12.00"),
+        ("2025-07-01T10:00:00Z", "1. juli 2025 kl. 12.00"),
+    ] {
+        assert_eq!(pages::when(at(time), now), want);
+    }
+    assert_eq!([12_400_000_000, 1_440_000_000, 820_000_000].map(pages::gigabytes), ["12 GB", "1,4 GB", "820 MB"]);
+}
