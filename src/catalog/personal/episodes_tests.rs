@@ -33,7 +33,7 @@ fn danish_day_labels() {
         ("2026-12-06", "Søn. 6. dec."),
         ("2027-01-04", "Man. 4. jan. 2027"),
     ] {
-        assert_eq!(air_label(day(air), day("2026-11-30")), want);
+        assert_eq!(day_label(day(air), day("2026-11-30")), want);
     }
 }
 
@@ -61,6 +61,23 @@ fn an_american_date_is_the_day_after_in_denmark() {
         assert_eq!(show.latest(&item, today).is_some(), new, "{language} {today}");
         assert_eq!(show.upcoming(&item, today).is_some(), upcoming, "{language} {today}");
         assert_eq!(show.out_today(&item, today).is_some(), out, "{language} {today}");
+    }
+}
+
+/// 21:00 in New York on 1 December is the night to 2 December here.
+#[test]
+fn an_american_evening_gets_the_danish_day() {
+    let item = series("tt1", "en", &[]);
+    // From its date on TMDB calls it the last episode.
+    for (last, next) in
+        [(None, Some(episode(1, 5, "", "2026-12-01"))), (Some(episode(1, 5, "", "2026-12-01")), Some(episode(1, 6, "", "2026-12-08")))]
+    {
+        let saved = Shows::from([("tt1".into(), Show { last, next, ..Default::default() })]);
+        let line =
+            |mode, today: &str| cards(&[&item], &saved, mode, 30, day(today)).pop().map(|card| card.release_info).unwrap_or_default();
+        assert_eq!((&*line(Mode::New, "2026-12-01"), &*line(Mode::Upcoming, "2026-12-01")), ("", "I morgen · S1 E5"));
+        assert_eq!(line(Mode::New, "2026-12-02"), "I dag · S1 E5");
+        assert_eq!(line(Mode::New, "2026-12-03"), "I går · S1 E5");
     }
 }
 
@@ -93,18 +110,18 @@ fn rows_show_new_newest_first_and_upcoming_soonest_first() {
     let lines = |items: &[Item]| items.iter().map(|i| format!("{} {}", i.id, i.release_info)).collect::<Vec<_>>();
 
     let new = row(Mode::New, 30, today);
-    assert_eq!(lines(&new), ["tt3 I går · S2 E1", "tt1 Lør. 28. nov. · S4 E4"]);
+    assert_eq!(lines(&new), ["tt3 I dag · S2 E1", "tt1 Lør. 28. nov. · S4 E4"]);
     // A title that only repeats the number is left out.
     assert_eq!(new[1].description, "Nyt afsnit: S4 E4 · Lør. 28. nov.\n\nBirgitte rejser.");
     assert_eq!((&*new[1].background, &*new[1].poster), ("https://b", "https://images.metahub.space/poster/medium/tt1/img"));
     let upcoming = row(Mode::Upcoming, 365, today);
-    assert_eq!(lines(&upcoming), ["tt3 I morgen · S2 E2", "tt1 Tor. 3. dec. · S4 E5"]);
-    assert_eq!(upcoming[0].description, "Næste afsnit: S2 E2 · I morgen");
+    assert_eq!(lines(&upcoming), ["tt3 Ons. 2. dec. · S2 E2", "tt1 Tor. 3. dec. · S4 E5"]);
+    assert_eq!(upcoming[0].description, "Næste afsnit: S2 E2 · Ons. 2. dec.");
     assert_eq!(upcoming[1].description, "Næste afsnit: S4 E5 «Finalen» · Tor. 3. dec.\n\nOm magt.");
-    assert_eq!(lines(&row(Mode::Upcoming, 2, today)), ["tt3 I morgen · S2 E2"]);
+    assert_eq!(lines(&row(Mode::Upcoming, 2, today)), ["tt3 Ons. 2. dec. · S2 E2"]);
     // The announced episode moves to the other row without asking TMDB again.
     let later = day("2026-12-04");
-    assert_eq!(lines(&row(Mode::New, 30, later)), ["tt1 I går · S4 E5", "tt3 Tir. 1. dec. · S2 E2"]);
+    assert_eq!(lines(&row(Mode::New, 30, later)), ["tt1 I går · S4 E5", "tt3 Ons. 2. dec. · S2 E2"]);
     assert_eq!(lines(&row(Mode::Upcoming, 365, later)), [""; 0]);
 }
 
@@ -265,4 +282,28 @@ async fn the_loop_can_run_in_the_background() {
     // Without a TMDB key there is nothing to ask.
     assert_eq!(refresh(&app).await.unwrap(), (0, 0));
     can_spawn(refresh_forever(app));
+}
+
+#[tokio::test]
+async fn asks_tmdb_and_knows_a_missing_show_from_a_failure() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path, matchers::query_param};
+    let server = MockServer::start().await;
+    let answer = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    Mock::given(path("/find/tt0000001")).respond_with(answer(json!({"tv_results": [{"id": 11}]}))).mount(&server).await;
+    Mock::given(path("/find/tt0000003")).respond_with(answer(json!({"tv_results": []}))).mount(&server).await;
+    let borgen = json!({"status": "Ended", "next_episode_to_air": {"season_number": 4, "episode_number": 5, "air_date": "2026-12-01"}});
+    Mock::given(path("/tv/11")).and(query_param("language", "da-DK")).respond_with(answer(borgen)).mount(&server).await;
+    Mock::given(path("/tv/22")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
+    Mock::given(path("/tv/33")).respond_with(ResponseTemplate::new(500)).mount(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, hosts| {
+        config.keys.tmdb = "key".into();
+        hosts.tmdb = server.uri();
+    });
+    let show = fetch(&app, series("tt0000001", "da", &[]), 0).await.unwrap();
+    assert_eq!((show.tmdb_id, show.next.map(|e| e.episode)), (11, Some(5)));
+    for id in ["tt0000003", "tmdb:22"] {
+        assert_eq!(fetch(&app, series(id, "da", &[]), 0).await.unwrap(), Show::default(), "{id}");
+    }
+    assert!(fetch(&app, series("tmdb:33", "da", &[]), 0).await.is_err());
 }

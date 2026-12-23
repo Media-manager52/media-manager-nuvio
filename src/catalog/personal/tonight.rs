@@ -1,7 +1,7 @@
 //! What people probably open tonight, for the nightly preparation.
 use std::{collections::HashSet, time::Duration};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde_json::Value;
 
 use super::{episodes, load, may_open, watchlist};
@@ -57,13 +57,13 @@ type Listed = (u16, u16, bool);
 /// Cinemeta's list, and TMDB's when that one does not have the episode just
 /// seen, as with many Danish series.
 async fn next_episode(app: &App, profile: Profile, seen: &Target, shows: &episodes::Shows, now: DateTime<Utc>) -> Option<Target> {
+    let item = data::lookup(app, profile, Kind::Series, &seen.id).unwrap_or_default();
     if seen.id.starts_with("tt")
         && let Ok(page) = cinemeta::meta(app, Kind::Series, &seen.id).await
-        && let Some(answer) = after(seen, cinemeta_list(&page, now))
+        && let Some(answer) = after(seen, cinemeta_list(&page, &item, now))
     {
         return answer;
     }
-    let item = data::lookup(app, profile, Kind::Series, &seen.id).unwrap_or_default();
     let saved = shows.get(&seen.id).map_or(0, |show| show.tmdb_id);
     let id = episodes::tmdb_id(app, &Item { id: seen.id.clone(), ..item.clone() }, saved).await.ok().filter(|id| *id > 0)?;
     let mut list = Vec::new();
@@ -80,11 +80,15 @@ fn number(value: &Value, key: &str) -> Option<u16> {
     value[key].as_u64().and_then(|n| n.try_into().ok())
 }
 
-fn cinemeta_list(page: &Value, now: DateTime<Utc>) -> Vec<Listed> {
+/// A time of exactly midnight only means that the day is known.
+fn cinemeta_list(page: &Value, item: &Item, now: DateTime<Utc>) -> Vec<Listed> {
     let videos = page["videos"].as_array().into_iter().flatten();
     let read = |v: &Value| {
         let released = v["released"].as_str().or(v["firstAired"].as_str()).unwrap_or_default();
-        let out = DateTime::parse_from_rfc3339(released).is_ok_and(|at| at <= now);
+        let out = DateTime::parse_from_rfc3339(released).is_ok_and(|at| match at.to_utc() {
+            at if at.time() == NaiveTime::MIN => episodes::out_on(at.date_naive(), item) <= episodes::today(now),
+            at => at <= now,
+        });
         Some((number(v, "season")?, number(v, "episode").or_else(|| number(v, "number"))?, out))
     };
     videos.filter_map(read).collect()
@@ -169,12 +173,19 @@ mod tests {
         for (name, videos, want) in [
             ("season boundary", vec![video(2, 1, "2020-02-01"), video(1, 8, "2020-01-01"), video(0, 9, "2020-01-02")], Some(Some((2, 1)))),
             ("not out yet", vec![video(1, 8, "2026-12-10"), video(1, 9, "2026-12-17")], Some(None)),
+            ("tonight in America", vec![video(1, 8, "2026-12-09"), video(1, 9, "2026-12-16")], Some(None)),
+            ("last night in America", vec![video(1, 8, "2026-12-08"), video(1, 9, "2026-12-15")], Some(Some((1, 9)))),
+            (
+                "with a time",
+                vec![video(1, 8, "2026-12-09"), json!({"season": 1, "episode": 9, "released": "2026-12-16T02:00:00Z"})],
+                Some(Some((1, 9))),
+            ),
             ("no date", vec![video(1, 8, "2026-12-10"), json!({"season": 1, "episode": 9})], Some(None)),
             ("caught up", vec![video(1, 7, "2020-01-01"), video(1, 8, "2020-01-08")], Some(None)),
             ("a list without the episode", vec![video(1, 1, "2020-01-01"), video(2, 1, "2020-01-01")], None),
             ("no list", vec![], None),
         ] {
-            let got = after(&seen, cinemeta_list(&json!({ "videos": videos }), now));
+            let got = after(&seen, cinemeta_list(&json!({ "videos": videos }), &Item::default(), now));
             assert_eq!(got.map(|next| next.map(|t| (t.season, t.episode))), want, "{name}");
         }
     }

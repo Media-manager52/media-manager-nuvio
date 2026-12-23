@@ -69,7 +69,7 @@ fn popular(watched: &[Watched], children: &HashSet<&str>, for_children: bool, no
         .into_iter()
         .map(|Tally { last, .. }| {
             let kind = if Target::parse("series", &last.target).is_some() { Kind::Series } else { Kind::Movie };
-            let known = Known { title: last.title.clone(), poster: last.poster.clone().unwrap_or_default(), year: 0 };
+            let known = Known { title: last.title.clone(), poster: last.poster.clone().unwrap_or_default(), year: last.year };
             (kind, last.title_id.clone(), known)
         })
         .collect()

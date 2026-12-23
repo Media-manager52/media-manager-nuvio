@@ -20,7 +20,7 @@ use crate::{
     app::App,
     catalog::{data, data::Item, settings::Settings},
     db,
-    meta::tmdb,
+    meta::{not_found, tmdb},
     model::{Kind, Profile},
 };
 
@@ -78,20 +78,25 @@ pub fn out_on(air_date: NaiveDate, item: &Item) -> NaiveDate {
 }
 
 impl Show {
-    /// The newest episode that is out. The announced one counts once its day
-    /// has come, so the rows stay right between two checks.
-    pub fn latest(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        let next = self.next.as_ref().filter(|e| out_on(e.air_date, item) <= today);
-        next.or_else(|| self.last.as_ref().filter(|e| e.air_date <= today))
+    fn both(&self) -> impl Iterator<Item = &Episode> {
+        self.last.iter().chain(&self.next)
     }
 
+    /// The newest episode that is out. The announced one counts once its day
+    /// has come, so the rows stay right between two checks.
+    fn latest(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
+        self.both().filter(|e| out_on(e.air_date, item) <= today).last()
+    }
+
+    /// TMDB calls an American episode the last one from its date on, while it
+    /// is still to come here.
     fn upcoming(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        self.next.as_ref().filter(|e| out_on(e.air_date, item) > today)
+        self.both().find(|e| out_on(e.air_date, item) > today)
     }
 
     /// The episode that is new in Denmark exactly today.
     pub fn out_today(&self, item: &Item, today: NaiveDate) -> Option<&Episode> {
-        [&self.next, &self.last].into_iter().flatten().find(|e| out_on(e.air_date, item) == today)
+        self.both().find(|e| out_on(e.air_date, item) == today)
     }
 
     /// Running shows every few hours, because TMDB often adds the next episode
@@ -170,7 +175,7 @@ fn cards(shows: &[&Item], saved: &Shows, mode: Mode, days: u32, today: NaiveDate
             Mode::Upcoming => show.upcoming(item, today),
         };
         let Some(episode) = episode else { continue };
-        let distance = (episode.air_date - today).num_days().abs();
+        let distance = (out_on(episode.air_date, item) - today).num_days().abs();
         if days == 0 || distance <= i64::from(days) {
             // Each row looks one way only, so the distance orders both.
             found.push((distance, episode_card(item, show, episode, mode, today)));
@@ -184,7 +189,7 @@ fn episode_card(item: &Item, show: &Show, episode: &Episode, mode: Mode, today: 
     static GENERIC: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(episode|afsnit|episodio|folge|aflevering|avsnitt|jakso)\s*\d+$|^(tba|tbd|tbc)$").expect("fixed pattern")
     });
-    let label = air_label(episode.air_date, today);
+    let label = day_label(out_on(episode.air_date, item), today);
     let code = format!("S{} E{}", episode.season, episode.episode);
     let lead = if mode == Mode::New { "Nyt afsnit" } else { "Næste afsnit" };
     let name = match episode.name.as_str() {
@@ -205,7 +210,7 @@ fn episode_card(item: &Item, show: &Show, episode: &Episode, mode: Mode, today: 
 
 /// "I dag", "I morgen", "I går", else "Søn. 11. okt.", with the year when it is
 /// another one.
-fn air_label(day: NaiveDate, today: NaiveDate) -> String {
+fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     const DAYS: [&str; 7] = ["Søn.", "Man.", "Tir.", "Ons.", "Tor.", "Fre.", "Lør."];
     const MONTHS: [&str; 12] = ["jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.", "dec."];
     match (day - today).num_days() {
@@ -301,8 +306,11 @@ async fn fetch(app: &App, item: Item, known: u32) -> Result<Show> {
     if id == 0 {
         return Ok(Show::default());
     }
-    let show = or_missing(tmdb::get(app, &format!("/tv/{id}"), &[("language", "da-DK")], 60).await)?;
-    Ok(read_show(&show, id, db::now()))
+    match tmdb::get(app, &format!("/tv/{id}"), &[("language", "da-DK")], 60).await {
+        Ok(show) => Ok(read_show(&show, id, db::now())),
+        Err(error) if not_found(&error) => Ok(Show::default()),
+        Err(error) => Err(error),
+    }
 }
 
 /// 0 when TMDB does not know the series.
@@ -314,13 +322,8 @@ pub async fn tmdb_id(app: &App, item: &Item, known: u32) -> Result<u32> {
     if id > 0 || !known_id(&item.id) {
         return Ok(id);
     }
-    let found = tmdb::get(app, &format!("/find/{}", item.id), &[("external_source", "imdb_id")], 7 * DAY).await;
-    Ok(or_missing(found)?["tv_results"][0]["id"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0))
-}
-
-fn or_missing(answer: Result<Value>) -> Result<Value> {
-    // `meta` says this for HTTP 404.
-    answer.or_else(|error| if error.to_string() == "the title is not known there" { Ok(Value::Null) } else { Err(error) })
+    let found = tmdb::find(app, Kind::Series, &item.id).await?;
+    Ok(found.and_then(|show| show["id"].as_u64()?.try_into().ok()).unwrap_or(0))
 }
 
 fn read_show(show: &Value, tmdb_id: u32, now: i64) -> Show {
