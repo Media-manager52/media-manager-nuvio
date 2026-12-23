@@ -1,0 +1,269 @@
+//! Picture, sound and source.
+use super::{Word, languages::is_tag};
+use crate::model::{NameFacts, Resolution};
+
+/// The words from `i` on, "" past the end.
+fn at<'a>(words: &[Word<'a>], i: usize) -> [&'a str; 3] {
+    [i, i + 1, i + 2].map(|i| words.get(i).map_or("", |w| w.text))
+}
+
+/// `2160p`, `1080i50` and `1920x1080`: the lines, and whether they are interlaced.
+pub fn lines(text: &str) -> Option<(u16, bool)> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let (number, rest) = text.split_at(digits);
+    if !(3..=4).contains(&digits) {
+        return None;
+    }
+    match (rest.as_bytes().first()?, &rest[1..]) {
+        (kind @ (b'p' | b'i'), rate) if rate.len() < 4 && rate.bytes().all(|b| b.is_ascii_digit()) => {
+            Some((number.parse().ok()?, *kind == b'i'))
+        }
+        (b'x', height) if (3..=4).contains(&height.len()) => Some((height.parse().ok()?, false)),
+        _ => None,
+    }
+}
+
+pub fn is_source_or_codec(text: &str) -> bool {
+    text.split_ascii_whitespace().any(|t| {
+        matches!(
+            t,
+            "2160" | "1080" | "4k" | "uhd" | "web" | "webdl" | "webrip" | "hdtv" | "pdtv" | "dsr" | "bluray" | "bdrip" | "brrip" | "dvdrip"
+        ) || video_codec([t, "", ""]).is_some()
+    })
+}
+
+/// Words no title has: the title ends before them at the latest.
+pub fn starts_tags(words: &[Word], i: usize) -> bool {
+    let [word, next, _] = at(words, i);
+    lines(word).is_some()
+        || matches!(word, "bluray" | "bdrip" | "brrip" | "webrip" | "webdl" | "hdtv" | "dvdrip" | "remux" | "bdremux" | "10bit")
+        || matches!((word, next), ("blu", "ray") | ("web", "dl" | "rip"))
+        || word != "avc" && video_codec([word, next, ""]).is_some()
+        || is_cinema(word, next)
+}
+
+/// Words that could be part of a title, but not in a name without a year.
+pub fn starts_tags_without_year(words: &[Word], i: usize) -> bool {
+    let [word, next, _] = at(words, i);
+    let tag =
+        matches!(word, "4k" | "uhd" | "web" | "dvd" | "bd25" | "bd50" | "repack" | "proper" | "amzn" | "dsnp" | "hmax" | "atvp" | "dvdr");
+    (tag || word.starts_with("hdr")) && words.get(i + 1).is_none_or(is_tag) || word == "complete" && matches!(next, "bluray" | "uhd")
+}
+
+/// A tag with a dash in it: the "DL" of WEB-DL is no group.
+pub fn is_pair(word: &str, next: &str) -> bool {
+    matches!((word, next), ("web", "dl") | ("blu", "ray") | ("web" | "br" | "dvd" | "bd" | "hd", "rip") | ("h" | "x", "264" | "265"))
+        || is_cinema(word, next) && !is_cinema(word, "")
+}
+
+fn video_codec([word, next, _]: [&str; 3]) -> Option<&'static str> {
+    let text = if matches!(word, "h" | "x") { next } else { word.strip_prefix(['h', 'x']).unwrap_or("") };
+    Some(match (word, next) {
+        _ if text.starts_with("265") => "HEVC",
+        _ if text.starts_with("264") => "AVC",
+        ("hevc", _) => "HEVC",
+        ("avc", _) => "AVC",
+        ("av1", _) => "AV1",
+        ("xvid" | "divx", _) => "XviD",
+        ("mpeg2", _) | ("mpeg", "2") => "MPEG2",
+        ("vc1", _) | ("vc", "1") => "VC1",
+        _ => return None,
+    })
+}
+
+/// A film recorded in a cinema or leaked before release.
+fn is_cinema(word: &str, next: &str) -> bool {
+    let copies = ["cam", "camrip", "ts", "tsrip", "tc"];
+    let screener = |text: &str| matches!(text, "scr" | "screener");
+    matches!(word, "camrip" | "tsrip" | "telesync" | "telecine" | "predvd" | "predvdrip" | "pdvd" | "pdvdrip")
+        || word.strip_prefix("hd").or_else(|| word.strip_prefix("hq")).is_some_and(|rest| copies.contains(&rest))
+        || matches!(word, "hd" | "hq") && copies.contains(&next)
+        || ["dvd", "bd", "web", "hd"]
+            .iter()
+            .any(|medium| word.strip_prefix(medium).is_some_and(screener) || word == *medium && next == "scr")
+        || matches!((word, next), ("ts", "ld" | "md" | "line") | ("tele", "sync"))
+}
+
+pub fn read(words: &[Word], end: usize, episodic: bool, has_seasons: bool, video_file: bool, facts: &mut NameFacts) {
+    let after = || (end.max(1)..words.len()).map(|i| (i, at(words, i)));
+    facts.resolution = resolution(words, end);
+    facts.codec = after().find_map(|(_, found)| video_codec(found)).map(Into::into);
+    for (_, [word, next, _]) in after() {
+        // "DV+HDR10" is one word, and so is "DVHDR".
+        for part in word.split('+') {
+            let hdr = part.strip_prefix("dv").unwrap_or(part);
+            facts.hdr10 |= hdr.starts_with("hdr") && hdr != "hdrip";
+            facts.dolby_vision |= matches!(part, "dv" | "dovi" | "dolbyvision") || hdr.len() < part.len() && hdr.starts_with("hdr");
+            facts.hlg |= part == "hlg";
+        }
+        facts.dolby_vision |= (word, next) == ("dolby", "vision");
+        facts.hdr10_plus |= word.ends_with("hdr10+")
+            || word.ends_with("hdr10p")
+            || word.ends_with("hdr10plus")
+            || matches!((word, next), ("hdr10" | "hdr", "plus"));
+    }
+    facts.audio_format = audio_format(words, end.max(1)).map(Into::into);
+    facts.three_d = three_d(words, end, episodic);
+    // Episodes are not shown in cinemas: "S03E04.Cam.and.Mitchell".
+    facts.cam = !has_seasons && cinema_copy(words, end);
+    facts.source = if facts.cam {
+        Some("CAM".into())
+    } else if untouched_disc(words, end, video_file) {
+        Some("Disc".into())
+    } else {
+        source(words, end).map(Into::into)
+    };
+}
+
+fn resolution(words: &[Word], end: usize) -> Resolution {
+    let stated = words.iter().skip(1).find_map(|w| lines(w.text));
+    // Cropped sizes such as 1920x800 are rare; the width is not looked at.
+    match stated {
+        Some((1500.., _)) => return Resolution::P2160,
+        Some((900.., false)) => return Resolution::P1080,
+        // 1080i is TV: half the lines at a time, below 1080p.
+        Some((700.., _)) => return Resolution::P720,
+        Some(_) => return Resolution::Sd,
+        None => {}
+    }
+    // "1080p.UHD.BluRay" is made from a UHD disc, so these come last.
+    let alias = words.iter().enumerate().skip(1).find_map(|(i, w)| match w.text {
+        "4k" | "uhd" | "uhdbd" => Some(Resolution::P2160),
+        "2160" if i > end => Some(Resolution::P2160),
+        "1080" if i > end => Some(Resolution::P1080),
+        "720" if i > end => Some(Resolution::P720),
+        _ => None,
+    });
+    alias.unwrap_or_default()
+}
+
+/// The best source named, because a remux is often also called BluRay.
+fn source(words: &[Word], end: usize) -> Option<&'static str> {
+    let labels = ["Remux", "BluRay", "WEB-DL", "WEBRip", "HDTV", "DVD", "WEB-DL"];
+    let rank = |i: usize| {
+        let [word, next, _] = at(words, i);
+        // An episode may be called "Web of Lies".
+        let tag_follows = words.get(i + 1).is_none_or(is_tag);
+        Some(match word {
+            _ if word.contains("remux") => 0,
+            _ if word.starts_with("bluray") => 1,
+            "bdrip" | "brrip" | "uhdbd" => 1,
+            "blu" if next == "ray" => 1,
+            "br" if next == "rip" => 1,
+            "bd" if tag_follows => 1,
+            "webdl" | "webhd" | "amazonhd" | "netflixhd" | "netflixuhd" | "ituneshd" | "itunesuhd" | "disneyhd" => 2,
+            "web" if next == "dl" => 2,
+            "webrip" | "hdrip" => 3,
+            "web" | "hd" if next == "rip" => 3,
+            "hdtv" | "pdtv" | "dsr" | "dtv" | "sdtv" | "tvrip" | "hdtvrip" | "satrip" | "dvbrip" => 4,
+            "dvd" if tag_follows => 5,
+            "dvdrip" | "dvdr" | "dvd5" | "dvd9" => 5,
+            "web" if tag_follows => 6,
+            _ => return None,
+        })
+    };
+    (end.max(1)..words.len()).filter_map(rank).min().map(|best: usize| labels[best])
+}
+
+/// A Blu-ray or DVD as it came: a folder of streams or an image, never one
+/// file a player can open.
+fn untouched_disc(words: &[Word], end: usize, video_file: bool) -> bool {
+    let mut bluray = false;
+    let (mut encoded, mut disc, mut disc_codec, mut uhd) = (video_file, false, false, false);
+    for i in 1..words.len() {
+        let found @ [word, next, third] = at(words, i);
+        let is_bluray = |a: &str, b: &str| a == "bluray" || (a, b) == ("blu", "ray");
+        if matches!(word, "bdmv" | "video_ts" | "bd25" | "bd50" | "bd66" | "bd100" | "dvd5" | "dvd9" | "iso")
+            || (word, next) == ("video", "ts")
+            || word == "complete" && (is_bluray(next, third) || next == "uhd" && is_bluray(third, at(words, i + 3)[0]))
+        {
+            return true;
+        }
+        if i < end {
+            continue;
+        }
+        encoded |= matches!(word, "encode" | "av1" | "xvid" | "divx" | "mkv" | "mp4")
+            || word.starts_with("remux")
+            || word.ends_with("rip")
+            || !matches!(word, "avc" | "hevc") && matches!(video_codec(found), Some("AVC" | "HEVC"));
+        // Discs are called "Blu-ray", encodes "BluRay".
+        disc |= matches!(word, "untouched" | "dvdr") || matches!((word, next), ("blu", "ray") | ("dvd", "r")) && words[i + 1].dash;
+        bluray |= is_bluray(word, next);
+        // Encodes are often named "BluRay.HEVC", so HEVC is only a disc's in UHD.
+        uhd |= word == "uhd";
+        disc_codec |= matches!(word, "avc" | "mpeg2" | "mvc") || (word, next) == ("mpeg", "2") || uhd && word == "hevc";
+    }
+    !encoded && (disc || bluray && disc_codec)
+}
+
+fn cinema_copy(words: &[Word], end: usize) -> bool {
+    let retail = || {
+        (1..words.len()).any(|i| {
+            matches!(at(words, i), ["bluray" | "bdrip" | "brrip" | "dvdrip" | "hdtv", ..] | ["blu", "ray", _])
+                || words[i].text.contains("web")
+                || words[i].text.contains("remux")
+        })
+    };
+    (1..words.len()).any(|i| {
+        let [word, next, _] = at(words, i);
+        // The short words are only tags after the title: "Cam.2018" is a film.
+        // TC is also a theatrical cut.
+        is_cinema(word, next)
+            || i > end && words[i - 1].text != "video" && (matches!(word, "cam" | "ts" | "scr" | "screener") || word == "tc" && !retail())
+    })
+}
+
+/// Also true for a film named "… 3D": only its title tells the difference.
+fn three_d(words: &[Word], end: usize, episodic: bool) -> bool {
+    (1..words.len()).any(|i| {
+        let [word, next, _] = at(words, i);
+        match word {
+            // Auro-3D is sound.
+            "3d" => words[i - 1].text != "auro" && (!episodic || i > end && words.get(i + 1).is_none_or(is_tag)),
+            "hsbs" | "halfsbs" | "fsbs" | "fullsbs" | "hou" | "halfou" | "fullou" | "htab" | "halftab" | "fulltab" => true,
+            // SBS alone is a broadcaster.
+            "h" | "half" | "f" | "full" => next == "sbs" || word != "f" && matches!(next, "ou" | "tab"),
+            _ => false,
+        }
+    })
+}
+
+/// The best format named: a name may list the main track and a smaller one.
+fn audio_format(words: &[Word], from: usize) -> Option<&'static str> {
+    let labels =
+        ["TrueHD Atmos", "DTS:X", "TrueHD", "DTS-HD MA", "DTS-HD", "FLAC", "PCM", "EAC3 Atmos", "EAC3", "DTS", "AC3", "Opus", "AAC", "MP3"];
+    // MA, MA5 (from "MA5.1"), but not "Mandarin".
+    let ma = |text: &str| text.strip_prefix("ma").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    let mut atmos = false;
+    let mut best = labels.len();
+    for i in from..words.len() {
+        let found @ [word, next, third] = at(words, i);
+        let starts = |list: &[&str]| list.iter().any(|t| word.starts_with(t));
+        atmos |= word.contains("atmos") || word.starts_with("ddpa");
+        let rank = match found {
+            _ if starts(&["truehd"]) || word == "true" && next.starts_with("hd") => 2,
+            _ if starts(&["dtsx"]) || (word, next) == ("dts", "x") => 1,
+            _ if starts(&["dtshdma", "dtsma"]) => 3,
+            ["dtshd", ..] if ma(next) => 3,
+            ["dts", ..] if next.starts_with("hdma") || ma(next) || next == "hd" && ma(third) => 3,
+            _ if starts(&["dtshd"]) || word == "dts" && next.starts_with("hd") && !next.starts_with("hdtv") => 4,
+            _ if starts(&["flac"]) => 5,
+            _ if starts(&["pcm", "lpcm"]) => 6,
+            _ if starts(&["eac3", "ddp", "dd+"]) || matches!(found, ["e", "ac3", _] | ["e", "ac", "3"] | ["dolby", "digital", "plus"]) => 8,
+            _ if starts(&["dts"]) => 9,
+            ["ac", "3", _] | ["dolby", "digital", _] => 10,
+            _ if starts(&["ac3"]) || word.strip_prefix("dd").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) => 10,
+            _ if starts(&["opus"]) => 11,
+            _ if starts(&["aac"]) || word == "heaac" => 12,
+            ["mp3", ..] => 13,
+            _ => continue,
+        };
+        best = best.min(rank);
+    }
+    match best {
+        2 if atmos => Some(labels[0]),
+        8 if atmos => Some(labels[7]),
+        3.. if atmos => Some("Atmos"),
+        _ => labels.get(best).copied(),
+    }
+}
