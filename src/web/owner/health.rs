@@ -158,13 +158,13 @@ pub fn disk_check(disk: Option<(u64, u64)>) -> Check {
 
 pub fn backup_check(newest: Option<i64>, time: &str, now: i64) -> Check {
     let (level, text) = match newest {
-        Some(at) if time.is_empty() => (Level::Note, format!("Slået fra. Den nyeste er fra {}.", when(at, now))),
-        Some(at) if now - at > 36 * HOUR => (Level::Bad, format!("Den nyeste er fra {}. Der skulle være taget en siden.", when(at, now))),
-        Some(at) => (Level::Good, format!("Den nyeste er fra {}.", when(at, now))),
+        Some(at) if time.is_empty() => (Level::Note, format!("Fra {}. Der tages ikke nye, for det er slået fra.", when(at, now))),
+        Some(at) if now - at > 36 * HOUR => (Level::Bad, format!("Fra {}. Der skulle være taget en siden.", when(at, now))),
+        Some(at) => (Level::Good, format!("Fra {}.", when(at, now))),
         None if time.is_empty() => (Level::Bad, "Slået fra, og der er ingen kopi.".into()),
         None => (Level::Note, format!("Ingen endnu. Tages hver nat kl. {}.", time.replace(':', "."))),
     };
-    Check { level, label: "Sikkerhedskopi", text }
+    Check { level, label: "Nyeste sikkerhedskopi", text }
 }
 
 impl Indexer {
