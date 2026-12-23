@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{method, path, query_param},
+    matchers::{header, method, path, query_param},
 };
 
 use super::*;
@@ -36,8 +36,8 @@ fn tmdb(world: &Shared) -> Tmdb {
             Err(anyhow::anyhow!("HTTP 503"))
         } else if path.starts_with("/discover/") {
             Ok(json!({"results": w.found.iter().map(|id| json!({"id": id})).collect::<Vec<_>>(), "total_pages": 1}))
-        } else if path.starts_with("/movie/") {
-            w.films.get(&path[7..].parse().unwrap()).cloned().ok_or_else(|| anyhow::anyhow!("no such film"))
+        } else if let Some(id) = path.strip_prefix("/movie/") {
+            w.films.get(&id.parse().unwrap()).cloned().ok_or_else(|| anyhow::anyhow!("no such film"))
         } else {
             Ok(json!({}))
         };
@@ -169,6 +169,37 @@ async fn a_smaller_catalog_is_refused_unless_the_settings_changed() {
     // The same settings do not excuse the next loss.
     world.lock().unwrap().found = vec![1];
     assert!(night(&app, &world, Profile::Main).await.is_err());
+}
+
+#[tokio::test]
+async fn questions_to_tmdb_are_never_answered_from_an_old_cache() {
+    let server = MockServer::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, hosts| {
+        config.keys.tmdb = "long-token".into();
+        hosts.tmdb = format!("{}/3", server.uri());
+    });
+    let answer = |status: u16| {
+        let answer = ResponseTemplate::new(status).set_body_json(film("Frost", 5, "7"));
+        Mock::given(method("GET")).and(path("/3/movie/5")).and(header("authorization", "Bearer long-token")).respond_with(answer)
+    };
+    let tmdb = || Tmdb { patience: Duration::ZERO, ..Tmdb::live(&app) };
+    let first = answer(200).mount_as_scoped(&server).await;
+    assert_eq!(tmdb().title(Kind::Movie, 5).await.unwrap().unwrap().imdb, "tt5");
+    drop(first);
+    let down = answer(503).mount_as_scoped(&server).await;
+    let error = format!("{:#}", tmdb().title(Kind::Movie, 5).await.unwrap_err());
+    assert!(error.contains("503") && !error.contains("127.0.0.1") && !error.contains("long-token"), "{error}");
+    drop(down);
+    let busy = answer(429).up_to_n_times(1).mount_as_scoped(&server).await;
+    let _then = answer(200).with_priority(9).mount_as_scoped(&server).await;
+    assert!(tmdb().title(Kind::Movie, 5).await.unwrap().is_some());
+    drop((busy, _then));
+    // Not found is an answer: the title is gone.
+    assert!(tmdb().title(Kind::Movie, 6).await.unwrap().is_none());
+    // Thousands of answers a night have no place in the shared cache.
+    let rows: i64 = app.db.with(|c| c.query_row("SELECT count(*) FROM cache", [], |r| r.get(0))).unwrap();
+    assert_eq!(rows, 0);
 }
 
 #[tokio::test]

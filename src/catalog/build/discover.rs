@@ -146,6 +146,18 @@ const KEYWORDS: &[(&str, u32)] = &[
 const STATUS: &[(&str, u32)] =
     &[("returning series", 0), ("planned", 1), ("in production", 2), ("ended", 3), ("canceled", 4), ("cancelled", 4), ("pilot", 5)];
 
+/// Film series that a row names in `title_contains_any`.
+const FILM_SERIES: &[(&str, u32)] = &[
+    ("star wars", 10),
+    ("james bond", 645),
+    ("harry potter", 1241),
+    ("mission: impossible", 87359),
+    ("mission impossible", 87359),
+    ("jurassic park", 328),
+    ("fast & furious", 9485),
+    ("fast and the furious", 9485),
+];
+
 pub type Query = BTreeMap<String, String>;
 
 fn ids<'a>(table: &'a [(&str, u32)], names: &'a [String]) -> impl Iterator<Item = String> + 'a {
@@ -274,6 +286,7 @@ pub fn searches(filters: [&Filter; 3]) -> (Vec<String>, Vec<u32>) {
     }
     let mut seen = std::collections::HashSet::new();
     words.retain(|w| seen.insert(w.clone()));
+    series.extend(ids(FILM_SERIES, &words).filter_map(|id| id.parse::<u32>().ok()));
     (words, series)
 }
 
@@ -353,6 +366,8 @@ mod tests {
         assert_eq!([5, 25, 600].map(|limit| wanted(&none, &Row { limit, ..Default::default() })), [60, 75, 100]);
         let found = searches([&Filter::default(), &library.filter, &library.rows[2].filter]);
         assert_eq!(found, (vec!["jul".to_string(), "nisse".into()], vec![10, 645]));
+        let named = Filter { title_contains_any: vec!["Harry Potter".into()], ..Default::default() };
+        assert_eq!(searches([&named, &named, &named]), (vec!["harry potter".to_string()], vec![1241]));
     }
 
     /// A word TMDB has no number for would silently widen the question.

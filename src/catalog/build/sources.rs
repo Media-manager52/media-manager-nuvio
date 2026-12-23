@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use futures::future::BoxFuture;
+use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -36,6 +37,27 @@ pub struct Tmdb {
     asked: Mutex<HashMap<String, Vec<u32>>>,
 }
 
+/// The body as JSON. An error never holds the address: a key can be in it.
+async fn read(request: reqwest::RequestBuilder) -> Result<Value> {
+    const LIMIT: usize = 48 << 20;
+    let send = async {
+        let mut answer = request.send().await?.error_for_status()?;
+        let mut body = Vec::new();
+        while let Some(part) = answer.chunk().await? {
+            body.extend_from_slice(&part);
+            if body.len() > LIMIT {
+                break;
+            }
+        }
+        Ok(body)
+    };
+    let body = send.await.map_err(|e: reqwest::Error| e.without_url())?;
+    if body.len() > LIMIT {
+        bail!("the answer is too large");
+    }
+    Ok(serde_json::from_slice(&body)?)
+}
+
 fn path(kind: Kind) -> &'static str {
     if kind == Kind::Movie { "movie" } else { "tv" }
 }
@@ -49,15 +71,18 @@ impl Tmdb {
         Tmdb { fetch, gap, patience, next: Mutex::new(Instant::now()), lost: Default::default(), asked: Default::default() }
     }
 
+    /// Asks TMDB itself, not `meta::tmdb::get`: that one saves every answer for
+    /// months and hands out old ones when TMDB is down, without saying so.
+    /// Here an answer is tonight's or missing. Half of TMDB's pace is left for
+    /// people.
     pub fn live(app: &App) -> Tmdb {
         let app = app.clone();
         let fetch = move |path: String, query: Query| -> BoxFuture<'static, Result<Value>> {
-            let app = app.clone();
-            Box::pin(async move {
-                let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-                // Read once a night and kept in the snapshot: not worth caching.
-                crate::meta::tmdb::get(&app, &path, &query, 0).await
-            })
+            let request = app.http_no_redirect.get(format!("{}{path}", app.hosts.tmdb)).query(&query);
+            let key = app.config.keys.tmdb.trim();
+            // The old kind of key goes in the address, the long token does not.
+            let old = key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit());
+            Box::pin(read(if old { request.query(&[("api_key", key)]) } else { request.bearer_auth(key) }))
         };
         Tmdb::new(Box::new(fetch), Duration::from_millis(50), Duration::from_secs(2))
     }
@@ -85,11 +110,18 @@ impl Tmdb {
                     self.lost.store(0, Relaxed);
                     return Ok(Some(value));
                 }
-                Err(error) if error.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| s == 404) => {
-                    self.lost.store(0, Relaxed);
-                    return Ok(None);
+                Err(error) => {
+                    let status = error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status);
+                    if status == Some(StatusCode::NOT_FOUND) {
+                        self.lost.store(0, Relaxed);
+                        return Ok(None);
+                    }
+                    if status == Some(StatusCode::TOO_MANY_REQUESTS) {
+                        // Everything waits, not only this question.
+                        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now() + self.patience * 5;
+                    }
+                    last = error;
                 }
-                Err(error) => last = error,
             }
             tokio::time::sleep(self.patience * (attempt + 1)).await;
         }
@@ -171,27 +203,6 @@ impl<'a> MdbList<'a> {
         Ok(address)
     }
 
-    async fn read(&self, request: reqwest::RequestBuilder) -> Result<Value> {
-        const LIMIT: usize = 48 << 20;
-        let send = async {
-            let mut answer = request.send().await?.error_for_status()?;
-            let mut body = Vec::new();
-            while let Some(part) = answer.chunk().await? {
-                body.extend_from_slice(&part);
-                if body.len() > LIMIT {
-                    break;
-                }
-            }
-            Ok(body)
-        };
-        // The address holds the key.
-        let body = send.await.map_err(|e: reqwest::Error| e.without_url())?;
-        if body.len() > LIMIT {
-            bail!("the answer is too large");
-        }
-        Ok(serde_json::from_slice(&body)?)
-    }
-
     /// The TMDB ids of a list in its own order.
     pub async fn list(&mut self, kind: Kind, user: &str, slug: &str) -> Result<Vec<u32>> {
         if !self.api_lost {
@@ -207,7 +218,7 @@ impl<'a> MdbList<'a> {
             bail!("MDBList does not answer");
         }
         let address = self.address(false, &["lists", user, slug, "json"])?;
-        let answer = self.read(self.app.http_no_redirect.get(address)).await;
+        let answer = read(self.app.http_no_redirect.get(address)).await;
         match answer.and_then(|a| if let Value::Array(items) = a { Ok(items) } else { bail!("not a list") }) {
             Ok(items) => {
                 self.lost = 0;
@@ -226,7 +237,7 @@ impl<'a> MdbList<'a> {
             let mut address = self.address(true, &["lists", user, slug, "items"])?;
             let query = [("apikey", self.app.config.keys.mdblist.as_str()), ("limit", "1000"), ("offset", &(page * 1000).to_string())];
             address.query_pairs_mut().extend_pairs(query);
-            let mut answer = self.read(self.app.http_no_redirect.get(address)).await?;
+            let mut answer = read(self.app.http_no_redirect.get(address)).await?;
             let before = items.len();
             for part in ["movies", "shows"] {
                 if let Some(part) = answer[part].as_array_mut() {
@@ -253,7 +264,7 @@ impl<'a> MdbList<'a> {
                     tokio::time::sleep(self.patience).await;
                     let Ok(mut address) = self.address(true, &["imdb", kind]) else { return false };
                     address.query_pairs_mut().append_pair("apikey", key);
-                    answer = self.read(self.app.http_no_redirect.post(address).json(&body)).await;
+                    answer = read(self.app.http_no_redirect.post(address).json(&body)).await;
                     if answer.as_ref().is_ok_and(Value::is_array) {
                         break;
                     }
