@@ -117,7 +117,8 @@ for pair in state/art:art state-kids/art:art/kids; do
   find "$old/${pair%%:*}" -maxdepth 1 -type f \( -name '*.jpg' -o -name '*.png' -o -name art.json \) \
     -exec cp -t "$folder/files/${pair#*:}" {} + || echo "No pictures in ${pair%%:*}" >&2
 done
-for file in catalog/catalog-snapshot.json kids-catalog/catalog-snapshot-kids.json config/catalogs.json config/catalogs-kids.json availability.json; do
+for file in catalog/catalog-snapshot.json kids-catalog/catalog-snapshot-kids.json config/catalogs.json config/catalogs-kids.json availability.json \
+  state/ufc-artwork.json state/boxing-days.json; do
   if [ -f "$old/$file" ]; then cp "$old/$file" "$folder/files/"; else echo "No $file" >&2; fi
 done
 find "$folder/files" -type f | wc -l

@@ -79,11 +79,6 @@ async fn row_at(app: &App, row: &str, now: DateTime<Utc>) -> Option<Vec<Item>> {
     })
 }
 
-/// Is this the id of a sports event? The weekly shows have ordinary IMDb ids.
-pub fn owns(id: &str) -> bool {
-    matches!(id.split_once(':'), Some(("ufc" | "boxing" | "wwe" | "nxt" | "aew", _)))
-}
-
 /// One event, however it was found.
 pub struct Event {
     item: Item,

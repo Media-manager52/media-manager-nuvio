@@ -365,7 +365,6 @@ async fn every_row_has_backgrounds() {
 }
 
 #[tokio::test]
-#[ignore = "needs meta::tmdb, which is another part"]
 async fn wrestling_from_wikipedia_and_tmdb() {
     let server = MockServer::start().await;
     let wiki = ResponseTemplate::new(200).set_body_json(file("wrestling_wwe_wiki.json"));

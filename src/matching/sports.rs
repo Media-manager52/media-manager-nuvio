@@ -13,7 +13,12 @@ pub fn matches(target: &Target, title: &Title, names: &[&str], words: &[String],
     if target.kind == Kind::Series {
         return weekly_show(title, names, words);
     }
-    let day = target.id.split(':').find_map(|part| part.parse::<NaiveDate>().ok());
+    // `wwe:2026-05-23-2` is the second event that day. A fight has a number
+    // instead of a date (`boxing:3002`), and its day is in the title.
+    let day = target.id.split(':').find_map(|part| part.get(..10)?.parse::<NaiveDate>().ok());
+    let day = day.or_else(|| {
+        Some(DateTime::parse_from_rfc3339(title.aired_at.as_deref().filter(|_| target.is_event())?.trim()).ok()?.to_utc().date_naive())
+    });
     if target.id.starts_with("boxing:") {
         return Some(day.is_some_and(|day| boxing(day, names, words, facts)));
     }
