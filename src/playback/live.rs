@@ -486,6 +486,20 @@ pub fn stop_own(app: &App, person_id: &str, key: &str) -> bool {
     end(app, key, Some(person_id))
 }
 
+/// Ends everything a person plays, because their address was closed. Nothing
+/// is refused afterwards: with a new address they may go on at once.
+pub fn close(app: &App, person_id: &str) {
+    let now = app.playback.live.now();
+    let ended: Vec<Session> = {
+        let mut inner = app.playback.live.lock();
+        inner.sessions.extract_if(|_, session| session.row.person_id == person_id).map(|(_, session)| session).collect()
+    };
+    for mut session in ended {
+        session.stop.cancel();
+        save(app, session.row_after(now, 0));
+    }
+}
+
 fn end(app: &App, key: &str, owner: Option<&str>) -> bool {
     let now = app.playback.live.now();
     let mut session = {

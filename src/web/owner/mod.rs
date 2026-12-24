@@ -16,8 +16,8 @@ use std::{
 use anyhow::{Context, Result};
 use axum::{
     Extension, Router,
-    body::Bytes,
-    extract::{ConnectInfo, DefaultBodyLimit, State},
+    body::Body,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
     routing::any,
@@ -60,12 +60,7 @@ struct Session {
 /// Everything below `/admin`, behind the admin password.
 pub fn routes() -> Router<App> {
     let door = Arc::new(Door { started: now(), wrong: Mutex::default() });
-    Router::new()
-        .route("/admin", any(admin))
-        .route("/admin/", any(admin))
-        .route("/admin/{*rest}", any(admin))
-        .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(Extension(door))
+    Router::new().route("/admin", any(admin)).route("/admin/", any(admin)).route("/admin/{*rest}", any(admin)).layer(Extension(door))
 }
 
 async fn admin(
@@ -75,12 +70,13 @@ async fn admin(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let app = app.current();
-    if crate::setup::enabled() && !crate::setup::authorized(&headers) {
+    if crate::setup::enabled() && (on_public_address(&app, &headers) || !crate::setup::authorized(&headers)) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let Some(body) = super::form(body, 16 * 1024).await else { return StatusCode::PAYLOAD_TOO_LARGE.into_response() };
     let path: Vec<&str> = uri.path().split('/').skip(2).filter(|p| !p.is_empty()).collect();
     let read = |text: &[u8]| url::form_urlencoded::parse(text).into_owned().collect::<Form>();
     let mut answer = match method {
@@ -132,6 +128,16 @@ fn plain(error: &anyhow::Error) -> String {
 }
 
 // ---- the door ----
+
+/// Cosmos gives its key along only on the private address, but the TVs' public
+/// address reaches the same port. There the key must open nothing.
+fn on_public_address(app: &App, headers: &HeaderMap) -> bool {
+    let host = |address: &str| url::Url::parse(address).ok()?.host_str().map(String::from);
+    let public = host(&app.config.public_url);
+    let asked = ["host", "x-forwarded-host"].into_iter().flat_map(|name| headers.get_all(name));
+    let mut asked = asked.filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(','));
+    asked.any(|name| host(&format!("http://{}", name.trim())) == public)
+}
 
 /// Browsers say where a form was sent from; a write without that is refused.
 fn same_origin(app: &App, headers: &HeaderMap) -> bool {
@@ -327,8 +333,20 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["forbindelser", what @ ..] => return connect(app, door, what, form).await,
         ["personer"] => (add(app, form).map(|p| format!("/admin/personer/{}?ok=oprettet", p.id)), &["personer"]),
         ["personer", id] => (save(app, id, form).map(|()| format!("/admin/personer/{id}?ok=gemt")), path),
-        ["personer", id, "ny-adresse"] => (people::new_token(app, id).map(|_| format!("/admin/personer/{id}?ok=adresse")), &path[..2]),
-        ["personer", id, "fjern"] => (people::remove(app, id).map(|()| "/admin/personer?ok=fjernet".into()), &path[..2]),
+        ["personer", id, "ny-adresse"] => (
+            people::new_token(app, id).map(|_| {
+                live::close(app, id);
+                format!("/admin/personer/{id}?ok=adresse")
+            }),
+            &path[..2],
+        ),
+        ["personer", id, "fjern"] => (
+            people::remove(app, id).map(|()| {
+                live::close(app, id);
+                "/admin/personer?ok=fjernet".into()
+            }),
+            &path[..2],
+        ),
         _ => return missing(),
     };
     match done {

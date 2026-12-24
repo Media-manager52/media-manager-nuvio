@@ -26,8 +26,14 @@ pub fn client_address(headers: &HeaderMap, peer: SocketAddr) -> String {
         std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
         std::net::IpAddr::V6(ip) => ip.is_loopback(),
     };
-    let named =
-        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string());
+    // A proxy adds itself last, on the visitor's own line or on a new one.
+    let named = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .map(|v| v.trim().to_string());
     named.filter(|_| private).unwrap_or_else(|| peer.to_string())
 }
 
@@ -120,7 +126,14 @@ async fn person_page(
         ["art", file] => catalog::collections::art(&app, file).await,
         ["besked"] if !setup::ready(&app) => playback::message::answer(&app, setup::NOT_READY, &headers).await,
         ["besked"] => playback::message::answer(&app, &playback::live::message(&app, &viewer), &headers).await,
-        ["usenet", id] => playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await,
+        ["usenet", id] => {
+            let answer = playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await;
+            // Getting it ready can take minutes; the address may be closed by now.
+            if people::by_token(&app, &token).is_none() {
+                return not_found();
+            }
+            answer
+        }
         _ => not_found(),
     };
     let set = answer.headers_mut();

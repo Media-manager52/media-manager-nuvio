@@ -6,13 +6,12 @@ use std::{
     collections::{HashMap, HashSet},
     net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use anyhow::{Context, Result};
 use axum::{
     Extension, Router,
-    body::{Body, to_bytes},
+    body::Body,
     extract::{ConnectInfo, Path, State},
     http::{HeaderMap, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
@@ -155,7 +154,7 @@ async fn handle(
     let now = db::now();
     let mut said = None;
     if post {
-        let Ok(Ok(body)) = tokio::time::timeout(Duration::from_secs(10), to_bytes(body, 4096)).await else {
+        let Some(body) = super::form(body, 4096).await else {
             return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         };
         said = Some(if limits.allow(&viewer.person.id, now) {
@@ -279,14 +278,14 @@ fn own_list(app: &App, person: &Person) -> Vec<Item> {
 fn change_list(app: &App, person: &Person, form: &HashMap<String, String>, add: bool) -> Note {
     let text = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
     let (id, kind) = (text("id"), if text("kind") == "series" { Kind::Series } else { Kind::Movie });
-    let list = personal::watchlist(app, &person.id);
     let item = if add {
-        if list.len() >= LIST_MAX {
+        if personal::watchlist(app, &person.id).len() >= LIST_MAX {
             return note(StatusCode::CONFLICT, "Listen er fuld. Fjern noget først.");
         }
         data::lookup(app, person.profile, kind, id).filter(|item| fits(app, person.profile, item))
     } else {
-        list.into_iter().find(|item| item.id == id)
+        // Without the titles an `uden-unge` address does not show.
+        own_list(app, person).into_iter().find(|item| item.id == id)
     };
     let Some(item) = item else {
         return note(StatusCode::NOT_FOUND, if add { "Den titel kan ikke gemmes her." } else { "Titlen står ikke på din liste." });
