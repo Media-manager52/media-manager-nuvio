@@ -426,6 +426,12 @@ fn only_an_equal_copy_replaces_a_choice() {
             &|c| c.candidate.facts.audio = words(&["nb"]),
             true,
         ),
+        (
+            "a file in English for a perhaps Danish one",
+            &|c| c.candidate.facts.nordic_audio = true,
+            &|c| measured(c, Measured { width: 1920, audio: words(&["en"]), subtitles: words(&["da"]), ..Default::default() }),
+            false,
+        ),
         ("the whole series", &nothing, &|c| c.candidate.facts.complete_series = true, false),
         ("one season", &nothing, &|c| c.candidate.facts.seasons = vec![1], true),
         (

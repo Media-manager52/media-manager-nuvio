@@ -232,6 +232,12 @@ async fn the_first_replacement_is_kept_when_two_requests_meet() {
     // It turned out not to play either.
     assert!(replace(Some("b"), &c) && !replace(Some("b"), &a));
     assert_eq!(now().unwrap().0, "c");
+    // Neither one that is forgotten nor one an earlier version wrote is in the way.
+    for old in [&br#"["gone",[]]"#[..], b"5f0c-not-json"] {
+        home.app.db.with(|db| db.execute("UPDATE cache SET value=?1 WHERE key='play:a'", [old])).unwrap();
+        assert!(now().is_none() && replace(None, &b));
+        assert_eq!(now().unwrap().0, "b");
+    }
 }
 
 #[tokio::test]

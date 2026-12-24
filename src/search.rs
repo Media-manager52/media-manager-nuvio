@@ -222,7 +222,13 @@ pub fn finish_later(app: &App, target: &Target, title: &Title) {
 pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -> Result<Found> {
     let sport = merge::is_sport(target, title);
     let asked = |i: &&Indexer| !i.disabled && !(sport && (i.no_sport || i.kind == "oldboys"));
-    let indexers: Vec<Indexer> = app.config.indexers.iter().filter(asked).cloned().collect();
+    let mut indexers: Vec<Indexer> = app.config.indexers.iter().filter(asked).cloned().collect();
+    if background {
+        let small: HashSet<String> = indexers::budget::usage(app).into_iter().filter(|u| u.people_only).map(|u| u.indexer).collect();
+        if indexers.iter().any(|i| !small.contains(&i.name)) {
+            indexers.retain(|i| !small.contains(&i.name));
+        }
+    }
     if indexers.is_empty() {
         bail!("no indexer is set up for this title");
     }

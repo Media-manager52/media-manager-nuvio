@@ -69,6 +69,15 @@ pub fn quality(candidate: &Candidate) -> String {
     facts::picture(candidate).shown().into()
 }
 
+/// Danish speech, as the card says it: 2 yes, 1 maybe, 0 nothing points to it.
+pub fn danish_speech(title: &Title, candidate: &Candidate) -> u8 {
+    match facts::speech(title, candidate) {
+        facts::Speech::Claimed | facts::Speech::Measured => 2,
+        facts::Speech::Maybe => 1,
+        _ => 0,
+    }
+}
+
 /// A copy that is only right when nothing else is there: a foreign dub, a 3D
 /// copy, or Dolby Vision this person's TV may show in purple and green. It must
 /// never take over by itself for a copy that is not.

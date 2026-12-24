@@ -188,10 +188,10 @@ fn title_key(target: &Target) -> String {
 }
 
 async fn first_that_works(app: &App, order: &[Choice], background: bool) {
-    let started = Instant::now();
-    for (n, choice) in order.iter().enumerate() {
+    for choice in order {
         let title = choice.target.stremio_id();
-        if n > 0 && memory(app, |m| m.pressed.get(&title_key(&choice.target)).is_some_and(|at| *at >= started)) {
+        // Also when that was before this began: the full list can be ready after.
+        if memory(app, |m| m.pressed.get(&title_key(&choice.target)).is_some_and(|at| at.elapsed() < WAIT)) {
             return;
         }
         match prepare_and_measure(app, choice, background).await {

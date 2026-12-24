@@ -127,7 +127,7 @@ fn in_use<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> impl Iterator<Item
 /// A search asks every indexer, so one used share of searches ends the night.
 /// Used downloads end it when no indexer has any left.
 pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
-    if let Some((i, _)) = in_use(indexers, usage).find(|(_, u)| u.searches_kept) {
+    if let Some((i, _)) = in_use(indexers, usage).find(|(_, u)| u.searches_kept && !u.people_only) {
         return Some(format!("Resten af dagens søgninger hos {} er gemt til seerne", i.name));
     }
     let active = indexers.iter().filter(|i| !i.disabled).count();
@@ -139,9 +139,9 @@ pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
 /// for a while, because the answers would miss its uploads. One that is away
 /// for longer, or fails again and again, is not waited for.
 pub fn may_search_ahead(indexers: &[Indexer], usage: &[Usage], now: i64) -> bool {
-    let away = |u: &Usage| u.cooling_down_until.map_or(0, |until| (until - now).max(0));
+    let away = |u: &Usage| u.no_searches_until.map_or(0, |until| (until - now).max(0));
     let mut any = false;
-    for (_, u) in in_use(indexers, usage) {
+    for (_, u) in in_use(indexers, usage).filter(|(_, u)| !u.people_only) {
         if u.searches_ahead_kept || !u.failing && (1..=HOUR).contains(&away(u)) {
             return false;
         }
@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn when_to_search_ahead() {
         let indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
-        let usage = |name: &str, until: Option<i64>| Usage { indexer: name.into(), cooling_down_until: until, ..Default::default() };
+        let usage = |name: &str, until: Option<i64>| Usage { indexer: name.into(), no_searches_until: until, ..Default::default() };
         for (a, b, want) in [
             (None, None, true),
             (None, Some(50), false),
@@ -295,6 +295,8 @@ mod tests {
         }
         assert!(!may_search_ahead(&indexers, &[usage("A", None), Usage { searches_ahead_kept: true, ..usage("B", None) }], 0));
         assert!(!may_search_ahead(&[], &[], 0));
+        let small = Usage { searches_ahead_kept: true, people_only: true, ..usage("B", Some(50)) };
+        assert!(may_search_ahead(&indexers, &[usage("A", None), small], 0), "a free account does not stop the rest");
         let failing = Usage { failing: true, ..usage("B", Some(50)) };
         assert!(may_search_ahead(&indexers, &[usage("A", None), failing], 0), "one broken key does not stop the rest");
     }

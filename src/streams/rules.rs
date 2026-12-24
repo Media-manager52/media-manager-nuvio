@@ -112,7 +112,7 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
     chosen.target == other.target
         && a.id != b.id
         && fits
-        && (!danish_speech(a) || danish_speech(b))
+        && cards::danish_speech(&other.title, b) >= cards::danish_speech(&chosen.title, a)
         && danish_subtitles(b) >= danish_subtitles(a)
         && (needs_dolby_vision(a) || !needs_dolby_vision(b))
         && (last_resort(a) || !last_resort(b))

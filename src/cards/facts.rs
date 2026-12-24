@@ -181,7 +181,7 @@ fn has_danish(languages: &[String]) -> bool {
     languages.iter().any(|l| language(l) == "dansk")
 }
 
-fn speech(title: &Title, c: &Candidate) -> Speech {
+pub fn speech(title: &Title, c: &Candidate) -> Speech {
     let (reported, named) = (&c.release.audio, &c.facts.audio);
     if let Some(m) = tracks(c) {
         return match m.unnamed_audio || m.audio.iter().all(|l| language(l).is_empty()) {

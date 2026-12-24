@@ -34,7 +34,7 @@ const ROUND: usize = 60;
 const LONGEST: Duration = Duration::from_secs(300);
 /// Nothing to do, or an indexer that is pausing or has done enough today.
 const PAUSE: Duration = Duration::from_secs(2 * 60);
-/// A title that gave no answer is left alone this long.
+/// A title that gave no good answer is left alone this long.
 const TRY_AGAIN: i64 = 20 * 3600;
 
 /// Somebody who looks at the rows soon opens a list, and then no indexer may be
@@ -63,11 +63,16 @@ pub async fn searches_forever(newest: App) {
         tried.retain(|_, at| *at > now() - TRY_AGAIN);
         let titles = if may_search(&app) { titles(&app, &tried).await } else { Vec::new() };
         // On its own task: a crash must not end the loop.
-        let answers = tokio::spawn(round(app, titles)).await.unwrap_or_default();
-        if answers.is_empty() {
+        let asked = tokio::spawn(round(app.clone(), titles)).await.unwrap_or_default();
+        let nothing_new = asked.is_empty();
+        // Also one with an answer that did not become fresh, as when an indexer
+        // was away: else it is asked for again at once, for ever.
+        let fresh = fresh(&app).await;
+        let stale: Vec<Target> = asked.into_iter().filter(|target| !fresh.contains(&key(target))).collect();
+        tried.extend(stale.into_iter().map(|target| (target, now())));
+        if nothing_new {
             sleep(PAUSE).await;
         }
-        tried.extend(answers.into_iter().filter(|(_, found)| !found).map(|(target, _)| (target, now())));
     }
 }
 
@@ -75,12 +80,17 @@ fn may_search(app: &App) -> bool {
     plan::may_search_ahead(&app.config.indexers, &budget::usage(app), now())
 }
 
+async fn fresh(app: &App) -> HashSet<(String, String)> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || search::fresh_answers(&app)).await.unwrap_or_default()
+}
+
 fn key(target: &Target) -> (String, String) {
     (target.kind.as_str().into(), target.stremio_id())
 }
 
-/// The titles that were asked for, and whether something was found.
-async fn round(app: App, titles: Vec<Target>) -> Vec<(Target, bool)> {
+/// The titles that were asked for.
+async fn round(app: App, titles: Vec<Target>) -> Vec<Target> {
     let (mut running, mut answers) = (JoinSet::new(), Vec::new());
     for target in titles {
         let night = app.nightly.running.try_lock().is_err();
@@ -103,19 +113,23 @@ async fn round(app: App, titles: Vec<Target>) -> Vec<(Target, bool)> {
     if !answers.is_empty() {
         tracing::info!(titles = answers.len(), found = answers.iter().filter(|(_, found)| *found).count(), "searched ahead");
     }
-    answers
+    answers.into_iter().map(|(target, _)| target).collect()
 }
 
 /// The next titles without a fresh answer, the likeliest first.
 async fn titles(app: &App, tried: &HashMap<Target, i64>) -> Vec<Target> {
     let month = Utc::now().with_timezone(&Copenhagen).month();
     let mut parts = vec![personal::likely_tonight(app).await];
-    let catalogs = super::catalogs(app).0;
-    let mut rows: Vec<_> = catalogs.iter().map(|(p, rows)| plan::to_search(rows, &data::current(app, *p), month).into_iter()).collect();
+    let worker = app.clone();
+    let rows = tokio::task::spawn_blocking(move || {
+        let catalogs = super::catalogs(&worker).0;
+        catalogs.iter().map(|(p, rows)| plan::to_search(rows, &data::current(&worker, *p), month).into_iter()).collect::<Vec<_>>()
+    });
+    let mut rows = rows.await.unwrap_or_default();
     for _ in 0..plan::SEARCH_PARTS {
         parts.extend(rows.iter_mut().filter_map(Iterator::next));
     }
-    let (fresh, mut seen) = (search::fresh_answers(app), HashSet::new());
+    let (fresh, mut seen) = (fresh(app).await, HashSet::new());
     let wanted = |target: &Target| !tried.contains_key(target) && !fresh.contains(&key(target)) && seen.insert(target.clone());
     parts.into_iter().flatten().filter(wanted).take(ROUND).collect()
 }

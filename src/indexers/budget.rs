@@ -28,9 +28,12 @@ const BACKGROUND_WAIT: Duration = Duration::from_secs(300);
 const LONGEST_BACK_OFF: i64 = 1800;
 /// Kept free of a day's searches. A household needs no more than this, however
 /// much the indexer allows.
-const SEARCHES_FOR_PEOPLE: u32 = 1000;
+const SEARCHES_FOR_PEOPLE: u64 = 1000;
 /// Kept free by searching ahead, on top of that.
 const SEARCHES_FOR_THE_NIGHT: u32 = 500;
+/// An indexer that allows fewer searches a day is asked for people only, when
+/// there are larger ones: else a free account ends the night's work for all.
+const SMALL: u32 = 500;
 
 #[derive(Default)]
 pub struct State {
@@ -232,7 +235,7 @@ fn used_up(use_: Use, own_limit: u32, used: u32, since: u32, stated: Option<Stat
         limit = match (use_, limit) {
             (Use::Search, 0) => 600,
             (Use::Grab, 0) => 75,
-            (Use::Search, n) => n - (n / 5 * 2).min(SEARCHES_FOR_PEOPLE),
+            (Use::Search, n) => n - (u64::from(n) * 2 / 5).min(SEARCHES_FOR_PEOPLE) as u32,
             (Use::Grab, n) => (u64::from(n) * 3 / 4).max(1) as u32,
         };
         if for_ == For::Ahead {
@@ -349,6 +352,10 @@ pub struct Usage {
     pub searches_today: u32,
     pub grabs_today: u32,
     pub cooling_down_until: Option<i64>,
+    /// The same for searches alone.
+    pub no_searches_until: Option<i64>,
+    /// Too small for work in the background.
+    pub people_only: bool,
     /// Nothing can be fetched from it now, also for a person.
     pub no_grabs: bool,
     /// What is left today is for people, not for the night's work.
@@ -368,10 +375,13 @@ pub fn usage(app: &App) -> Vec<Usage> {
         })
     };
     let active = app.config.indexers.iter().filter(|i| !i.disabled);
-    active
+    let mut all: Vec<Usage> = active
         .map(|indexer| {
             let saved = saved(app, indexer);
-            let until = saved.until.max(saved.searches_until).max(saved.grabs_until);
+            let searches_until = saved.until.max(saved.searches_until);
+            let until = searches_until.max(saved.grabs_until);
+            let stated = saved.searches.filter(|s| now - s.at < DAY).map(|s| s.max);
+            let allowed = [indexer.searches_per_day, stated.unwrap_or(0)].into_iter().filter(|n| *n > 0).min();
             let (grabs, since) = count(indexer, Use::Grab, saved.grabs);
             let (searches, searches_since) = count(indexer, Use::Search, saved.searches);
             let no_searches = |for_| used_up(Use::Search, indexer.searches_per_day, searches, searches_since, saved.searches, for_, now);
@@ -381,15 +391,21 @@ pub fn usage(app: &App) -> Vec<Usage> {
                 searches_today: searches,
                 grabs_today: grabs,
                 cooling_down_until: (until > now).then_some(until),
+                no_searches_until: (searches_until > now).then_some(searches_until),
+                people_only: allowed.is_some_and(|n| n < SMALL),
                 // A short pause is over before anybody has chosen.
                 no_grabs: saved.grabs_until > now || saved.until > now + 60 || no_grabs(For::People),
-                searches_kept: no_searches(For::Night),
+                searches_kept: saved.searches_until > now || no_searches(For::Night),
                 failing: saved.failures >= 3,
                 searches_ahead_kept: no_searches(For::Ahead),
                 grabs_kept: saved.grabs_until > now || no_grabs(For::Night),
             }
         })
-        .collect()
+        .collect();
+    if all.iter().all(|u| u.people_only) {
+        all.iter_mut().for_each(|u| u.people_only = false);
+    }
+    all
 }
 
 #[cfg(test)]

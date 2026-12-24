@@ -28,8 +28,10 @@ pub(super) mod send;
 
 /// AltMount gets this long; the work goes on when the person gives up first.
 const PREPARE_LIMIT: Duration = Duration::from_secs(130);
-/// Uploads tried for one card, and when no further one is begun.
+/// Uploads fetched for one press on a card and in all, as players ask again by
+/// themselves, and when no further one is begun.
 const MOST_FETCHED: usize = 5;
+const MOST_TRIED: usize = 10;
 const MOST_ROUNDS: usize = 12;
 const TRY_FOR: Duration = Duration::from_secs(60);
 /// A replacement stays with its card for as long as the card can play.
@@ -239,7 +241,7 @@ pub(crate) fn unplayable(app: &App, choice: &Choice) -> bool {
 /// of another file are no use there.
 async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> Result<(Choice, Video), Trouble> {
     let (started, mut fetched) = (Instant::now(), 1);
-    let mut first = None;
+    let (mut first, mut broken) = (None, Vec::new());
     // Every round has one more upload behind it; the limit is for the unforeseen.
     for _ in 0..MOST_ROUNDS {
         let before = replacement(app, choice);
@@ -252,12 +254,13 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
         };
         let mut tried = before.as_ref().map(|r| r.tried.clone()).unwrap_or_default();
         tried.extend([upload(choice), upload(&playing)]);
-        let may_fetch = trouble.upload && fetched < MOST_FETCHED && started.elapsed() < TRY_FOR;
+        let may_fetch = trouble.upload && fetched < MOST_FETCHED && tried.len() < MOST_TRIED && started.elapsed() < TRY_FOR;
         let possible = |other: &Choice| {
             !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != playing.candidate.release.indexer
         };
-        let others = others(app, viewer, choice, &tried, may_fetch, possible).await;
-        let (ready, next) = in_order(&playing, others);
+        let mut others = others(app, viewer, choice, &tried, may_fetch, possible).await;
+        others.retain(|other| !broken.contains(&upload(other)));
+        let (ready, _) = in_order(&playing, others.clone());
         let mut found = None;
         for other in ready {
             let path = other.candidate.ready.as_deref().unwrap_or_default();
@@ -267,7 +270,10 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
                     break;
                 }
                 Err(ReadError::Hangs) => return Err(ReadError::Hangs.into()),
-                Err(ReadError::Broken) => _ = unreadable(app, &other, ReadError::Broken),
+                Err(ReadError::Broken) => {
+                    broken.push(upload(&other));
+                    unreadable(app, &other, ReadError::Broken);
+                }
                 Err(ReadError::Missing) => {}
             }
         }
@@ -283,7 +289,8 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
             measure_later(app, &other, other.candidate.ready.as_deref().unwrap_or_default());
             return Ok((other, video));
         }
-        let Some(next) = next.filter(|_| may_fetch) else { return Err(trouble) };
+        others.retain(|other| !broken.contains(&upload(other)));
+        let Some(next) = in_order(&playing, others).1.filter(|_| may_fetch) else { return Err(trouble) };
         if replace(app, choice, now_playing.as_deref(), &next, tried) {
             fetched += 1;
             tracing::info!(upload = %choice.candidate.release.name, instead = %next.candidate.release.name, "trying another upload instead");
@@ -363,7 +370,8 @@ fn replacement(app: &App, choice: &Choice) -> Option<Replacement> {
 
 /// Saved before the work starts, so seeks, retries and a restart in the middle
 /// of the film use the same file. False when another request has changed it
-/// since `before` played; then that one counts.
+/// since `before` played; then that one counts, unless it cannot be read or is
+/// no longer known.
 fn replace(app: &App, choice: &Choice, before: Option<&str>, other: &Choice, mut tried: Vec<String>) -> bool {
     tried.sort();
     tried.dedup();
@@ -371,7 +379,9 @@ fn replace(app: &App, choice: &Choice, before: Option<&str>, other: &Choice, mut
     let row = params![format!("play:{}", choice.candidate.id), value, now() + KEEP_REPLACEMENT, now(), before];
     let saved = app.db.with(|db| {
         let sql = "INSERT INTO cache VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value, \
-                   expires_at=excluded.expires_at WHERE expires_at<=?4 OR CAST(value AS TEXT)->>0=?5";
+                   expires_at=excluded.expires_at WHERE expires_at<=?4 \
+                   OR CASE WHEN json_valid(CAST(value AS TEXT)) THEN CAST(value AS TEXT)->>0=?5 \
+                   OR NOT EXISTS(SELECT 1 FROM choices WHERE id=CAST(value AS TEXT)->>0) ELSE 1 END";
         db.execute(sql, row)
     });
     saved.inspect_err(|error| tracing::warn!("a replacement could not be saved: {error:#}")).is_ok_and(|changed| changed == 1)

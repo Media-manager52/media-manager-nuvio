@@ -68,8 +68,10 @@ pub fn choice(app: &App, id: &str) -> Option<Choice> {
 pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
     let mut later = choices::after(app, choice);
     // One may have been measured since the list was shown.
-    for other in &mut later {
-        measure::apply(app, &choice.target, std::slice::from_mut(&mut other.candidate));
+    let mut candidates: Vec<Candidate> = later.iter().map(|c| c.candidate.clone()).collect();
+    measure::apply(app, &choice.target, &mut candidates);
+    for (other, candidate) in later.iter_mut().zip(candidates) {
+        other.candidate = candidate;
     }
     later.retain(|c| rules::may_replace(choice, c));
     if !later.is_empty() {
@@ -164,13 +166,19 @@ async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate],
         Some((title, combine(&worker, &wanted, files, candidates), whole))
     });
     if let Ok(Some((title, candidates, whole))) = saved.await
-        && (!children || rules::good_for_children(&candidates))
+        && (!needs_danish(viewer, whole) || rules::good_for_children(&candidates))
     {
         // A search whose answers are all in memory is there in a moment.
         return Some(Early { title: Some(title), candidates, whole, at: Instant::now() + IN_MEMORY });
     }
     let (candidates, delay) = rules::early_answer(children, local)?;
     Some(Early { title: None, candidates, whole: false, at: started + delay })
+}
+
+/// Must an early list have Danish speech in it? For a child always. For an adult
+/// who asked for it, an answer from every indexer is good enough without.
+fn needs_danish(viewer: &Viewer, whole: bool) -> bool {
+    viewer.person.profile.children() || !whole && viewer.person.language == "danish_audio"
 }
 
 async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, early: Early) -> Option<List> {
@@ -188,7 +196,7 @@ async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search
     };
     // The upload with Danish speech can be one this TV does not show.
     let shown: Vec<Candidate> = list.choices[..list.shown].iter().map(|c| c.candidate.clone()).collect();
-    if known && viewer.person.profile.children() && !rules::good_for_children(&shown) {
+    if known && needs_danish(viewer, early.whole) && !rules::good_for_children(&shown) {
         return None;
     }
     // The full list may have been saved this moment; it knows the order better.
