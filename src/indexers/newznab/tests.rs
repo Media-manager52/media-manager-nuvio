@@ -287,3 +287,30 @@ fn download_addresses() {
         assert_eq!(download_address(&indexer(site), &release).unwrap().as_str(), want, "{site} {link}");
     }
 }
+
+#[tokio::test]
+async fn a_cut_connection_is_tried_once_more() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let one = indexer(&format!("http://{}/api", listener.local_addr().unwrap()));
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |c, _| c.indexers.push(one.clone()));
+    // Cut, answered, and then only cut.
+    let server = tokio::spawn(async move {
+        for n in 0..4 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 4096]).await;
+            if n == 1 {
+                let answer = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{NZB}", NZB.len());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        }
+    });
+    let release = Release { guid: "id1".into(), ..Default::default() };
+    assert!(download(&app, &one, &release, false).await.is_ok());
+    assert!(budget::usage(&app)[0].cooling_down_until.is_none());
+    assert_eq!(budget::usage(&app)[0].grabs_today, 2, "both count");
+    let error = download(&app, &one, &release, false).await.unwrap_err();
+    assert!(error.is::<Unavailable>() && budget::usage(&app)[0].cooling_down_until.is_some());
+    server.await.unwrap();
+}

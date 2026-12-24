@@ -37,16 +37,24 @@ struct Answer {
 }
 
 pub async fn get(app: &App, indexer: &Indexer, url: Url, use_: Use, background: bool) -> Result<Vec<u8>> {
-    let _permit = budget::permit(app, indexer, use_, background).await?;
     let (limit, seconds) = if use_ == Use::Search { (16 << 20, 20) } else { (128 << 20, 45) };
-    let work = follow(app, indexer, url, use_ == Use::Grab, limit);
-    let answer = match tokio::time::timeout(Duration::from_secs(seconds), work).await {
-        Ok(Ok(answer)) => answer,
-        failed => {
-            budget::back_off(app, indexer);
-            let why = failed.map_or_else(|_| "did not answer in time".into(), |r| r.err().map_or_else(String::new, |e| format!("{e:#}")));
-            return Err(Unavailable::new(indexer, format!("failed: {why}")).into());
-        }
+    let mut again = true;
+    let (answer, _permit) = loop {
+        let permit = budget::permit(app, indexer, use_, background).await?;
+        let work = follow(app, indexer, url.clone(), use_ == Use::Grab, limit);
+        let why = match tokio::time::timeout(Duration::from_secs(seconds), work).await {
+            Ok(Ok(answer)) => break (answer, permit),
+            // Many indexers share one front service. When it closes its open
+            // connections, all of them fail at once and answer the next moment.
+            Ok(Err(error)) if again && cut_off(&error) => {
+                again = false;
+                continue;
+            }
+            Ok(Err(error)) => format!("{error:#}"),
+            Err(_) => "did not answer in time".into(),
+        };
+        budget::back_off(app, indexer);
+        return Err(Unavailable::new(indexer, format!("failed: {why}")).into());
     };
     if answer.status.is_success() {
         return Ok(answer.body);
@@ -67,6 +75,11 @@ pub async fn get(app: &App, indexer: &Indexer, url: Url, use_: Use, background: 
         budget::back_off(app, indexer);
     }
     Err(Unavailable::new(indexer, format!("answered HTTP {status}")).into())
+}
+
+/// The connection was closed before any answer came.
+fn cut_off(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_request() && !e.is_timeout())
 }
 
 /// What a Newznab `<error code>` means. The description is left out: some
