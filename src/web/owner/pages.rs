@@ -5,7 +5,7 @@ use std::fmt::{self, Display, Write};
 use chrono::{DateTime, Datelike, Days, TimeZone, Utc};
 use chrono_tz::{Europe::Copenhagen, Tz};
 
-use super::health::{Check, Facts, Indexer, Job, Level};
+use super::health::{Check, Facts, Job, Level};
 use crate::{
     model::{Person, Profile, Target},
     playback::{history::Watched, live::Playing},
@@ -13,12 +13,16 @@ use crate::{
 };
 
 const STYLE: &str = include_str!("../../../assets/owner.css");
-/// Copy buttons. Without a clipboard (plain http) the address is selected instead.
+/// Copy buttons. Without a clipboard (plain http) the address is selected
+/// instead. A test takes a while, so its button says that it is working.
 const SCRIPT: &str = "document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;\
 const i=document.getElementById(b.dataset.copy);i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Kopieret'}\
-catch{b.textContent=document.execCommand('copy')?'Kopieret':'Markeret: kopiér selv'}})";
+catch{b.textContent=document.execCommand('copy')?'Kopieret':'Markeret: kopiér selv'}});\
+document.addEventListener('submit',e=>{const t=e.target.dataset.busy,b=e.target.querySelector('button');if(!t)return;\
+if(b.dataset.on)return e.preventDefault();b.dataset.on=1;b.textContent=t});\
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()})";
 const TABS: [(&str, &str); 5] =
-    [("", "Oversigt"), ("personer", "Personer"), ("historik", "Historik"), ("indexere", "Indexere"), ("drift", "Drift")];
+    [("", "Oversigt"), ("personer", "Personer"), ("historik", "Historik"), ("forbindelser", "Forbindelser"), ("drift", "Drift")];
 
 pub struct Esc<'a>(&'a str);
 
@@ -118,6 +122,16 @@ pub fn done(code: &str) -> &'static str {
         "slut" => "Den afspilning var allerede slut.",
         "vist" => "Udgaven er ikke længere skjult for den titel.",
         "meldt" => "Meldingen er fjernet.",
+        "usenet" => "Gemt. Serveren svarer, og dit login virker.",
+        "usenet-uproevet" => "Gemt. Den gemte adgangskode er ikke prøvet igen.",
+        "usenet-fjernet" => "Serveren er fjernet.",
+        "indexer" => "Gemt. Indexeren svarer, og nøglen virker.",
+        "indexer-slukket" => "Gemt. Indexeren er slået fra og bliver ikke spurgt.",
+        "indexer-fjernet" => "Indexeren er fjernet.",
+        "oldboys" => "Gemt. OldBoys svarer, og dit token virker. PID bliver først prøvet, når noget hentes.",
+        "tmdb" => "Gemt. TMDB svarer, og nøglen virker. Rækkerne i Nuvio bliver bygget i baggrunden.",
+        "noegle" => "Gemt. Nøglen virker.",
+        "noegle-fjernet" => "Nøglen er fjernet.",
         "job" => "Sat i kø. Jobbet starter, når der ikke kører et andet.",
         _ => "",
     }
@@ -128,7 +142,7 @@ fn section(title: &str, content: &str) -> String {
 }
 
 /// Opens on the first press and does it on the second.
-fn ask(button: &str, question: &str, yes: &str, action: &str, fields: &str) -> String {
+pub fn ask(button: &str, question: &str, yes: &str, action: &str, fields: &str) -> String {
     format!(
         "<details class=\"ask\"><summary class=\"btn quiet\">{button}</summary><form method=\"post\" action=\"{}\"><p>{}</p>{fields}\
          <button class=\"btn danger\">{yes}</button></form></details>",
@@ -137,7 +151,7 @@ fn ask(button: &str, question: &str, yes: &str, action: &str, fields: &str) -> S
     )
 }
 
-fn select(label: &str, name: &str, options: &[(&str, &str)], chosen: &str) -> String {
+pub fn select(label: &str, name: &str, options: &[(&str, &str)], chosen: &str) -> String {
     let options = options.iter().fold(String::new(), |all, (value, text)| {
         all + &format!("<option value=\"{value}\"{}>{text}</option>", if *value == chosen { " selected" } else { "" })
     });
@@ -152,7 +166,7 @@ fn copy(id: &str, label: &str, address: &str) -> String {
     )
 }
 
-fn row(check: &Check, more: &str) -> String {
+pub fn row(check: &Check, more: &str) -> String {
     let (class, word) = match check.level {
         Level::Good => ("good", "I orden"),
         Level::Note => ("note", "Bemærk"),
@@ -255,12 +269,15 @@ pub fn overview(facts: &Facts, playing: &[Playing], reports: Result<usize, Strin
     let jobs: String = facts.jobs.iter().map(|j| row(&j.check, "")).collect();
     out += &section("Nattens arbejde", &format!("<ul class=\"rows\">{jobs}</ul>"));
     let checks: String = facts.checks.iter().map(|c| row(c, "")).collect();
-    out + &section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>"))
-        + if crate::setup::enabled() {
-            "<p>Du er logget ind via Cosmos. Log ud i Cosmos.</p>"
-        } else {
-            r#"<form method="post" action="/admin/logout"><button class="btn quiet">Log ud</button></form>"#
-        }
+    out + &section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>")) + log_out()
+}
+
+pub fn log_out() -> &'static str {
+    if crate::setup::enabled() {
+        "<p>Du er logget ind via Cosmos. Log ud i Cosmos.</p>"
+    } else {
+        r#"<form method="post" action="/admin/logout"><button class="btn quiet">Log ud</button></form>"#
+    }
 }
 
 pub fn people(all: &[Person], now: i64) -> String {
@@ -425,29 +442,6 @@ pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String
     });
     let open = if open { " open" } else { "" };
     format!("<details class=\"card\"{open}><summary>Meldte problemer ({})</summary><ul class=\"rows\">{rows}</ul></details>", all.len())
-}
-
-pub fn indexers(all: &[Indexer], now: i64) -> String {
-    let meter = |label: &str, (used, limit): (u32, u32)| match limit {
-        0 => format!("<p>{label}: {used} i dag, ingen kendt grænse</p>"),
-        _ => format!("<p>{label}: {used} af {limit} i dag</p><progress max=\"{limit}\" value=\"{}\"></progress>", used.min(limit)),
-    };
-    let rows = all.iter().fold(String::new(), |rows, i| {
-        let (level, state) = i.check(now);
-        let class = if level == Level::Good { "good" } else { "note" };
-        rows + &format!(
-            "<section><h2>{} <span class=\"tag {class}\">{}</span></h2>{}{}</section>",
-            esc(&i.name),
-            esc(&state),
-            meter("Søgninger", i.searches),
-            meter("Hentninger", i.grabs)
-        )
-    });
-    let none = if all.is_empty() { "<section><p>Der er ingen indexere i indstillingsfilen.</p></section>" } else { "" };
-    format!(
-        "<h1>Indexere</h1><p>Her findes udgivelserne. En pause slutter af sig selv, så du behøver ikke gøre noget. Nøgler og grænser står i \
-         indstillingsfilen på serveren.</p>{rows}{none}"
-    )
 }
 
 pub fn operation(facts: &Facts, now: i64) -> String {

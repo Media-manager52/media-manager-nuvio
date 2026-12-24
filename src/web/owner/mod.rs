@@ -1,5 +1,6 @@
 //! The owner's pages below `/admin`: the door (password, session, same-origin
 //! check) and what each button does. `health` finds the facts, `pages` shows them.
+mod connections;
 mod health;
 mod pages;
 mod problems;
@@ -24,7 +25,6 @@ use axum::{
 use chrono::{Days, NaiveDate, NaiveTime};
 use chrono_tz::Europe::Copenhagen;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -77,6 +77,7 @@ async fn admin(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let app = app.current();
     if crate::setup::enabled() && !crate::setup::authorized(&headers) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -264,12 +265,27 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
     let failed = |text: String| page(StatusCode::INTERNAL_SERVER_ERROR, "", "Fejl", &pages::notice(Err(&text)));
     match path {
         [] | ["login"] => {
+            let steps = connections::steps(app).await;
+            if steps.iter().any(|step| step.level != health::Level::Good) {
+                return show("", "Oversigt", connections::start(&steps));
+            }
             let facts = health::gather(app, door.started).await;
             let reports = problems::unread(app).map_err(|e| plain(&e));
             show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()))
         }
         ["drift"] => show("drift", "Drift", pages::operation(&health::gather(app, door.started).await, now())),
-        ["indexere"] => show("indexere", "Indexere", pages::indexers(&health::indexers(app), now())),
+        ["forbindelser"] => {
+            let place = query.get("sted").map_or("", String::as_str);
+            let facts = connections::Facts {
+                config: &app.config,
+                servers: connections::servers(app).await,
+                usage: health::indexers(app),
+                said: (place, notice),
+                typed: query,
+                now: now(),
+            };
+            page(status, "forbindelser", "Forbindelser", &facts.page())
+        }
         ["personer"] => match everybody() {
             Ok(all) => show("personer", "Personer", pages::people(&all, now())),
             Err(text) => failed(text),
@@ -306,8 +322,9 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["problem", "vis"] => (problems::show_again(app, form).map(|()| "/admin/historik?ok=vist".into()), &["historik"]),
         ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
         ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
-            (ask_for_job(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
+            (crate::jobs::ask(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
         }
+        ["forbindelser", what @ ..] => return connect(app, door, what, form).await,
         ["personer"] => (add(app, form).map(|p| format!("/admin/personer/{}?ok=oprettet", p.id)), &["personer"]),
         ["personer", id] => (save(app, id, form).map(|()| format!("/admin/personer/{id}?ok=gemt")), path),
         ["personer", id, "ny-adresse"] => (people::new_token(app, id).map(|_| format!("/admin/personer/{id}?ok=adresse")), &path[..2]),
@@ -320,12 +337,24 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
     }
 }
 
-/// `jobs.rs` starts a job marked `asked` at its next round.
-fn ask_for_job(app: &App, name: &str) -> Result<()> {
-    let key = format!("job:{name}");
-    let mut saved = app.db.setting::<Value>(&key)?.filter(Value::is_object).unwrap_or_else(|| json!({}));
-    saved["asked"] = true.into();
-    app.db.set_setting(&key, &saved)
+/// Saves a connection. What was typed is shown again when it does not work,
+/// but never a key.
+async fn connect(app: &App, door: &Door, what: &[&str], form: &Form) -> Response {
+    let place = what.first().copied().unwrap_or_default();
+    let (worker, path, typed) = (app.clone(), what.iter().map(|part| part.to_string()).collect::<Vec<_>>(), form.clone());
+    // A task of its own: a person who leaves the page does not stop it halfway.
+    let work = tokio::spawn(async move {
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        crate::setup::connections::act(&worker, &path, &typed).await
+    });
+    match work.await.context("Det lykkedes ikke.").flatten() {
+        Ok(code) => go(&format!("/admin/forbindelser?ok={code}&sted={place}#{place}")),
+        Err(error) => {
+            let mut form = form.clone();
+            form.insert("sted".into(), place.into());
+            view(app, door, &["forbindelser"], &form, Err(&plain(&error))).await
+        }
+    }
 }
 
 fn add(app: &App, form: &Form) -> Result<Person> {

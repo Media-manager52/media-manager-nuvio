@@ -140,7 +140,7 @@ fn an_upload_keeps_its_id_within_a_list() {
 #[test]
 fn a_refused_person_gets_the_reason_as_the_only_card() {
     let viewer = Viewer { base_url: "https://addon.test/token".into(), ..Default::default() };
-    let card = serde_json::to_value(refusal_card(&viewer, "Der ses allerede på 2 skærme".into())).unwrap();
+    let card = serde_json::to_value(message_card(&viewer, "Der ses allerede på 2 skærme".into())).unwrap();
     let want = serde_json::json!({
         "name": "Media Manager", "title": "Der ses allerede på 2 skærme",
         "url": "https://addon.test/token/besked", "behaviorHints": { "notWebReady": false },

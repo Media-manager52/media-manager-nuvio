@@ -1,6 +1,7 @@
 //! The daily jobs, one after another so they never fight over the server.
 use chrono::{NaiveTime, Utc};
 use chrono_tz::Europe::Copenhagen;
+use serde_json::{Value, json};
 
 use crate::{app::App, backup, catalog, nightly};
 
@@ -17,27 +18,43 @@ fn due(time: &str, last: i64, now: chrono::DateTime<Utc>) -> bool {
     at.is_some_and(|at| at <= here && last < at.timestamp())
 }
 
-async fn run(app: &App, name: &str) -> anyhow::Result<serde_json::Value> {
+async fn run(app: &App, name: &str) -> anyhow::Result<Value> {
     Ok(match name {
-        "backup" => serde_json::json!(backup::run(app).await?.file_name().map(|n| n.to_string_lossy().into_owned())),
+        "backup" => json!(backup::run(app).await?.file_name().map(|n| n.to_string_lossy().into_owned())),
         "catalog" => serde_json::to_value(catalog::build::run(app).await?)?,
         _ => serde_json::to_value(nightly::run(app).await?)?,
     })
 }
 
-pub async fn forever(app: App) {
+/// Starts the job at the next round instead of tonight.
+pub fn ask(app: &App, name: &str) -> anyhow::Result<()> {
+    let key = format!("job:{name}");
+    let mut saved = app.db.setting::<Value>(&key)?.filter(Value::is_object).unwrap_or_else(|| json!({}));
+    saved["asked"] = true.into();
+    app.db.set_setting(&key, &saved)
+}
+
+pub async fn forever(newest: App) {
+    match catalog::build::wanted(&newest) {
+        Ok(true) => _ = ask(&newest, "catalog"),
+        Ok(false) => {}
+        Err(error) => tracing::error!("catalog settings: {error:#}"),
+    }
     loop {
+        let app = newest.current();
         let config = &app.config;
         for (name, time) in [("backup", &config.backup_time), ("catalog", &config.catalog_time), ("measure", &config.measure_time)] {
             let key = format!("job:{name}");
-            let saved = app.db.setting::<serde_json::Value>(&key).ok().flatten().unwrap_or_default();
-            // The owner pressed "Kør nu"; starting the job clears the mark.
-            let asked = saved["asked"] == true;
+            let saved = app.db.setting::<Value>(&key).ok().flatten().unwrap_or_default();
             let last = saved["started_at"].as_i64();
+            // Starting the job clears the mark. Without any titles nobody can
+            // use Nuvio, so that is tried again every hour.
+            let asked = saved["asked"] == true
+                || name == "catalog" && last.is_some_and(|at| crate::db::now() - at >= 3600) && catalog::build::missing(&app);
             // A new install waits for its first night instead of starting at once.
             let last = last.unwrap_or_else(|| {
                 let now = crate::db::now();
-                let _ = app.db.set_setting(&key, &serde_json::json!({ "started_at": now }));
+                let _ = app.db.set_setting(&key, &json!({ "started_at": now }));
                 now
             });
             if !asked && !due(time, last, Utc::now()) {
@@ -45,15 +62,19 @@ pub async fn forever(app: App) {
             }
             let started_at = crate::db::now();
             // Saved first, so a job that ends the program is not repeated at once.
-            let _ = app.db.set_setting(&key, &serde_json::json!({ "started_at": started_at, "running": true }));
+            let _ = app.db.set_setting(&key, &json!({ "started_at": started_at, "running": true }));
             let (worker, job) = (app.clone(), name.to_string());
             let outcome = match tokio::spawn(async move { run(&worker, &job).await }).await {
-                Ok(Ok(report)) => serde_json::json!({ "ok": true, "report": report }),
-                Ok(Err(error)) => serde_json::json!({ "ok": false, "error": format!("{error:#}") }),
-                Err(_) => serde_json::json!({ "ok": false, "error": "the job stopped unexpectedly" }),
+                Ok(Ok(report)) => json!({ "ok": true, "report": report }),
+                Ok(Err(error)) => json!({ "ok": false, "error": format!("{error:#}") }),
+                Err(_) => json!({ "ok": false, "error": "the job stopped unexpectedly" }),
             };
             tracing::info!(job = name, ok = %outcome["ok"], "job finished");
             let mut saved = outcome;
+            // Asked for again meanwhile, perhaps with a new key.
+            if app.db.setting::<Value>(&key).ok().flatten().is_some_and(|now| now["asked"] == true) {
+                saved["asked"] = true.into();
+            }
             saved["started_at"] = started_at.into();
             saved["finished_at"] = crate::db::now().into();
             let _ = app.db.set_setting(&key, &saved);
@@ -76,5 +97,21 @@ mod tests {
         assert!(!due("", last, at("2026-12-23T09:00:00Z")));
         // 02:30 does not exist on 28 March 2027.
         assert!(due("02:30", at("2027-03-27T03:00:00Z").timestamp(), at("2027-03-28T01:31:00Z")));
+    }
+
+    #[test]
+    fn a_new_install_does_not_wait_for_the_night() {
+        let folder = tempfile::tempdir().unwrap();
+        let new = |key: &str| App::test(folder.path(), |c, _| c.keys.tmdb = key.into());
+        assert!(!catalog::build::wanted(&new("")).unwrap(), "nothing can be built without a key");
+        let app = new("k");
+        assert!(catalog::build::wanted(&app).unwrap());
+        let _ = app.db.set_setting("job:catalog", &json!({ "started_at": 5 }));
+        ask(&app, "catalog").unwrap();
+        assert_eq!(app.db.setting::<Value>("job:catalog").unwrap().unwrap(), json!({ "started_at": 5, "asked": true }));
+        for name in ["catalog-snapshot.json", "catalog-snapshot-kids.json"] {
+            std::fs::write(folder.path().join(name), r#"{"catalogs":{"a":[{"id":"tt1","type":"movie","name":"A"}]}}"#).unwrap();
+        }
+        assert!(!catalog::build::wanted(&new("k")).unwrap());
     }
 }

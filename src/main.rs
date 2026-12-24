@@ -25,7 +25,7 @@ mod sports;
 mod streams;
 mod web;
 
-use std::net::SocketAddr;
+use std::{io::IsTerminal, net::SocketAddr};
 
 use anyhow::{Result, bail};
 
@@ -44,6 +44,7 @@ async fn healthcheck(listen: &str) -> Result<()> {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_ansi(std::io::stdout().is_terminal())
         .init();
     let path = backup::config_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,15 +53,9 @@ async fn main() -> Result<()> {
         println!("{}", backup::restore(file.as_ref(), &path)?);
         return Ok(());
     }
-    let mut installed = false;
-    if setup::enabled() && !path.try_exists()? {
-        if args == ["healthcheck"] {
-            return healthcheck(setup::LISTEN).await;
-        }
-        if args.is_empty() || args == ["serve"] {
-            setup::install(&path).await?;
-            installed = true;
-        }
+    let new = setup::enabled() && (args.is_empty() || args == ["serve"]) && !path.try_exists()?;
+    if new {
+        setup::create(&path)?;
     }
     let config = config::Config::load(&path)?;
     if args == ["healthcheck"] {
@@ -85,12 +80,11 @@ async fn main() -> Result<()> {
         }
         _ => bail!("usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck]"),
     }
-    if installed && people::all(&app)?.is_empty() {
+    if new && people::all(&app)?.is_empty() {
         people::add(&app, "Hjem", model::Profile::Main, None)?;
     }
     let listener = tokio::net::TcpListener::bind(&app.config.listen).await?;
     tracing::info!(address = %app.config.listen, "ready");
-    tokio::spawn(catalog::build::first_start(app.clone()));
     tokio::spawn(jobs::forever(app.clone()));
     tokio::spawn(catalog::personal::episodes::refresh_forever(app.clone()));
     let service = server::router(app).into_make_service_with_connect_info::<SocketAddr>();
