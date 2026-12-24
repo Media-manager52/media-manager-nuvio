@@ -131,6 +131,7 @@ async fn a_new_install_starts_empty_and_polite() {
         assert_eq!(cards.len(), usize::from(profile == Profile::Main));
         assert!(cards.iter().all(|card| card["title"].as_str().unwrap().contains("ikke sat op endnu")));
     }
+    assert!(site.get("/admin").await.contains("kopiér adressen ind i Nuvio, og start en film"));
     assert!(site.get("/admin/forbindelser").await.contains("Mangler: Usenet-server, TMDB, Indexer"));
 }
 

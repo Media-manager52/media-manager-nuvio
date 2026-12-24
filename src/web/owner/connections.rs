@@ -94,10 +94,17 @@ pub async fn steps(app: &App) -> Vec<Step> {
     let job = app.db.setting("job:catalog").ok().flatten().unwrap_or_default();
     all.push(rows(titles, !app.config.keys.tmdb.is_empty(), &job));
     let somebody = people::all(app).is_ok_and(|all| !all.is_empty());
+    // Until the first film has been played nobody knows that the address works.
+    let played = app.db.with(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM history)", [], |r| r.get(0))).unwrap_or(true);
+    let text = match (somebody, played) {
+        (false, _) => "Tilføj en person. Hver person får sin egen adresse til Nuvio.",
+        (_, false) => "Åbn en person, kopiér adressen ind i Nuvio, og start en film.",
+        _ => "Virker.",
+    };
     all.push(Step {
-        level: if somebody { Level::Good } else { Level::Note },
-        label: "Personer",
-        text: if somebody { "Åbn en person, og kopiér adressen til Nuvio." } else { "Hver person får sin egen adresse til Nuvio." }.into(),
+        level: if somebody && played { Level::Good } else { Level::Note },
+        label: "Nuvio på dit tv",
+        text: text.into(),
         link: Some(("/admin/personer", if somebody { "Åbn" } else { "Tilføj" })),
     });
     all
@@ -119,7 +126,7 @@ pub fn start(steps: &[Step]) -> String {
         n => format!("Der mangler {n} ting"),
     };
     format!(
-        "{again}<h1>Kom i gang</h1><p>Du bruger dine egne konti. Når alt er grønt, virker Nuvio.</p><p class=\"state note\">{left}</p>\
+        "{again}<h1>Kom i gang</h1><p>Du bruger dine egne konti. Tag punkterne fra oven.</p><p class=\"state note\">{left}</p>\
          <section><ul class=\"rows\">{rows}</ul></section>{}",
         pages::log_out()
     )
