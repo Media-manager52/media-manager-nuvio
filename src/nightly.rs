@@ -3,9 +3,11 @@
 mod ahead;
 mod choose;
 mod plan;
+mod renew;
 
 use std::{
     collections::{BTreeMap, HashSet},
+    sync::atomic::AtomicI64,
     time::Duration,
 };
 
@@ -14,7 +16,8 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
-pub use ahead::{list_opened, next_episode, well_into};
+pub use ahead::{list_opened, next_episode, play_pressed, well_into};
+pub use renew::{searches_forever, somebody_browses};
 
 use crate::{
     altmount,
@@ -46,6 +49,8 @@ const QUIET_CHECK: Duration = Duration::from_secs(15);
 pub struct State {
     running: tokio::sync::Mutex<()>,
     ahead: ahead::Ahead,
+    /// When a person last asked for anything, Unix seconds.
+    browsed_at: AtomicI64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -173,10 +178,19 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
     });
     let mut jobs: Vec<Job> = tonight.collect();
     let month = Utc::now().with_timezone(&Copenhagen).month();
-    let mut problem = None;
+    let (rows, problem) = catalogs(app);
+    for part in &plan::PARTS {
+        jobs.extend(rows.iter().flat_map(|(profile, rows)| plan::front_page(rows, &data::current(app, *profile), *profile, month, part)));
+    }
+    (plan::each_once(jobs), problem)
+}
+
+/// The rows of both catalogs, and what could not be read. Children first.
+fn catalogs(app: &App) -> (Vec<(Profile, settings::Settings)>, Option<String>) {
+    let (mut catalogs, mut problem) = (Vec::new(), None);
     for profile in [Profile::Kids, Profile::Main] {
         match settings::load(&settings::path(app, profile)) {
-            Ok(rows) => jobs.extend(plan::front_page(&rows, &data::current(app, profile), profile, month)),
+            Ok(rows) => catalogs.push((profile, rows)),
             Err(error) => {
                 tracing::warn!(%error, "nightly: catalog settings");
                 let whose = if profile.children() { "børnenes" } else { "de voksnes" };
@@ -184,7 +198,7 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
             }
         }
     }
-    (plan::each_once(jobs), problem)
+    (catalogs, problem)
 }
 
 /// Is a good file ready already? Asks no indexer.

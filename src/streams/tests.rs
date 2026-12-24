@@ -188,10 +188,13 @@ async fn a_slow_search_does_not_hold_a_ready_file() {
     let slow = || {
         tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(80)).await;
-            "full"
+            Ok("full")
         })
     };
-    assert_eq!(full_or_early(tokio::spawn(async { "full" }), soon(), async { Some("early") }).await, Some("full"));
+    assert_eq!(full_or_early(tokio::spawn(async { Ok("full") }), soon(), async { Some("early") }).await, Some("full"));
+    let failed = || tokio::spawn(async { Err("without the search") });
+    assert_eq!(full_or_early(failed(), soon(), async { Some("early") }).await, Some("early"));
+    assert_eq!(full_or_early(failed(), soon(), async { None }).await, Some("without the search"));
     assert_eq!(full_or_early(slow(), soon(), async { Some("early") }).await, Some("early"));
     // The ready file could not be offered after all.
     assert_eq!(full_or_early(slow(), soon(), async { None }).await, Some("full"));
@@ -214,9 +217,9 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
     drop(start(&movie(), Some(found(true, 1))));
     let (one, two) = (start(&movie(), None), start(&movie(), None));
     assert_eq!(one.title().await.unwrap().name, "Film");
-    assert!(!one.finished());
+    assert!(!one.succeeded());
     assert_eq!(one.found().await.unwrap().candidates.len(), 1);
-    assert!(two.finished() && Arc::ptr_eq(&two, &start(&movie(), None)) && searches.open(&movie()).is_some());
+    assert!(two.succeeded() && Arc::ptr_eq(&two, &start(&movie(), None)) && searches.open(&movie()).is_some());
     assert_eq!(calls.load(SeqCst), 1);
     // Adults and children have their own list of the same search.
     let list = |v: &Viewer| one.with_ids(v, |ids| ids.list.clone());
@@ -343,6 +346,7 @@ fn only_an_equal_copy_replaces_a_choice() {
         ),
         ("fewer subtitles", &tagged, &nothing, false),
         ("reported subtitles", &tagged, &|c| c.candidate.release.subtitles = words(&["en", "da"]), true),
+        ("a tag for reported subtitles", &|c| c.candidate.release.subtitles = words(&["da"]), &tagged, true),
         ("subtitles without Danish", &nothing, &|c| c.candidate.release.subtitles = words(&["en"]), false),
         ("heavier picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P2160, false),
         ("lighter picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P720, true),
@@ -422,6 +426,12 @@ fn only_an_equal_copy_replaces_a_choice() {
             &|c| c.title.original_language = Some("no".into()),
             &|c| c.candidate.facts.audio = words(&["nb"]),
             true,
+        ),
+        (
+            "a file in English for a perhaps Danish one",
+            &|c| c.candidate.facts.nordic_audio = true,
+            &|c| measured(c, Measured { width: 1920, audio: words(&["en"]), subtitles: words(&["da"]), ..Default::default() }),
+            false,
         ),
         ("the whole series", &nothing, &|c| c.candidate.facts.complete_series = true, false),
         ("one season", &nothing, &|c| c.candidate.facts.seasons = vec![1], true),
@@ -554,4 +564,25 @@ async fn a_hanging_mount_has_a_limited_number_of_threads() {
     }
     assert!(local_files(&app, &movie()).await.is_empty(), "no thread is free");
     drop(release);
+}
+
+/// A title searched for before opens at once, also when no indexer answers.
+#[tokio::test]
+async fn the_last_answer_is_shown_while_the_search_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, _| {
+        let one = Indexer { name: "A".into(), kind: "newznab".into(), url: "http://127.0.0.1:9".into(), ..Default::default() };
+        config.indexers = vec![one];
+    });
+    let title = Title { name: "Film".into(), year: 1999, original_language: Some("en".into()), ..Default::default() };
+    search::tests::save(&app, &movie(), &title, &["Film.1999.1080p.WEB-DL-A", "Film.1999.2160p.WEB-DL-B", "Film.1999.1080p-Dead"]);
+    avoid(&app, "A|Film.1999.1080p-Dead", "tt0133093", "Film.1999.1080p-Dead", now() + 60);
+    let started = Instant::now();
+    let prepare_from = ranked(&app, &viewer(Profile::Main, None), &movie(), true).await.unwrap();
+    assert_eq!(prepare_from.len(), 2, "the night asks nobody again");
+    let cards = list(&app, &viewer(Profile::Main, None), &movie()).await;
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    let id = cards[0].url.rsplit('/').next().unwrap();
+    assert_eq!(choice(&app, id).unwrap().title.name, "Film");
 }

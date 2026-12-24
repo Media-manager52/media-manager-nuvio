@@ -61,3 +61,9 @@ CREATE TABLE IF NOT EXISTS indexer_requests (indexer TEXT NOT NULL, kind TEXT NO
 CREATE INDEX IF NOT EXISTS indexer_requests_at ON indexer_requests(indexer, kind, at);
 -- Answers from TMDB, TVDB, Cinemeta, Wikipedia and others.
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value BLOB NOT NULL, expires_at INTEGER NOT NULL) STRICT;
+-- What the indexers answered for a title, packed; not in the backup. `whole`: every one answered.
+CREATE TABLE IF NOT EXISTS searches (
+  id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER NOT NULL, whole INTEGER NOT NULL,
+  answer BLOB NOT NULL, PRIMARY KEY (id, kind)
+) STRICT;
+CREATE INDEX IF NOT EXISTS searches_until ON searches(until, at, kind, id);

@@ -1,12 +1,18 @@
 //! Which titles, in what order, how long, and what the last nights taught. Pure.
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+};
 
 use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
 use chrono_tz::Europe::Copenhagen;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{data::Snapshot, settings::Settings},
+    catalog::{
+        data::Snapshot,
+        settings::{Library, Row, Settings},
+    },
     config::Indexer,
     indexers::budget::Usage,
     model::{Profile, Target},
@@ -14,6 +20,12 @@ use crate::{
 
 /// Titles of each row that are on the screen before anybody scrolls.
 const FIRST_SCREEN: usize = 8;
+/// Of each front-page row, the titles made ready to start. In December 2026
+/// half of what people opened was among these, and a fifth on the first screen.
+const PREPARED: usize = 20;
+/// Of every row, the titles searched for ahead: three quarters of what people
+/// opened.
+const SEARCHED: usize = 100;
 const NIGHT_ENDS_AT: u32 = 7;
 const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
@@ -41,25 +53,45 @@ impl Job {
     }
 }
 
-/// The first titles of the front-page rows. A series starts at its first
-/// episode. The teen section comes last and does not demand Danish speech.
-pub fn front_page(settings: &Settings, snapshot: &Snapshot, profile: Profile, month: u32) -> Vec<Job> {
+/// The titles made ready to start: what is on the screen first.
+pub const PARTS: [Range<usize>; 2] = [0..FIRST_SCREEN, FIRST_SCREEN..PREPARED];
+
+/// One part of the front-page rows. A series starts at its first episode. The teen section comes after the
+/// children's and does not demand Danish speech.
+pub fn front_page(settings: &Settings, snapshot: &Snapshot, profile: Profile, month: u32, part: &Range<usize>) -> Vec<Job> {
     let mut jobs = Vec::new();
     for teen in [false, true] {
-        for library in settings.libraries.iter().filter(|l| l.teen == teen) {
-            let rows = library
-                .rows
-                .iter()
-                .filter(|r| r.enabled && r.home && r.episodes.is_empty() && (r.home_months.is_empty() || r.home_months.contains(&month)));
-            for item in rows.filter_map(|r| snapshot.catalogs.get(&r.id)).flat_map(|items| items.iter().take(FIRST_SCREEN)) {
-                let id = if library.r#type == "series" { format!("{}:1:1", item.id) } else { item.id.clone() };
-                if let Some(target) = Target::parse(&library.r#type, &id) {
-                    jobs.push(Job { target, profile: if teen { Profile::Teen } else { profile }, tonight: false });
-                }
-            }
+        let profile = if teen { Profile::Teen } else { profile };
+        for (library, row) in rows(settings, true, month).filter(|(l, _)| l.teen == teen) {
+            jobs.extend(titles(snapshot, library, row, part.clone()).map(|target| Job { target, profile, tonight: false }));
         }
     }
     jobs
+}
+
+pub const SEARCH_PARTS: usize = 4;
+
+/// Titles to have a fresh search answer for, the likeliest first.
+pub fn to_search(settings: &Settings, snapshot: &Snapshot, month: u32) -> [Vec<Target>; SEARCH_PARTS] {
+    [(true, 0..PREPARED), (false, 0..PREPARED), (true, PREPARED..SEARCHED), (false, PREPARED..SEARCHED)]
+        .map(|(home, part)| rows(settings, home, month).flat_map(|(library, row)| titles(snapshot, library, row, part.clone())).collect())
+}
+
+/// The rows in use this month, on the front page or not.
+fn rows(settings: &Settings, home: bool, month: u32) -> impl Iterator<Item = (&Library, &Row)> {
+    let all = settings.libraries.iter().flat_map(|l| l.rows.iter().map(move |r| (l, r)));
+    all.filter(move |(_, r)| {
+        let on_front = r.home && (r.home_months.is_empty() || r.home_months.contains(&month));
+        r.enabled && r.episodes.is_empty() && on_front == home
+    })
+}
+
+fn titles<'a>(snapshot: &'a Snapshot, library: &'a Library, row: &Row, part: Range<usize>) -> impl Iterator<Item = Target> + 'a {
+    let items = snapshot.catalogs.get(&row.id).map(Vec::as_slice).unwrap_or_default();
+    items.iter().skip(part.start).take(part.len()).filter_map(|item| {
+        let id = if library.r#type == "series" { format!("{}:1:1", item.id) } else { item.id.clone() };
+        Target::parse(&library.r#type, &id)
+    })
 }
 
 /// The first place counts. A series somebody is in the middle of is not also
@@ -88,11 +120,6 @@ pub fn end_time(start: DateTime<Utc>) -> i64 {
         .timestamp()
 }
 
-/// A quarter of each daily limit is for people. 0: no limit known.
-fn share_used(used: u32, limit: u32) -> bool {
-    limit > 0 && u64::from(limit.saturating_sub(used)) * 4 <= u64::from(limit)
-}
-
 fn in_use<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> impl Iterator<Item = (&'a Indexer, &'a Usage)> {
     indexers.iter().filter(|i| !i.disabled).filter_map(|i| usage.iter().find(|u| u.indexer == i.name).map(|u| (i, u)))
 }
@@ -100,18 +127,33 @@ fn in_use<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> impl Iterator<Item
 /// A search asks every indexer, so one used share of searches ends the night.
 /// Used downloads end it when no indexer has any left.
 pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
-    if let Some((i, _)) = in_use(indexers, usage).find(|(i, u)| share_used(u.searches_today, i.searches_per_day)) {
+    if let Some((i, _)) = in_use(indexers, usage).find(|(_, u)| u.searches_kept && !u.people_only) {
         return Some(format!("Resten af dagens søgninger hos {} er gemt til seerne", i.name));
     }
     let active = indexers.iter().filter(|i| !i.disabled).count();
-    let empty = in_use(indexers, usage).filter(|(i, u)| share_used(u.grabs_today, i.grabs_per_day)).count();
+    let empty = in_use(indexers, usage).filter(|(_, u)| u.grabs_kept).count();
     (active > 0 && empty == active).then(|| "Resten af dagens hentninger er gemt til seerne".into())
+}
+
+/// Can titles be searched for ahead now? Not while an indexer is only pausing
+/// for a while, because the answers would miss its uploads. One that is away
+/// for longer, or fails again and again, is not waited for.
+pub fn may_search_ahead(indexers: &[Indexer], usage: &[Usage], now: i64) -> bool {
+    let away = |u: &Usage| u.no_searches_until.map_or(0, |until| (until - now).max(0));
+    let mut any = false;
+    for (_, u) in in_use(indexers, usage).filter(|(_, u)| !u.people_only) {
+        if u.searches_ahead_kept || !u.failing && (1..=HOUR).contains(&away(u)) {
+            return false;
+        }
+        any = any || away(u) == 0;
+    }
+    any
 }
 
 /// Indexers nothing may be fetched from right now.
 pub fn held_back(indexers: &[Indexer], usage: &[Usage], now: i64) -> HashSet<String> {
     in_use(indexers, usage)
-        .filter(|(i, u)| share_used(u.grabs_today, i.grabs_per_day) || u.cooling_down_until.is_some_and(|at| at > now))
+        .filter(|(_, u)| u.grabs_kept || u.cooling_down_until.is_some_and(|at| at > now))
         .map(|(i, _)| i.name.clone())
         .collect()
 }
@@ -181,12 +223,16 @@ mod tests {
         let catalogs = rows.iter().zip(1..).map(|(row, n)| (row.to_string(), items(n))).collect();
         let snapshot = Snapshot { catalogs, ..Default::default() };
         let settings = settings::load("assets/catalogs-kids.json".as_ref()).unwrap();
-        let january = front_page(&settings, &snapshot, Profile::Kids, 1);
+        let january = front_page(&settings, &snapshot, Profile::Kids, 1, &PARTS[0]);
         assert_eq!(january.len(), 3 * FIRST_SCREEN);
         assert_eq!(january[0].key(), "da tt100");
         assert!(ids(&january).contains(&"da tt200:1:1".to_string()));
         assert_eq!(january.last().unwrap().key(), "tt407", "the teen section is last and takes any speech");
-        assert_eq!(front_page(&settings, &snapshot, Profile::Kids, 12).len(), 4 * FIRST_SCREEN, "Christmas rows in December");
+        assert_eq!(front_page(&settings, &snapshot, Profile::Kids, 12, &PARTS[0]).len(), 4 * FIRST_SCREEN, "Christmas rows in December");
+        let second = front_page(&settings, &snapshot, Profile::Kids, 1, &PARTS[1]);
+        assert_eq!((second.len(), second[0].key().as_str()), (3 * (PREPARED - FIRST_SCREEN), "da tt108"));
+        let [front, others, front_rest, others_rest] = to_search(&settings, &snapshot, 1).map(|t| t.len());
+        assert_eq!((front, others, front_rest, others_rest), (3 * PREPARED, PREPARED, 0, 0), "the Christmas row is not on the front page");
     }
 
     #[test]
@@ -219,32 +265,40 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_of_each_limit_is_for_people() {
-        let indexer = |name: &str, searches, grabs| Indexer {
-            name: name.into(),
-            searches_per_day: searches,
-            grabs_per_day: grabs,
-            ..Default::default()
-        };
-        let used = |name: &str, searches, grabs| Usage {
-            indexer: name.into(),
-            searches_today: searches,
-            grabs_today: grabs,
-            ..Default::default()
-        };
-        let mut indexers = vec![indexer("A", 100, 20), indexer("B", 0, 10)];
-        assert_eq!(budget_used(&indexers, &[used("A", 74, 0), used("B", 9000, 0)]), None);
-        assert!(budget_used(&indexers, &[used("A", 75, 0)]).unwrap().contains("hos A"));
-        let usage = [used("A", 0, 15), used("B", 0, 7)];
-        assert_eq!(budget_used(&indexers, &usage), None);
-        assert_eq!(held_back(&indexers, &usage, 0), HashSet::from(["A".to_string()]));
-        assert!(budget_used(&indexers, &[used("A", 0, 15), used("B", 0, 8)]).is_some());
+    fn what_is_kept_for_people() {
+        let mut indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
+        let used = |name: &str, searches_kept, grabs_kept| Usage { indexer: name.into(), searches_kept, grabs_kept, ..Default::default() };
+        assert_eq!(budget_used(&indexers, &[used("A", false, false), used("B", false, true)]), None);
+        assert!(budget_used(&indexers, &[used("A", true, false)]).unwrap().contains("hos A"));
+        assert_eq!(held_back(&indexers, &[used("A", false, true), used("B", false, false)], 0), HashSet::from(["A".to_string()]));
+        assert!(budget_used(&indexers, &[used("A", false, true), used("B", false, true)]).is_some());
         indexers[0].disabled = true;
-        assert_eq!(budget_used(&indexers, &[used("A", 100, 20)]), None);
-        let pausing = Usage { cooling_down_until: Some(50), ..used("B", 0, 0) };
+        assert_eq!(budget_used(&indexers, &[used("A", true, true)]), None);
+        let pausing = Usage { cooling_down_until: Some(50), ..used("B", false, false) };
         assert_eq!(held_back(&indexers, std::slice::from_ref(&pausing), 49).len(), 1);
         assert!(held_back(&indexers, &[pausing], 50).is_empty());
         assert_eq!(budget_used(&[], &[]), None);
+    }
+
+    #[test]
+    fn when_to_search_ahead() {
+        let indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
+        let usage = |name: &str, until: Option<i64>| Usage { indexer: name.into(), no_searches_until: until, ..Default::default() };
+        for (a, b, want) in [
+            (None, None, true),
+            (None, Some(50), false),
+            (None, Some(2 * HOUR), true),
+            (Some(2 * HOUR), Some(2 * HOUR), false),
+            (Some(-5), None, true),
+        ] {
+            assert_eq!(may_search_ahead(&indexers, &[usage("A", a), usage("B", b)], 0), want, "{a:?} {b:?}");
+        }
+        assert!(!may_search_ahead(&indexers, &[usage("A", None), Usage { searches_ahead_kept: true, ..usage("B", None) }], 0));
+        assert!(!may_search_ahead(&[], &[], 0));
+        let small = Usage { searches_ahead_kept: true, people_only: true, ..usage("B", Some(50)) };
+        assert!(may_search_ahead(&indexers, &[usage("A", None), small], 0), "a free account does not stop the rest");
+        let failing = Usage { failing: true, ..usage("B", Some(50)) };
+        assert!(may_search_ahead(&indexers, &[usage("A", None), failing], 0), "one broken key does not stop the rest");
     }
 
     #[test]

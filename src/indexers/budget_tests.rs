@@ -43,7 +43,7 @@ fn stated_numbers_only_make_us_more_careful() {
         ("not used up is believed all day", 100, 3, 40, says(Some(60), 100), DAY - 1, true),
         ("a day old says nothing", 1000, 200, 0, says(Some(90), 100), DAY, false),
     ] {
-        assert_eq!(used_up(Use::Search, limit, used, since, stated, false, at + later), want, "{name}");
+        assert_eq!(used_up(Use::Search, limit, used, since, stated, For::People, at + later), want, "{name}");
     }
 }
 
@@ -58,7 +58,13 @@ fn background_leaves_a_reserve_for_people() {
         (Use::Grab, 0, 75, true),
         (Use::Grab, 1, 0, false),
     ] {
-        assert_eq!(used_up(use_, limit, used, 0, None, true, 0), want, "{use_:?} {used}/{limit}");
+        assert_eq!(used_up(use_, limit, used, 0, None, For::Night, 0), want, "{use_:?} {used}/{limit}");
+        assert!(!want || used_up(use_, limit, used, 0, None, For::Ahead, 0));
+    }
+    // A household needs no more searches because the indexer allows more.
+    for (for_, limit, most) in [(For::Night, 5000, 4000), (For::Ahead, 5000, 3500), (For::Ahead, 100, 40), (For::Ahead, 1, 1)] {
+        let full = |used| used_up(Use::Search, limit, used, 0, None, for_, 0);
+        assert!(!full(most - 1) && full(most), "{for_:?} {limit}");
     }
 }
 
@@ -196,4 +202,18 @@ fn usage_names_the_indexer_as_the_settings_do() {
 fn a_download_outlasts_the_slow_search_before_it() {
     // `newznab::fetch` gives a search 20 seconds.
     assert!(PERSON_WAIT > Duration::from_secs(20) + pause("newznab", 0));
+}
+
+#[test]
+fn a_small_indexer_is_for_people_when_there_are_larger_ones() {
+    let folder = tempfile::tempdir().unwrap();
+    let named = |name: &str, searches_per_day| Indexer { name: name.into(), searches_per_day, ..indexer() };
+    for (limits, want) in [(&[100, 5000][..], &[true, false][..]), (&[100, 200], &[false, false]), (&[0, 5000], &[false, false])] {
+        let all: Vec<Indexer> = limits.iter().enumerate().map(|(n, limit)| named(&n.to_string(), *limit)).collect();
+        let app = App::test(folder.path(), |c, _| c.indexers = all);
+        assert_eq!(usage(&app).iter().map(|u| u.people_only).collect::<Vec<_>>(), want, "{limits:?}");
+    }
+    let (app, one) = app(folder.path(), named("one", 5000));
+    stop(&app, &one, Use::Grab, 600);
+    assert!(usage(&app)[0].no_searches_until.is_none() && usage(&app)[0].cooling_down_until.is_some(), "it can still be searched");
 }

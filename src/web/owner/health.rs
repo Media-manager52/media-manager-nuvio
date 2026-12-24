@@ -84,6 +84,7 @@ pub async fn gather(app: &App, started: i64) -> Facts {
         indexer_check(&indexers(app), now),
         disk_check(disk, database),
         backup_check(backups.first().map(|b| b.2), &config.backup_time, now),
+        lists_check(crate::search::saved_answers(app)),
     ];
     Facts { checks, jobs: jobs.collect(), backups }
 }
@@ -176,6 +177,15 @@ pub fn backup_check(newest: Option<i64>, time: &str, now: i64) -> Check {
         None => (Level::Note, format!("Ingen endnu. Tages hver nat kl. {}.", time.replace(':', "."))),
     };
     Check { level, label: "Nyeste sikkerhedskopi", text }
+}
+
+/// How many titles have a search answer ready.
+fn lists_check(ready: u32) -> Check {
+    let (level, text) = match ready {
+        0 => (Level::Note, "Ingen endnu. De bliver fundet lidt efter lidt, når kataloget er bygget.".into()),
+        n => (Level::Good, format!("{n} titler er slået op på forhånd, så deres lister åbner med det samme.")),
+    };
+    Check { level, label: "Lister klar på forhånd", text }
 }
 
 impl Indexer {

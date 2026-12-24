@@ -112,12 +112,19 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
     chosen.target == other.target
         && a.id != b.id
         && fits
-        && (!danish_speech(a) || danish_speech(b))
-        && danish_subtitles(b) >= danish_subtitles(a)
+        && cards::danish_speech(&other.title, b) >= cards::danish_speech(&chosen.title, a)
+        // A tag such as NORDiC is as good as the indexer's word.
+        && danish_subtitles(b) >= danish_subtitles(a).min(3)
         && (needs_dolby_vision(a) || !needs_dolby_vision(b))
         && (last_resort(a) || !last_resort(b))
         && fight_part(&a.release.name) == fight_part(&b.release.name)
         && !several_seasons(b)
+}
+
+/// Can a child be shown this list without waiting for the search? Only with
+/// Danish speech in it: else the search may just have found some.
+pub fn good_for_children(candidates: &[Candidate]) -> bool {
+    candidates.iter().any(danish_speech)
 }
 
 /// The files to answer with before the search is done, and how long to let the

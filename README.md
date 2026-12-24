@@ -16,6 +16,11 @@ gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
 Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
 prøvet, før den gemmes, og virker med det samme uden genstart.
 
+**Lister klar på forhånd** · Programmet slår titlerne i dine rækker op i
+baggrunden, så listerne åbner med det samme. De første dage er det kun nogle af
+dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
+gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
+
 ## Manuel installation
 
 Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`, og
@@ -84,6 +89,11 @@ Danish speech and subtitles first. It is one program, one database file and one
 settings file. The video comes through [AltMount](https://github.com/Media-manager52/altmount).
 The pages are in Danish. This is a beta. The easy way is the
 [Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
+
+The titles in your rows are looked up in the background, so their lists open at
+once. In the first days that is only some of them. It never uses all of an
+indexer's daily searches: some are always kept for people. Write your limit on
+the page Forbindelser.
 
 You need Docker with Compose, AltMount running with its folder below `/mnt`, and
 an https address that points to `127.0.0.1:7000`.

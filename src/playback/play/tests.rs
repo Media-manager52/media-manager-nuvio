@@ -196,12 +196,14 @@ async fn another_file_takes_over_and_stays_for_seeks() {
     home.file("also-gone.mkv", "YYYYYYYYYY");
     let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=7-9")]).await;
     assert_eq!((status, body.as_str()), (206, "111"));
-    // When that one goes as well, a third is not tried.
+    // When that one goes as well, a third is only played from the beginning.
     std::fs::remove_file(home.folder.path().join("mount/here.mkv")).unwrap();
     home.file("later.mkv", "ZZZZZZZZZZ");
-    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[]).await;
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=7-9")]).await;
     assert_eq!(status, 503);
     assert!(body.contains("Vælg en anden kilde"), "{body}");
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[]).await;
+    assert_eq!((status, body.as_str()), (200, "YYYYYYYYYY"));
 }
 
 #[tokio::test]
@@ -222,10 +224,20 @@ async fn the_first_replacement_is_kept_when_two_requests_meet() {
     for choice in [&a, &b, &c] {
         home.save(choice);
     }
-    assert!(replacement(&home.app, &a).is_none());
-    assert!(keep_replacement(&home.app, &a, &b).is_none());
-    assert_eq!(keep_replacement(&home.app, &a, &c).unwrap().candidate.id, "b");
-    assert_eq!(replacement(&home.app, &a).unwrap().candidate.id, "b");
+    let now = || replacement(&home.app, &a).map(|r| (r.choice.candidate.id, r.tried));
+    let replace = |before, other| replace(&home.app, &a, before, other, vec!["x".into(), "x".into()]);
+    assert!(now().is_none());
+    assert!(replace(None, &b) && !replace(None, &c));
+    assert_eq!(now().unwrap(), ("b".into(), vec!["x".into()]));
+    // It turned out not to play either.
+    assert!(replace(Some("b"), &c) && !replace(Some("b"), &a));
+    assert_eq!(now().unwrap().0, "c");
+    // Neither one that is forgotten nor one an earlier version wrote is in the way.
+    for old in [&br#"["gone",[]]"#[..], b"5f0c-not-json"] {
+        home.app.db.with(|db| db.execute("UPDATE cache SET value=?1 WHERE key='play:a'", [old])).unwrap();
+        assert!(now().is_none() && replace(None, &b));
+        assert_eq!(now().unwrap().0, "b");
+    }
 }
 
 #[tokio::test]
@@ -265,9 +277,16 @@ async fn a_dead_upload_gives_way_to_a_prepared_one() {
     let row = params![ready.candidate.release.upload_key(), candidate, now()];
     let sql = "INSERT INTO prepared VALUES(?1, 1, 4, 'tt7631058', 'c', ?2, '/c/c.mkv', 10, ?3)";
     home.app.db.with(|db| db.execute(sql, row)).unwrap();
-    let (status, _, body) = home.ask(Profile::Main, "dead", false, &[("range", "bytes=2-4")]).await;
-    assert_eq!((status, body.as_str()), (206, "234"));
-    assert_eq!(replacement(&home.app, &dead).unwrap().candidate.id, "ready");
+    let middle = home.ask(Profile::Main, "dead", false, &[("range", "bytes=2-4")]).await;
+    assert_eq!(middle.0, 503, "another file has other bytes there");
+    let (status, _, body) = home.ask(Profile::Main, "dead", false, &[("range", "bytes=0-2")]).await;
+    assert_eq!((status, body.as_str()), (206, "012"));
+    assert_eq!(replacement(&home.app, &dead).unwrap().choice.candidate.id, "ready");
+    // Its own list held nothing else.
+    let alone = Choice { list_id: "another".into(), ..choice("alone", 1, "A", "a") };
+    home.save(&alone);
+    let (status, _, body) = home.ask(Profile::Main, "alone", false, &[("range", "bytes=0-2")]).await;
+    assert_eq!((status, body.as_str()), (206, "012"));
 }
 
 #[tokio::test]

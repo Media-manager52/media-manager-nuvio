@@ -30,6 +30,8 @@ use crate::{
 const LOCAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(2) };
 /// A ready file waits this long for its proper title; usually it is saved.
 const TITLE_LIMIT: Duration = Duration::from_secs(2);
+/// Long enough for a search that asks nobody.
+const IN_MEMORY: Duration = Duration::from_millis(60);
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(180);
 /// Shown cards plus the ones kept only for when those cannot play.
 const KEPT: usize = 20;
@@ -65,12 +67,27 @@ pub fn choice(app: &App, id: &str) -> Option<Choice> {
 /// card above the chosen one: it may have been skipped on purpose.
 pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
     let mut later = choices::after(app, choice);
+    // One may have been measured since the list was shown.
+    let mut candidates: Vec<Candidate> = later.iter().map(|c| c.candidate.clone()).collect();
+    measure::apply(app, &choice.target, &mut candidates);
+    for (other, candidate) in later.iter_mut().zip(candidates) {
+        other.candidate = candidate;
+    }
     later.retain(|c| rules::may_replace(choice, c));
     if !later.is_empty() {
         let avoid = choices::avoided(app, &choice.target);
         later.retain(|c| !avoid.holds(&c.candidate, names::same_upload_key));
     }
     later
+}
+
+/// Other uploads than the list held, for when nothing in it can stand in: the
+/// list may have missed a slow indexer. By now that one has answered.
+pub async fn look_again(app: &App, viewer: &Viewer, choice: &Choice) -> Vec<Choice> {
+    let mut found = ranked(app, viewer, &choice.target, false).await.unwrap_or_default();
+    found.retain(|c| c.candidate.release.upload_key() != choice.candidate.release.upload_key() && rules::may_replace(choice, c));
+    // Their addresses are used by whoever goes on watching.
+    if choices::save(app, &found, false) { found } else { Vec::new() }
 }
 
 /// Fast when something is ready; never waits longer than the TV allows.
@@ -84,13 +101,13 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     let started = Instant::now();
     let search = start(app, target);
     let local = local_files(app, target).await;
-    let early = if search.finished() { None } else { rules::early_answer(viewer.person.profile.children(), &local) };
+    let early = if search.succeeded() { None } else { early(app, viewer, target, &local, started).await };
     // On its own task: it saves the whole list even when the person got the
-    // ready files first or closed the page.
+    // early one or closed the page.
     let full = tokio::spawn(full_list(app.clone(), viewer.clone(), target.clone(), search.clone(), local));
     let list = match early {
-        None => full.await.ok(),
-        Some((ready, delay)) => full_or_early(full, started + delay, early_list(app, viewer, target, &search, ready)).await,
+        None => any(full).await,
+        Some(early) => full_or_early(full, early.at, early_list(app, viewer, target, &search, early)).await,
     };
     render(viewer, target, &list.unwrap_or_default())
 }
@@ -111,44 +128,113 @@ pub fn message_card(viewer: &Viewer, text: String) -> Card {
     }
 }
 
-/// The full list when it is there in time, else what can start now.
-async fn full_or_early<T>(mut full: JoinHandle<T>, until: Instant, early: impl Future<Output = Option<T>>) -> Option<T> {
-    if let Ok(done) = timeout_at(until, &mut full).await {
-        return done.ok();
-    }
-    match early.await {
-        Some(list) => Some(list),
-        None => full.await.ok(),
+/// The full list when it is there in time, else what can start now. `Err`: the
+/// list was made without the search, which failed.
+async fn full_or_early<T>(mut full: JoinHandle<Result<T, T>>, until: Instant, early: impl Future<Output = Option<T>>) -> Option<T> {
+    match timeout_at(until, &mut full).await {
+        Ok(Ok(Ok(done))) => Some(done),
+        Ok(Ok(Err(poor))) => early.await.or(Some(poor)),
+        Ok(Err(_)) => early.await,
+        Err(_) => match early.await {
+            Some(list) => Some(list),
+            None => any(full).await,
+        },
     }
 }
 
-async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, ready: Vec<Candidate>) -> Option<List> {
-    let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
-    let title = title.map_or_else(|| named_after(&ready), |t| (*t).clone());
-    let list = search.with_ids(viewer, |ids| arrange(target, &title, ids, ready, |c| cards::rank_all(viewer, target, &title, c)));
+async fn any<T>(full: JoinHandle<Result<T, T>>) -> Option<T> {
+    full.await.ok().map(|list| list.unwrap_or_else(|poor| poor))
+}
+
+/// What can be shown before the search is done.
+struct Early {
+    /// Of the last search, when its answer is in here.
+    title: Option<Title>,
+    candidates: Vec<Candidate>,
+    /// Can the upload to prepare be chosen from this?
+    whole: bool,
+    /// The search may be first until then.
+    at: Instant,
+}
+
+/// The last search's answer with what is ready now, else the ready files alone.
+async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate], started: Instant) -> Option<Early> {
+    let children = viewer.person.profile.children();
+    let (worker, wanted, files) = (app.clone(), target.clone(), local.to_vec());
+    let saved = tokio::task::spawn_blocking(move || {
+        let search::Saved { title, candidates, whole } = search::saved(&worker, &wanted)?;
+        Some((title, combine(&worker, &wanted, files, candidates), whole))
+    });
+    if let Ok(Some((title, candidates, whole))) = saved.await
+        && (!needs_danish(viewer, whole) || rules::good_for_children(&candidates))
+    {
+        // A search whose answers are all in memory is there in a moment.
+        return Some(Early { title: Some(title), candidates, whole, at: Instant::now() + IN_MEMORY });
+    }
+    let (candidates, delay) = rules::early_answer(children, local)?;
+    Some(Early { title: None, candidates, whole: false, at: started + delay })
+}
+
+/// Must an early list have Danish speech in it? For a child always. For an adult
+/// who asked for it, an answer from every indexer is good enough without.
+fn needs_danish(viewer: &Viewer, whole: bool) -> bool {
+    viewer.person.profile.children() || !whole && viewer.person.language == "danish_audio"
+}
+
+async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, early: Early) -> Option<List> {
+    let rank = |title: &Title, candidates| cards::rank_all(viewer, target, title, candidates);
+    let known = early.title.is_some();
+    let list = match early.title {
+        // Its own addresses: the full list puts the same uploads in another
+        // order, and what plays instead of a card follows the order shown.
+        Some(title) => arrange(target, &title, &mut Ids::default(), early.candidates, |c| rank(&title, c)),
+        None => {
+            let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
+            let title = title.map_or_else(|| named_after(&early.candidates), |t| (*t).clone());
+            search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| rank(&title, c)))
+        }
+    };
+    // The upload with Danish speech can be one this TV does not show.
+    let shown: Vec<Candidate> = list.choices[..list.shown].iter().map(|c| c.candidate.clone()).collect();
+    if known && needs_danish(viewer, early.whole) && !rules::good_for_children(&shown) {
+        return None;
+    }
     // The full list may have been saved this moment; it knows the order better.
-    (list.shown > 0 && choices::save(app, &list.choices, false)).then_some(list)
+    if list.shown == 0 || !choices::save(app, &list.choices, false) {
+        return None;
+    }
+    if early.whole {
+        nightly::list_opened(app, viewer, &list.choices);
+    }
+    Some(list)
 }
 
-async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>, local: Vec<Candidate>) -> List {
+async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>, local: Vec<Candidate>) -> Result<List, List> {
     let found = search.found().await;
     let title = search.title().await.map_or_else(|| named_after(&local), |t| (*t).clone());
-    let all = combine(&app, &target, local, found.as_deref());
+    let all = combine(&app, &target, local, found.as_ref().map(|f| f.candidates.clone()).unwrap_or_default());
     let list = search.with_ids(&viewer, |ids| arrange(&target, &title, ids, all, |c| cards::rank_all(&viewer, &target, &title, c)));
     if !choices::save(&app, &list.choices, true) {
         // Its addresses would not play.
-        return List::default();
+        return Err(List::default());
     }
     // A list that misses a slow indexer can miss the Danish upload: preparing
     // from it could be the wrong file.
-    if found.is_some_and(|f| !f.loading) {
+    let Some(found) = found else { return Err(list) };
+    // Nothing, and an indexer did not answer: that is no answer either.
+    if list.choices.is_empty() && !found.complete {
+        return Err(list);
+    }
+    if !found.loading {
         nightly::list_opened(&app, &viewer, &list.choices);
     }
-    list
+    Ok(list)
 }
 
 /// Ranked choices without cards, for the preparations: `ready` and `measured`
-/// are filled in and avoided uploads left out. They are not saved. An error means the search failed and nothing is ready either.
+/// are filled in and avoided uploads left out. They are not saved. In the
+/// background the last whole search answer will do: a person sees the same one.
+/// An error means the search failed and nothing is ready either.
 pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: bool) -> Result<Vec<Choice>> {
     if !people::may_open(app, viewer.person.profile, target) {
         return Ok(Vec::new());
@@ -163,6 +249,11 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
             _ => Err(anyhow::anyhow!("the search failed")),
         },
         None => timeout(BACKGROUND_LIMIT, async {
+            let (worker, wanted) = (app.clone(), target.clone());
+            let saved = tokio::task::spawn_blocking(move || search::saved(&worker, &wanted)).await?;
+            if let Some(search::Saved { title, candidates, .. }) = saved.filter(|s| s.whole) {
+                return Ok((title, Arc::new(search::Found { candidates, loading: false, complete: true })));
+            }
             let title = meta::title(app, target).await?;
             let found = search::find(app, target, &title, true).await?;
             Ok((title, Arc::new(found)))
@@ -175,7 +266,7 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
         Err(error) if local.is_empty() => return Err(error),
         Err(_) => (named_after(&local), None),
     };
-    let all = combine(app, target, local, found.as_deref());
+    let all = combine(app, target, local, found.map(|f| f.candidates.clone()).unwrap_or_default());
     let rank = |c| cards::rank_all(viewer, target, &title, c);
     let list = match &shared {
         Some(search) => search.with_ids(viewer, |ids| arrange(target, &title, ids, all, rank)),
@@ -187,9 +278,13 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
 fn start(app: &App, target: &Target) -> Arc<Search> {
     let (a, t) = (app.clone(), target.clone());
     let (b, u) = (app.clone(), target.clone());
-    app.streams
-        .searches
-        .start(target, async move { meta::title(&a, &t).await }, move |title| async move { search::find(&b, &u, &title, false).await })
+    app.streams.searches.start(target, async move { meta::title(&a, &t).await }, move |title| async move {
+        let found = search::find(&b, &u, &title, false).await?;
+        if found.loading {
+            search::finish_later(&b, &u, &title);
+        }
+        Ok(found)
+    })
 }
 
 /// A ready file is shown even when nobody could say what the title is called.
@@ -219,8 +314,7 @@ async fn local_files(app: &App, target: &Target) -> Vec<Candidate> {
     }
 }
 
-fn combine(app: &App, target: &Target, local: Vec<Candidate>, found: Option<&search::Found>) -> Vec<Candidate> {
-    let mut found = found.map(|f| f.candidates.clone()).unwrap_or_default();
+fn combine(app: &App, target: &Target, local: Vec<Candidate>, mut found: Vec<Candidate>) -> Vec<Candidate> {
     // Uploads can have died since the search, which is kept for minutes.
     let avoid = choices::avoided(app, target);
     found.retain(|c| !avoid.holds(c, names::same_upload_key));

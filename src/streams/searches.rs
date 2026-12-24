@@ -54,8 +54,9 @@ impl Ids {
     }
 }
 
-/// People with the same view see the same order and share one list.
-type View = (Profile, Option<bool>, String, String);
+/// Each person has their own addresses: what plays instead of a dead upload
+/// must not change under another person. Other settings give another order.
+type View = (String, Profile, Option<bool>, String, String);
 
 #[derive(Default)]
 struct Progress {
@@ -88,13 +89,15 @@ impl Search {
         progress.wait_for(|p| p.end.is_some()).await.ok()?.end.as_ref()?.found.clone()
     }
 
-    pub fn finished(&self) -> bool {
-        self.progress.borrow().end.is_some()
+    /// Its answer is there now, and is not empty only because an indexer failed.
+    pub fn succeeded(&self) -> bool {
+        let good = |found: &Arc<Found>| found.complete || !found.candidates.is_empty();
+        self.progress.borrow().end.as_ref().is_some_and(|end| end.found.as_ref().is_some_and(good))
     }
 
     pub fn with_ids<T>(&self, viewer: &Viewer, use_ids: impl FnOnce(&mut Ids) -> T) -> T {
         let p = &viewer.person;
-        let view = (p.profile, p.dolby_vision, p.device.clone(), p.language.clone());
+        let view = (p.id.clone(), p.profile, p.dolby_vision, p.device.clone(), p.language.clone());
         use_ids(lock(&self.lists).entry(view).or_default())
     }
 

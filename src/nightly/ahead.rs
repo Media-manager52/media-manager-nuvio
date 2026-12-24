@@ -9,7 +9,10 @@ use std::{
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Europe::Copenhagen;
 use serde_json::Value;
-use tokio::{sync::Mutex as Turn, time::timeout};
+use tokio::{
+    sync::Mutex as Turn,
+    time::{Instant, timeout},
+};
 
 use super::{Trouble, choose, plan, prepare_and_measure, ready};
 use crate::{
@@ -22,6 +25,9 @@ use crate::{
     streams::{self, Choice},
 };
 
+/// Uploads tried for an open list.
+const MOST_FOR_A_LIST: usize = 4;
+const LONGEST_FOR_A_LIST: Duration = Duration::from_secs(180);
 /// Children have their own share, however much the adults browse.
 const LISTS_PER_DAY: u32 = 100;
 const NEXT_PER_DAY: u32 = 200;
@@ -41,6 +47,8 @@ pub struct Ahead {
 struct Memory {
     /// What was asked for, and until when it is not done again.
     pauses: HashMap<String, i64>,
+    /// When a person last started a title.
+    pressed: HashMap<String, Instant>,
     day: NaiveDate,
     used: [u32; 3],
 }
@@ -80,6 +88,15 @@ fn memory<T>(app: &App, f: impl FnOnce(&mut Memory) -> T) -> T {
     f(&mut app.nightly.ahead.memory.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// A person starts the title now. The playback finds a file that works by
+/// itself, so no further one is prepared ahead for it.
+pub fn play_pressed(app: &App, target: &Target) {
+    memory(app, |m| {
+        m.pressed.retain(|_, at| at.elapsed() < WAIT);
+        m.pressed.insert(title_key(target), Instant::now());
+    });
+}
+
 /// Is a person well into an episode? About two thirds, counted against the
 /// upload's size, which is a little larger than the video. A quarter must have
 /// been sent, so a jump forward alone does not count.
@@ -88,23 +105,34 @@ pub fn well_into(size: u64, position: u64, sent: u64, watched_seconds: i64) -> b
 }
 
 /// For `streams::list`, with the finished list: prepares and measures the most
-/// useful upload while the person reads. Returns at once. Only that one is
-/// tried, and never with the downloads kept for people. Does nothing when
-/// something good can start already or another title is being prepared ahead.
+/// useful upload while the person reads. Returns at once. When it is dead the
+/// next is tried, so the card finds one that plays; never with the downloads
+/// kept for people. Does nothing when something good can start already or
+/// another title is being prepared ahead.
 pub fn list_opened(app: &App, viewer: &Viewer, choices: &[Choice]) {
     let children = viewer.person.profile.children();
     if covered(viewer, choices) {
         return;
     }
     let held = plan::held_back(&app.config.indexers, &budget::usage(app), now());
-    let Some(choice) = choose::pick(choices, children, &HashSet::new(), &held, true).cloned() else { return };
+    let (mut order, mut skip) = (Vec::new(), HashSet::new());
+    while order.len() < MOST_FOR_A_LIST
+        && let Some(choice) = choose::pick(choices, children, &skip, &held, order.is_empty())
+    {
+        skip.insert(choice.candidate.release.upload_key());
+        order.push(choice.clone());
+    }
+    if order.is_empty() {
+        return;
+    }
     let app = app.clone();
     tokio::spawn(async move {
         let Ok(_turn) = app.nightly.ahead.turn.try_lock() else { return };
         let why = if children { Why::ChildList } else { Why::AdultList };
-        let key = format!("list {children} {}", title_key(&choice.target));
+        let key = format!("list {children} {}", title_key(&order[0].target));
         if memory(&app, |m| m.claim(key, now(), TITLE_PAUSE) && m.within_day(why, Utc::now())) {
-            first_that_works(&app, &[choice], true).await;
+            // The turn is needed for next episodes too.
+            let _ = timeout(LONGEST_FOR_A_LIST, first_that_works(&app, &order, true)).await;
         }
     });
 }
@@ -160,8 +188,12 @@ fn title_key(target: &Target) -> String {
 }
 
 async fn first_that_works(app: &App, order: &[Choice], background: bool) {
-    for choice in order.iter().take(super::MAX_TRIES) {
+    for choice in order {
         let title = choice.target.stremio_id();
+        // Also when that was before this began: the full list can be ready after.
+        if memory(app, |m| m.pressed.get(&title_key(&choice.target)).is_some_and(|at| at.elapsed() < WAIT)) {
+            return;
+        }
         match prepare_and_measure(app, choice, background).await {
             Ok(_) => return tracing::info!(title, "prepared ahead"),
             Err(Trouble::Silent) => return tracing::info!(title, "could not prepare ahead: no answer"),
