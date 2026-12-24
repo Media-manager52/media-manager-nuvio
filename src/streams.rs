@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// AltMount's folder is a network mount: a hanging one must not hold the TV.
-const LOCAL_LIMIT: Duration = Duration::from_secs(2);
+const LOCAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(2) };
 /// A ready file waits this long for its proper title; usually it is saved.
 const TITLE_LIMIT: Duration = Duration::from_secs(2);
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(180);
@@ -201,17 +201,17 @@ fn named_after(files: &[Candidate]) -> Title {
 
 /// What can start at once, with its measurements.
 async fn local_files(app: &App, target: &Target) -> Vec<Candidate> {
-    let (app, target) = (app.clone(), target.clone());
-    let work = tokio::task::spawn_blocking(move || {
-        let mut files = altmount::ready_for(&app, &target);
-        files.extend(library::find(&app, &target));
-        let avoid = choices::avoided(&app, &target);
+    let target = target.clone();
+    let work = altmount::aside(app, move |app| {
+        let mut files = altmount::ready_for(app, &target);
+        files.extend(library::find(app, &target));
+        let avoid = choices::avoided(app, &target);
         files.retain(|c| !avoid.holds(c, names::same_upload_key));
-        measure::apply(&app, &target, &mut files);
+        measure::apply(app, &target, &mut files);
         files
     });
     match timeout(LOCAL_LIMIT, work).await {
-        Ok(Ok(files)) => files,
+        Ok(Some(files)) => files,
         _ => {
             tracing::warn!("prepared files could not be read in time");
             Vec::new()
