@@ -84,13 +84,13 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     let started = Instant::now();
     let search = start(app, target);
     let local = local_files(app, target).await;
-    let early = if search.finished() { None } else { rules::early_answer(viewer.person.profile.children(), &local) };
+    let early = if search.finished() { None } else { early(app, viewer, target, &local).await };
     // On its own task: it saves the whole list even when the person got the
-    // ready files first or closed the page.
+    // early one or closed the page.
     let full = tokio::spawn(full_list(app.clone(), viewer.clone(), target.clone(), search.clone(), local));
     let list = match early {
         None => full.await.ok(),
-        Some((ready, delay)) => full_or_early(full, started + delay, early_list(app, viewer, target, &search, ready)).await,
+        Some(early) => full_or_early(full, started + early.delay, early_list(app, viewer, target, &search, early)).await,
     };
     render(viewer, target, &list.unwrap_or_default())
 }
@@ -122,18 +122,54 @@ async fn full_or_early<T>(mut full: JoinHandle<T>, until: Instant, early: impl F
     }
 }
 
-async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, ready: Vec<Candidate>) -> Option<List> {
-    let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
-    let title = title.map_or_else(|| named_after(&ready), |t| (*t).clone());
-    let list = search.with_ids(viewer, |ids| arrange(target, &title, ids, ready, |c| cards::rank_all(viewer, target, &title, c)));
+/// What can be shown before the search is done.
+struct Early {
+    /// Known when it is the last search's whole answer.
+    title: Option<Title>,
+    candidates: Vec<Candidate>,
+    /// How long the search gets to be first.
+    delay: Duration,
+}
+
+/// The last search's answer with what is ready now, else the ready files alone.
+async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate]) -> Option<Early> {
+    let (worker, wanted, files) = (app.clone(), target.clone(), local.to_vec());
+    let saved = tokio::task::spawn_blocking(move || {
+        let (title, found) = search::saved(&worker, &wanted)?;
+        Some(Early { title: Some(title), candidates: combine(&worker, &wanted, files, found), delay: Duration::ZERO })
+    });
+    if let Ok(Some(early)) = saved.await {
+        return Some(early);
+    }
+    let (candidates, delay) = rules::early_answer(viewer.person.profile.children(), local)?;
+    Some(Early { title: None, candidates, delay })
+}
+
+async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, early: Early) -> Option<List> {
+    let whole = early.title.is_some();
+    let title = match early.title {
+        Some(title) => title,
+        None => {
+            let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
+            title.map_or_else(|| named_after(&early.candidates), |t| (*t).clone())
+        }
+    };
+    let list =
+        search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| cards::rank_all(viewer, target, &title, c)));
     // The full list may have been saved this moment; it knows the order better.
-    (list.shown > 0 && choices::save(app, &list.choices, false)).then_some(list)
+    if list.shown == 0 || !choices::save(app, &list.choices, false) {
+        return None;
+    }
+    if whole {
+        nightly::list_opened(app, viewer, &list.choices);
+    }
+    Some(list)
 }
 
 async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>, local: Vec<Candidate>) -> List {
     let found = search.found().await;
     let title = search.title().await.map_or_else(|| named_after(&local), |t| (*t).clone());
-    let all = combine(&app, &target, local, found.as_deref());
+    let all = combine(&app, &target, local, found.as_ref().map(|f| f.candidates.clone()).unwrap_or_default());
     let list = search.with_ids(&viewer, |ids| arrange(&target, &title, ids, all, |c| cards::rank_all(&viewer, &target, &title, c)));
     if !choices::save(&app, &list.choices, true) {
         // Its addresses would not play.
@@ -175,7 +211,7 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
         Err(error) if local.is_empty() => return Err(error),
         Err(_) => (named_after(&local), None),
     };
-    let all = combine(app, target, local, found.as_deref());
+    let all = combine(app, target, local, found.map(|f| f.candidates.clone()).unwrap_or_default());
     let rank = |c| cards::rank_all(viewer, target, &title, c);
     let list = match &shared {
         Some(search) => search.with_ids(viewer, |ids| arrange(target, &title, ids, all, rank)),
@@ -187,9 +223,13 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
 fn start(app: &App, target: &Target) -> Arc<Search> {
     let (a, t) = (app.clone(), target.clone());
     let (b, u) = (app.clone(), target.clone());
-    app.streams
-        .searches
-        .start(target, async move { meta::title(&a, &t).await }, move |title| async move { search::find(&b, &u, &title, false).await })
+    app.streams.searches.start(target, async move { meta::title(&a, &t).await }, move |title| async move {
+        let found = search::find(&b, &u, &title, false).await?;
+        if found.loading {
+            search::finish_later(&b, &u, &title);
+        }
+        Ok(found)
+    })
 }
 
 /// A ready file is shown even when nobody could say what the title is called.
@@ -219,8 +259,7 @@ async fn local_files(app: &App, target: &Target) -> Vec<Candidate> {
     }
 }
 
-fn combine(app: &App, target: &Target, local: Vec<Candidate>, found: Option<&search::Found>) -> Vec<Candidate> {
-    let mut found = found.map(|f| f.candidates.clone()).unwrap_or_default();
+fn combine(app: &App, target: &Target, local: Vec<Candidate>, mut found: Vec<Candidate>) -> Vec<Candidate> {
     // Uploads can have died since the search, which is kept for minutes.
     let avoid = choices::avoided(app, target);
     found.retain(|c| !avoid.holds(c, names::same_upload_key));

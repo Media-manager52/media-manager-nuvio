@@ -5,8 +5,9 @@
 //! late for one list is simply there for the next. (A season's answer is kept for
 //! its other episodes by `indexers`.)
 mod merge;
+mod saved;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,6 +22,7 @@ use futures::FutureExt;
 use tokio::{sync::watch, time::Instant};
 
 use merge::Upload;
+pub use saved::worth_renewing;
 
 use crate::{
     app::App,
@@ -55,6 +57,10 @@ const LIMITS: Limits = Limits {
     keep: Duration::from_secs(5 * 60),
     keep_failure: Duration::from_secs(90),
 };
+
+/// Together a little more than an indexer's whole time.
+const LATER: Duration = Duration::from_secs(8);
+const LATER_LOOKS: usize = 5;
 
 #[derive(Default)]
 pub struct State(Arc<Mutex<Memory>>);
@@ -140,6 +146,63 @@ pub struct Found {
     pub complete: bool,
 }
 
+/// What an indexer's answer goes through before it is shown: nothing that is
+/// known not to work, and no indexer that has no download left.
+struct Shown {
+    avoid: merge::Avoid,
+    used_up: HashSet<String>,
+    resting: HashSet<String>,
+}
+
+impl Shown {
+    fn load(app: &App, target: &Target, title: &Title) -> Result<Shown> {
+        let avoid = merge::Avoid::load(app, target, title)?;
+        let usage = indexers::budget::usage(app);
+        let now = crate::db::now();
+        let resting = |u: &&indexers::budget::Usage| u.cooling_down_until.is_some_and(|until| until > now);
+        Ok(Shown {
+            avoid,
+            // Without a download left, an upload cannot be fetched: another
+            // indexer's copy must be chosen. (Prepared files do not come from here.)
+            used_up: usage.iter().filter(|u| u.no_grabs).map(|u| u.indexer.clone()).collect(),
+            resting: usage.iter().filter(resting).map(|u| u.indexer.clone()).collect(),
+        })
+    }
+
+    fn usable(&self, upload: &Upload) -> bool {
+        !self.used_up.contains(&upload.release.indexer) && !self.avoid.covers(upload)
+    }
+
+    fn merge(&self, mut uploads: Vec<Upload>) -> Vec<Candidate> {
+        uploads.retain(|u| self.usable(u));
+        merge::merge(uploads, |indexer| self.resting.contains(indexer))
+    }
+}
+
+/// The last full answer for the title, when it is still good enough to show.
+/// Asks nobody.
+pub fn saved(app: &App, target: &Target) -> Option<(Title, Vec<Candidate>)> {
+    let (title, mut uploads) = saved::read(app, target)?;
+    // The owner may have removed or stopped an indexer since.
+    uploads.retain(|u| app.config.indexers.iter().any(|i| i.name == u.release.indexer && !i.disabled));
+    let candidates = Shown::load(app, target, &title).ok()?.merge(uploads);
+    (!candidates.is_empty()).then_some((title, candidates))
+}
+
+/// Waits for the indexers that were too slow for a list, so that the whole
+/// answer is saved. Asks nobody again.
+pub fn finish_later(app: &App, target: &Target, title: &Title) {
+    let (app, target, title) = (app.clone(), target.clone(), title.clone());
+    tokio::spawn(async move {
+        for _ in 0..LATER_LOOKS {
+            tokio::time::sleep(LATER).await;
+            if !matches!(find(&app, &target, &title, false).await, Ok(Found { loading: true, .. })) {
+                return;
+            }
+        }
+    });
+}
+
 pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -> Result<Found> {
     let sport = merge::is_sport(target, title);
     let asked = |i: &&Indexer| !i.disabled && !(sport && (i.no_sport || i.kind == "oldboys"));
@@ -147,15 +210,7 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
     if indexers.is_empty() {
         bail!("no indexer is set up for this title");
     }
-    let avoid = merge::Avoid::load(app, target, title)?;
-    let usage = indexers::budget::usage(app);
-    // Without a download left, an upload cannot be fetched: another indexer's
-    // copy must be chosen. (Prepared files do not come from here.)
-    let used_up: HashSet<&str> = usage.iter().filter(|u| u.no_grabs).map(|u| u.indexer.as_str()).collect();
-    let now = crate::db::now();
-    let resting: HashSet<&str> =
-        usage.iter().filter(|u| u.cooling_down_until.is_some_and(|until| until > now)).map(|u| u.indexer.as_str()).collect();
-
+    let shown = Shown::load(app, target, title)?;
     let ask = {
         let (app, target, title) = (app.clone(), target.clone(), title.clone());
         move |indexer: Indexer| {
@@ -180,9 +235,8 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
             })
         }
     };
-    let usable = |u: &Upload| !used_up.contains(u.release.indexer.as_str()) && !avoid.covers(u);
     let search = Search { target: target.clone(), background, ask, read };
-    let (uploads, gaps) = gather(&app.search, &indexers, search, &LIMITS, usable).await?;
+    let (uploads, gaps) = gather(&app.search, &indexers, search, &LIMITS, |u| shown.usable(u)).await?;
     // One that has used its day adds nothing by being asked again soon.
     let soon = crate::db::now() + LIMITS.keep.as_secs() as i64;
     let away: HashSet<String> = indexers::budget::usage(app)
@@ -194,7 +248,12 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
         .map(|u| u.indexer)
         .collect();
     let complete = !gaps.loading && gaps.failed.iter().all(|name| away.contains(name));
-    Ok(Found { candidates: merge::merge(uploads, |indexer| resting.contains(indexer)), loading: gaps.loading, complete })
+    if !gaps.loading
+        && let Err(error) = saved::write(app, target, title, &uploads, complete)
+    {
+        tracing::warn!("a search answer could not be saved: {error:#}");
+    }
+    Ok(Found { candidates: shown.merge(uploads), loading: gaps.loading, complete })
 }
 
 /// What to ask for, how to ask one indexer (its uploads, and whether that is
@@ -216,8 +275,8 @@ struct Gaps {
     failed: Vec<String>,
 }
 
-/// The usable uploads of every indexer that answered in time, in the order of
-/// `indexers`, and what is missing.
+/// The uploads of every indexer that answered in time, in the order of
+/// `indexers`, and what is missing. Only `usable` ones end the wait.
 async fn gather<A, F, R>(
     state: &State,
     indexers: &[Indexer],
@@ -242,6 +301,8 @@ where
             }
         }
         let wait = |indexer: &Indexer| match () {
+            // Nobody waits for it, so it waits for everybody.
+            _ if search.background => limits.indexer,
             _ if indexer.kind == "oldboys" => limits.oldboys,
             _ if !danish => limits.no_danish,
             _ => limits.enough,
@@ -270,7 +331,7 @@ where
     let mut all = Vec::new();
     for status in &statuses {
         if let Status::Found { uploads, .. } = status {
-            all.extend(uploads.iter().filter(|u| usable(u)).cloned());
+            all.extend(uploads.iter().cloned());
         }
     }
     Ok((all, gaps))

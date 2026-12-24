@@ -231,7 +231,7 @@ async fn unusable_danish_does_not_end_the_wait() {
     };
     let started = Instant::now();
     let (uploads, _) = gather(&state, &indexers(&["a", "b"]), search(movie(), false, ask), &FAST, |_| false).await.unwrap();
-    assert!(uploads.is_empty() && started.elapsed() >= FAST.no_danish);
+    assert!(uploads.len() == 1 && started.elapsed() >= FAST.no_danish);
 }
 
 #[test]
@@ -439,4 +439,14 @@ async fn no_card_from_an_indexer_without_downloads() {
         }
         assert_eq!(find(&app, &movie(), &title, false).await.unwrap().candidates.len(), cards, "stopped: {stopped}");
     }
+}
+
+/// Uploads of indexer A as the last answer for a title.
+pub fn save(app: &App, target: &Target, title: &Title, names: &[&str]) {
+    let read = |name: &&str| {
+        let release = Release { size: 4 << 30, ..release("A", name, name) };
+        Upload { key: crate::names::same_upload_key(name), facts: crate::names::parse(name), release }
+    };
+    let uploads: Vec<Upload> = names.iter().map(read).collect();
+    saved::write(app, target, title, &uploads, true).unwrap();
 }

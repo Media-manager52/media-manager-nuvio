@@ -555,3 +555,22 @@ async fn a_hanging_mount_has_a_limited_number_of_threads() {
     assert!(local_files(&app, &movie()).await.is_empty(), "no thread is free");
     drop(release);
 }
+
+/// A title searched for before opens at once, also when no indexer answers.
+#[tokio::test]
+async fn the_last_answer_is_shown_while_the_search_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, _| {
+        let one = Indexer { name: "A".into(), kind: "newznab".into(), url: "http://127.0.0.1:9".into(), ..Default::default() };
+        config.indexers = vec![one];
+    });
+    let title = Title { name: "Film".into(), year: 1999, original_language: Some("en".into()), ..Default::default() };
+    search::tests::save(&app, &movie(), &title, &["Film.1999.1080p.WEB-DL-A", "Film.1999.2160p.WEB-DL-B", "Film.1999.1080p-Dead"]);
+    avoid(&app, "A|Film.1999.1080p-Dead", "tt0133093", "Film.1999.1080p-Dead", now() + 60);
+    let started = Instant::now();
+    let cards = list(&app, &viewer(Profile::Main, None), &movie()).await;
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    let id = cards[0].url.rsplit('/').next().unwrap();
+    assert_eq!(choice(&app, id).unwrap().title.name, "Film");
+}

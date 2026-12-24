@@ -3,6 +3,7 @@
 mod ahead;
 mod choose;
 mod plan;
+mod renew;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -63,6 +64,8 @@ pub struct Report {
     pub skipped: u32,
     /// Titles the night had no time for.
     pub not_reached: u32,
+    /// Titles that got a new search answer, so their lists open at once.
+    pub searched: u32,
     pub stopped_because: String,
 }
 
@@ -83,10 +86,16 @@ pub async fn run(app: &App) -> Result<Report> {
     if let Err(error) = sports::nightly(app).await {
         tracing::warn!("sports lists: {error:#}");
     }
-    report.stopped_because = match timeout(Duration::from_secs(30), altmount::status(app)).await {
-        Ok(Ok(_)) => night(app, plan::end_time(Utc::now()), &mut report).await?,
-        _ => "AltMount svarer ikke".into(),
+    let end = plan::end_time(Utc::now());
+    let prepare = async {
+        Ok::<_, anyhow::Error>(match timeout(Duration::from_secs(30), altmount::status(app)).await {
+            Ok(Ok(_)) => night(app, end, &mut report).await?,
+            _ => "AltMount svarer ikke".into(),
+        })
     };
+    let (stopped_because, searched) = tokio::join!(prepare, renew::searches(app, end));
+    report.stopped_because = stopped_because?;
+    report.searched = searched;
     report.finished_at = now();
     Ok(report)
 }
@@ -173,10 +182,19 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
     });
     let mut jobs: Vec<Job> = tonight.collect();
     let month = Utc::now().with_timezone(&Copenhagen).month();
-    let mut problem = None;
+    let (rows, problem) = catalogs(app);
+    for part in &plan::PARTS {
+        jobs.extend(rows.iter().flat_map(|(profile, rows)| plan::front_page(rows, &data::current(app, *profile), *profile, month, part)));
+    }
+    (plan::each_once(jobs), problem)
+}
+
+/// The rows of both catalogs, and what could not be read. Children first.
+fn catalogs(app: &App) -> (Vec<(Profile, settings::Settings)>, Option<String>) {
+    let (mut catalogs, mut problem) = (Vec::new(), None);
     for profile in [Profile::Kids, Profile::Main] {
         match settings::load(&settings::path(app, profile)) {
-            Ok(rows) => jobs.extend(plan::front_page(&rows, &data::current(app, profile), profile, month)),
+            Ok(rows) => catalogs.push((profile, rows)),
             Err(error) => {
                 tracing::warn!(%error, "nightly: catalog settings");
                 let whose = if profile.children() { "børnenes" } else { "de voksnes" };
@@ -184,7 +202,7 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
             }
         }
     }
-    (plan::each_once(jobs), problem)
+    (catalogs, problem)
 }
 
 /// Is a good file ready already? Asks no indexer.

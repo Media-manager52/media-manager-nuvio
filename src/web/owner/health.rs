@@ -245,7 +245,14 @@ pub fn read_job(job: (&'static str, &'static str, &'static str), time: &str, sav
                 details.extend(report["stopped_because"].as_str().filter(|s| !s.is_empty()).map(String::from));
                 let (ready, failed) = (count("measured"), count("failed"));
                 let level = if ready == 0 && failed > 0 { Level::Note } else { Level::Good };
-                (level, format!("{ready} gjort klar, {failed} mislykkedes, {} sprunget over.", count("skipped")))
+                let searched = count("searched");
+                (
+                    level,
+                    format!(
+                        "{ready} gjort klar, {failed} mislykkedes, {} sprunget over. {searched} titler slået op på forhånd.",
+                        count("skipped")
+                    ),
+                )
             }
             _ => (Level::Good, "Gemt.".into()),
         };

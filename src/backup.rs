@@ -110,6 +110,8 @@ fn copy(data: &Path, config: &Path, to: &Path) -> Result<()> {
         let mut target = Connection::open(to)?;
         Backup::new(&source, &mut target)?.run_to_completion(i32::MAX, std::time::Duration::from_millis(100), None)?;
         target.pragma_update(None, "journal_mode", "DELETE")?;
+        // They are found again by themselves and would be most of the file.
+        target.execute_batch("DROP TABLE IF EXISTS searches; VACUUM")?;
         target.execute_batch("CREATE TABLE backup_files (name TEXT PRIMARY KEY, content BLOB NOT NULL) STRICT")?;
         for (name, content) in &files {
             target.execute("INSERT INTO backup_files VALUES(?1,?2)", params![name, content])?;
