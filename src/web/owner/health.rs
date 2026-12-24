@@ -84,6 +84,7 @@ pub async fn gather(app: &App, started: i64) -> Facts {
         indexer_check(&indexers(app), now),
         disk_check(disk, database),
         backup_check(backups.first().map(|b| b.2), &config.backup_time, now),
+        lists_check(crate::search::saved_answers(app)),
     ];
     Facts { checks, jobs: jobs.collect(), backups }
 }
@@ -178,6 +179,15 @@ pub fn backup_check(newest: Option<i64>, time: &str, now: i64) -> Check {
     Check { level, label: "Nyeste sikkerhedskopi", text }
 }
 
+/// How many titles have a search answer ready.
+fn lists_check(ready: u32) -> Check {
+    let (level, text) = match ready {
+        0 => (Level::Note, "Ingen endnu. De bliver fundet lidt efter lidt, når kataloget er bygget.".into()),
+        n => (Level::Good, format!("{n} titler er slået op på forhånd, så deres lister åbner med det samme.")),
+    };
+    Check { level, label: "Lister klar på forhånd", text }
+}
+
 impl Indexer {
     pub fn used_up(&self) -> bool {
         self.searches.1 > 0 && self.searches.0 >= self.searches.1
@@ -245,14 +255,7 @@ pub fn read_job(job: (&'static str, &'static str, &'static str), time: &str, sav
                 details.extend(report["stopped_because"].as_str().filter(|s| !s.is_empty()).map(String::from));
                 let (ready, failed) = (count("measured"), count("failed"));
                 let level = if ready == 0 && failed > 0 { Level::Note } else { Level::Good };
-                let searched = count("searched");
-                (
-                    level,
-                    format!(
-                        "{ready} gjort klar, {failed} mislykkedes, {} sprunget over. {searched} titler slået op på forhånd.",
-                        count("skipped")
-                    ),
-                )
+                (level, format!("{ready} gjort klar, {failed} mislykkedes, {} sprunget over.", count("skipped")))
             }
             _ => (Level::Good, "Gemt.".into()),
         };

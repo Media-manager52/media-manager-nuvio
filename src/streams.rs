@@ -156,6 +156,10 @@ async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search
     };
     let list =
         search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| cards::rank_all(viewer, target, &title, c)));
+    // A film that only was in the cinema last time may be out by now.
+    if whole && list.choices.first().is_none_or(|c| c.candidate.facts.cam) {
+        return None;
+    }
     // The full list may have been saved this moment; it knows the order better.
     if list.shown == 0 || !choices::save(app, &list.choices, false) {
         return None;

@@ -16,6 +16,7 @@ use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
 pub use ahead::{list_opened, next_episode, well_into};
+pub use renew::searches_forever;
 
 use crate::{
     altmount,
@@ -64,8 +65,6 @@ pub struct Report {
     pub skipped: u32,
     /// Titles the night had no time for.
     pub not_reached: u32,
-    /// Titles that got a new search answer, so their lists open at once.
-    pub searched: u32,
     pub stopped_because: String,
 }
 
@@ -86,16 +85,10 @@ pub async fn run(app: &App) -> Result<Report> {
     if let Err(error) = sports::nightly(app).await {
         tracing::warn!("sports lists: {error:#}");
     }
-    let end = plan::end_time(Utc::now());
-    let prepare = async {
-        Ok::<_, anyhow::Error>(match timeout(Duration::from_secs(30), altmount::status(app)).await {
-            Ok(Ok(_)) => night(app, end, &mut report).await?,
-            _ => "AltMount svarer ikke".into(),
-        })
+    report.stopped_because = match timeout(Duration::from_secs(30), altmount::status(app)).await {
+        Ok(Ok(_)) => night(app, plan::end_time(Utc::now()), &mut report).await?,
+        _ => "AltMount svarer ikke".into(),
     };
-    let (stopped_because, searched) = tokio::join!(prepare, renew::searches(app, end));
-    report.stopped_because = stopped_because?;
-    report.searched = searched;
     report.finished_at = now();
     Ok(report)
 }

@@ -241,7 +241,7 @@ fn what_a_job_says() {
             "04:15",
             json!({"started_at": night, "ok": true, "report": {"measured": 0, "failed": 7, "skipped": 1}}),
             Level::Note,
-            "Færdig i dag kl. 04.00. 0 gjort klar, 7 mislykkedes, 1 sprunget over. 0 titler slået op på forhånd.",
+            "Færdig i dag kl. 04.00. 0 gjort klar, 7 mislykkedes, 1 sprunget over.",
         ),
     ] {
         let job = read_job(JOBS[name], time, &saved, restarted, now);

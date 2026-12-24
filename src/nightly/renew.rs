@@ -1,10 +1,14 @@
-//! Searches ahead for the titles in the catalogs, so their lists open at once.
-use std::{collections::HashSet, time::Duration};
+//! Searches ahead, day and night, for the titles in the catalogs, so their
+//! lists open at once.
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use futures::{StreamExt, stream};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use super::plan;
 use crate::{
@@ -20,19 +24,39 @@ use crate::{
 /// Titles at a time. Each indexer still gets one request at a time with its
 /// own pause, and people always go first.
 const TOGETHER: usize = 4;
+/// Then the order is made again: people have watched something meanwhile.
+const ROUND: usize = 60;
 const LONGEST: Duration = Duration::from_secs(300);
+const PAUSE: Duration = Duration::from_secs(10 * 60);
+/// A title that gave no answer is left alone this long.
+const TRY_AGAIN: i64 = 20 * 3600;
 
-/// How many titles got a new answer. Stops at `end`, and when an
-/// indexer only has the searches left that are for people.
-pub async fn searches(app: &App, end: i64) -> u32 {
-    let may_go_on = || now() < end && plan::searches_used(&app.config.indexers, &budget::usage(app)).is_none();
-    let answers = stream::iter(titles(app).await)
+/// Start it once with `tokio::spawn`.
+pub async fn searches_forever(newest: App) {
+    let mut tried = HashMap::new();
+    loop {
+        let app = newest.current();
+        tried.retain(|_, at| *at > now() - TRY_AGAIN);
+        // On its own task: a crash must not end the loop.
+        let titles: Vec<Target> =
+            titles(&app).await.into_iter().filter(|t| !tried.contains_key(t) && search::worth_renewing(&app, t)).take(ROUND).collect();
+        tried.extend(titles.iter().map(|t| (t.clone(), now())));
+        if titles.is_empty() || !matches!(tokio::spawn(round(app, titles)).await, Ok(true)) {
+            sleep(PAUSE).await;
+        }
+    }
+}
+
+/// False when an indexer only has the searches left that are for people.
+async fn round(app: App, titles: Vec<Target>) -> bool {
+    let may_go_on = || !app.config.indexers.is_empty() && plan::searches_used(&app.config.indexers, &budget::usage(&app)).is_none();
+    let answers = stream::iter(titles)
         .take_while(|_| std::future::ready(may_go_on()))
-        .map(|target| async move { timeout(LONGEST, search_for(app, &target)).await.unwrap_or(false) })
+        .map(|target| timeout(LONGEST, search_for(&app, target)))
         .buffer_unordered(TOGETHER);
-    let searched = answers.filter(|found| std::future::ready(*found)).count().await as u32;
-    tracing::info!(searched, "titles searched for ahead");
-    searched
+    let found = answers.filter(|answer| std::future::ready(matches!(answer, Ok(true)))).count().await;
+    tracing::info!(found, "titles searched for ahead");
+    may_go_on()
 }
 
 /// Each title once, the likeliest first.
@@ -48,11 +72,8 @@ async fn titles(app: &App) -> Vec<Target> {
     parts.into_iter().flatten().filter(|target| seen.insert(target.clone())).collect()
 }
 
-async fn search_for(app: &App, target: &Target) -> bool {
-    if !search::worth_renewing(app, target) {
-        return false;
-    }
-    let Ok(title) = meta::title(app, target).await else { return false };
+async fn search_for(app: &App, target: Target) -> bool {
+    let Ok(title) = meta::title(app, &target).await else { return false };
     // `find` saves the answer. It waits for every indexer, so no list has to.
-    search::find(app, target, &title, true).await.is_ok_and(|found| !found.candidates.is_empty())
+    search::find(app, &target, &title, true).await.is_ok_and(|found| !found.candidates.is_empty())
 }

@@ -36,16 +36,16 @@ pub fn good_for(target: &Target, title: &Title, now: i64) -> i64 {
         return match now - aired.timestamp() {
             age if age < 3 * DAY => 2 * HOUR,
             age if age < 30 * DAY => 36 * HOUR,
-            _ => 14 * DAY,
+            _ => 21 * DAY,
         };
     }
     let this_year = DateTime::<Utc>::from_timestamp(now, 0).map_or(0, |at| at.year());
     match this_year - i32::from(title.year) {
         // An episode or event nobody knows the day of can be from today.
         _ if title.year == 0 || target.is_event() || target.kind == Kind::Series => 2 * HOUR,
-        ..=0 => 36 * HOUR,
-        1 => 3 * DAY,
-        _ => 14 * DAY,
+        ..=0 => 3 * DAY,
+        1 => 7 * DAY,
+        _ => 21 * DAY,
     }
 }
 
@@ -108,6 +108,11 @@ pub fn worth_renewing(app: &App, target: &Target) -> bool {
     !app.db.with(|c| c.query_row(sql, params![target.stremio_id(), target.kind.as_str(), now()], |r| r.get(0))).unwrap_or(false)
 }
 
+/// Titles whose list opens at once.
+pub fn count(app: &App) -> u32 {
+    app.db.with(|c| c.query_row("SELECT count(*) FROM searches WHERE until>?1", [now()], |r| r.get(0))).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,14 +135,14 @@ mod tests {
             good_for(&Target::parse(kind, id).unwrap(), &title, now) / HOUR
         };
         for (id, year, aired, hours) in [
-            ("tt1", 2026, "", 36),
-            ("tt1", 2027, "", 36),
-            ("tt1", 2025, "", 3 * 24),
-            ("tt1", 1999, "", 14 * 24),
+            ("tt1", 2026, "", 3 * 24),
+            ("tt1", 2027, "", 3 * 24),
+            ("tt1", 2025, "", 7 * 24),
+            ("tt1", 1999, "", 21 * 24),
             ("tt1", 0, "", 2),
             ("ufc:2026-12-20", 2026, "", 2),
             ("tt1:1:1", 1999, "", 2),
-            ("tt1:1:1", 1999, "1999-01-01T00:00:00Z", 14 * 24),
+            ("tt1:1:1", 1999, "1999-01-01T00:00:00Z", 21 * 24),
             ("tt1:1:1", 1999, "2026-12-10T00:00:00Z", 36),
             ("tt1:1:1", 1999, "2026-12-23T00:00:00Z", 2),
             ("tt1:1:1", 1999, "2026-12-31T00:00:00Z", 2),
@@ -172,9 +177,9 @@ mod tests {
         write(&app, &target, &film(1999), &many, false).unwrap();
         assert_eq!(read(&app, &target).unwrap().1.len(), 4, "half an answer does not replace a whole one");
         let later = |by: i64| app.db.with(|c| c.execute("UPDATE searches SET at=at-?1, until=until-?1", [by])).unwrap();
-        later(8 * DAY);
+        later(11 * DAY);
         assert!(read(&app, &target).is_some() && worth_renewing(&app, &target));
-        later(7 * DAY);
+        later(11 * DAY);
         assert!(read(&app, &target).is_none());
     }
 }
