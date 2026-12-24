@@ -23,8 +23,8 @@ use crate::{
     db::now,
     indexers::budget,
     library, measure, meta,
-    model::{Candidate, Measured, Person, Profile, Target, Viewer},
-    playback::live,
+    model::{Measured, Person, Profile, Target, Viewer},
+    playback::{live, play},
     sports,
     streams::{self, Choice},
 };
@@ -211,7 +211,7 @@ async fn ready(app: &App, target: &Target, danish: bool) -> Option<bool> {
 async fn quiet(app: &App, end: i64) -> bool {
     let mut busy = false;
     while now() < end {
-        let watching = !live::now_playing(app).is_empty();
+        let watching = live::anybody_watching(app);
         if !watching && !busy {
             return true;
         }
@@ -304,43 +304,32 @@ async fn prepare_and_measure(app: &App, choice: &Choice, background: bool) -> Re
     match timeout(MEASURE_WAIT, measure::measure(app, target, candidate, &prepared.path)).await {
         Ok(Ok(measured)) => Ok(measured),
         Ok(Err(error)) if error.downcast_ref::<measure::Unplayable>().is_some() => {
-            if let Err(error) = avoid(app, candidate, &error.to_string()) {
-                tracing::warn!(%error, "nightly: could not save a bad upload");
-            }
+            play::note_unplayable(app, choice);
             Err(Trouble::Upload { reason: "Filen kan ikke afspilles", days: 7 })
         }
         _ => Err(Trouble::NotMeasured),
     }
 }
 
-/// The file itself is bad, so nobody is offered this upload for a week.
-fn avoid(app: &App, candidate: &Candidate, reason: &str) -> Result<()> {
-    let release = &candidate.release;
-    app.db.with(|c| {
-        c.execute(
-            "INSERT INTO avoid(upload, name, reason, until) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(upload, title_id) DO UPDATE SET reason=excluded.reason, until=max(until, excluded.until)",
-            rusqlite::params![release.upload_key(), release.name, reason, now() + 7 * 24 * 3600],
-        )
-    })?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_bad_file_is_avoided_for_every_title() {
+    #[tokio::test]
+    async fn a_card_found_to_hold_no_video_gives_way_when_it_is_pressed() {
+        if std::process::Command::new("ffprobe").arg("-version").output().is_err() {
+            eprintln!("ffprobe is not here; not tested");
+            return;
+        }
         let folder = tempfile::tempdir().unwrap();
         let app = App::test(folder.path(), |_, _| {});
-        let bad = choose::tests::choice("F.1080p-A").candidate;
-        avoid(&app, &bad, "no video").unwrap();
-        avoid(&app, &bad, "encrypted").unwrap();
-        let read = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
-        let row: (String, String, String, i64) =
-            app.db.with(|c| c.query_row("SELECT upload, title_id, reason, until FROM avoid", [], read)).unwrap();
-        assert_eq!((row.0.as_str(), row.1.as_str(), row.2.as_str()), ("One|F.1080p-A", "", "encrypted"));
-        assert!((row.3 - now() - 7 * 24 * 3600).abs() < 60);
+        let file = folder.path().join("mount/nuvio/F/film.mkv");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "not a video").unwrap();
+        let mut bad = choose::tests::choice("F.1080p-A");
+        bad.candidate.ready = Some("/nuvio/F/film.mkv".into());
+        assert!(!play::unplayable(&app, &bad));
+        assert!(matches!(prepare_and_measure(&app, &bad, true).await, Err(Trouble::Upload { days: 7, .. })));
+        assert!(play::unplayable(&app, &bad));
     }
 }

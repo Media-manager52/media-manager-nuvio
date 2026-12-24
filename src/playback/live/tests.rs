@@ -409,3 +409,21 @@ fn the_message_address_says_what_is_in_the_way() {
     home.wait(120);
     assert!(text().starts_with("Der er plads igen"));
 }
+
+#[test]
+fn a_player_with_a_full_buffer_is_still_watching() {
+    let home = Home::new();
+    let watching = || anybody_watching(&home.app);
+    assert!(!watching());
+    home.range(&FILM, 0, MIB - 1);
+    assert!(!watching(), "a short look");
+    // It takes 200 MiB of the rest of the film, hangs up and plays those.
+    let transfer = home.open(&FILM, 0).unwrap();
+    transfer.sent(200 * MIB);
+    assert!(watching());
+    drop(transfer);
+    home.wait(60);
+    assert!(home.playing().is_empty() && watching());
+    home.wait(FORGET / 1000);
+    assert!(!watching());
+}

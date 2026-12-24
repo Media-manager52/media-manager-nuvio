@@ -130,6 +130,8 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
 /// HEAD: everything about a file that is there, else only that it can be
 /// asked for. Never prepares anything.
 async fn about(app: &App, choice: &Choice, headers: &HeaderMap) -> Response {
+    let other = replacement(app, choice);
+    let choice = other.as_ref().unwrap_or(choice);
     if let Some(path) = &choice.candidate.ready
         && let Ok(video) = open_path(app, path, false).await
     {
@@ -201,21 +203,23 @@ fn unreadable(app: &App, choice: &Choice, error: ReadError) -> Trouble {
 }
 
 fn avoid(app: &App, choice: &Choice, reason: &str, title_id: &str, seconds: i64) {
-    let release = &choice.candidate.release;
-    if choice.candidate.library {
-        return;
+    if !choice.candidate.library {
+        altmount::avoid(app, &choice.candidate.release, title_id, reason, seconds);
     }
-    let row = params![release.upload_key(), title_id, release.name, reason, now() + seconds];
-    let sql = "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT(upload, title_id) \
-               DO UPDATE SET reason=excluded.reason, until=excluded.until WHERE excluded.until>until";
-    if let Err(error) = app.db.with(|db| db.execute(sql, row)) {
-        tracing::warn!("a bad upload could not be noted: {error:#}");
-    }
+}
+
+/// A measurement found no video in it: hides the upload, and its card gives way
+/// to the next one.
+pub(crate) fn note_unplayable(app: &App, choice: &Choice) {
+    // Other episodes of a pack may be fine.
+    let facts = &choice.candidate.facts;
+    let several = facts.season_pack || facts.complete_series || facts.episodes.len() > 1 || facts.seasons.len() > 1;
+    avoid(app, choice, "unplayable", &choice.target.id, if several { UNREADABLE } else { UNPLAYABLE });
 }
 
 /// Did a measurement find no video in it? A player that tries again gets the
 /// next choice. Not asked during a film: the file must not change then.
-fn unplayable(app: &App, choice: &Choice) -> bool {
+pub(crate) fn unplayable(app: &App, choice: &Choice) -> bool {
     let sql = "SELECT EXISTS(SELECT 1 FROM avoid WHERE upload=?1 AND title_id IN ('',?2) AND reason='unplayable' AND until>?3)";
     let row = params![choice.candidate.release.upload_key(), choice.target.id, now()];
     !choice.candidate.library && app.db.with(|db| db.query_row(sql, row, |r| r.get(0))).unwrap_or(false)
@@ -340,11 +344,7 @@ fn measure_later(app: &App, choice: &Choice, path: &str) {
         if let Err(error) = measure::measure(&app, &choice.target, &choice.candidate, &path).await {
             tracing::info!(upload = %choice.candidate.release.name, "not measured: {error:#}");
             if error.downcast_ref::<measure::Unplayable>().is_some() {
-                // Other episodes of a pack may be fine.
-                let facts = &choice.candidate.facts;
-                let several = facts.season_pack || facts.complete_series || facts.episodes.len() > 1 || facts.seasons.len() > 1;
-                let seconds = if several { UNREADABLE } else { UNPLAYABLE };
-                avoid(&app, &choice, "unplayable", &choice.target.id, seconds);
+                note_unplayable(&app, &choice);
             }
         }
     });

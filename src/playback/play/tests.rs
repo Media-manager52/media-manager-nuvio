@@ -302,6 +302,18 @@ async fn the_message_address() {
 }
 
 #[tokio::test]
+async fn head_describes_the_file_that_plays_instead() {
+    let home = home();
+    home.library("gone", 1);
+    home.library("here", 2);
+    home.file("here.mkv", "HEALTHY111");
+    assert_eq!(home.ask(Profile::Main, "gone", false, &[]).await.0, 200);
+    home.file("gone.mkv", "BACK");
+    let (_, headers, _) = home.ask(Profile::Main, "gone", true, &[]).await;
+    assert_eq!(headers[header::CONTENT_LENGTH], "10");
+}
+
+#[tokio::test]
 async fn an_indexer_that_cannot_deliver_gives_way_to_another_indexers_card() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let (busy, works, altmount) = (MockServer::start().await, MockServer::start().await, MockServer::start().await);

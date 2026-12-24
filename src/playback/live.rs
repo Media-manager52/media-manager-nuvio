@@ -435,6 +435,13 @@ fn admit(app: &App, mut row: Row, person: &Person, start: u64) -> Result<Transfe
     })
 }
 
+/// For work that must not disturb a film. A player that hung up with a full
+/// buffer is still showing it, so everything not forgotten yet counts.
+pub fn anybody_watching(app: &App) -> bool {
+    tidy(app, app.playback.live.now());
+    app.playback.live.lock().sessions.values().any(|s| s.open > 0 || s.bytes >= SHORT_LOOK)
+}
+
 /// Newest first.
 pub fn now_playing(app: &App) -> Vec<Playing> {
     let now = app.playback.live.now();
