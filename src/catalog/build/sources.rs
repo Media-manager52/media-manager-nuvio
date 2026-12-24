@@ -79,10 +79,7 @@ impl Tmdb {
         let app = app.clone();
         let fetch = move |path: String, query: Query| -> BoxFuture<'static, Result<Value>> {
             let request = app.http_no_redirect.get(format!("{}{path}", app.hosts.tmdb)).query(&query);
-            let key = app.config.keys.tmdb.trim();
-            // The old kind of key goes in the address, the long token does not.
-            let old = key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit());
-            Box::pin(read(if old { request.query(&[("api_key", key)]) } else { request.bearer_auth(key) }))
+            Box::pin(read(crate::meta::tmdb::with_key(request, app.config.keys.tmdb.trim())))
         };
         Tmdb::new(Box::new(fetch), Duration::from_millis(50), Duration::from_secs(2))
     }

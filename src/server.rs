@@ -15,7 +15,7 @@ use crate::{
     app::App,
     catalog, meta,
     model::{Target, Viewer},
-    people, playback, streams, web,
+    people, playback, setup, streams, web,
 };
 
 /// Where a request really comes from.
@@ -58,6 +58,7 @@ async fn person_page(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
+    let app = app.current();
     let not_found = || StatusCode::NOT_FOUND.into_response();
     let (no_teen, rest) = match rest.strip_prefix("uden-unge/") {
         Some(inner) => (true, inner),
@@ -96,7 +97,11 @@ async fn person_page(
         },
         ["stream", kind, id] => match Target::parse(kind, id) {
             Some(target) if people::may_open(&app, viewer.person.profile, &target) => {
-                json_answer(json!({ "streams": streams::list(&app, &viewer, &target).await }), 0)
+                let mut cards = streams::list(&app, &viewer, &target).await;
+                if cards.is_empty() && !setup::ready(&app) {
+                    cards.push(streams::message_card(&viewer, setup::NOT_READY.into()));
+                }
+                json_answer(json!({ "streams": cards }), 0)
             }
             Some(_) => json_answer(json!({ "streams": [] }), 0),
             None => not_found(),
@@ -113,6 +118,7 @@ async fn person_page(
             None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
         ["art", file] => catalog::collections::art(&app, file).await,
+        ["besked"] if !setup::ready(&app) => playback::message::answer(&app, setup::NOT_READY, &headers).await,
         ["besked"] => playback::message::answer(&app, &playback::live::message(&app, &viewer), &headers).await,
         ["usenet", id] => playback::play::play(app.clone(), viewer, id.to_string(), headers, method == Method::HEAD).await,
         _ => not_found(),

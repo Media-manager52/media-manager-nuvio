@@ -178,7 +178,7 @@ fn choose(streams: Vec<Stream>) -> Result<String, Trouble> {
 }
 
 /// `None` when the answer is too large.
-async fn text(mut response: reqwest::Response) -> reqwest::Result<Option<String>> {
+pub(super) async fn text(mut response: reqwest::Response) -> reqwest::Result<Option<String>> {
     let mut body = Vec::new();
     while let Some(part) = response.chunk().await? {
         body.extend_from_slice(&part);
@@ -251,7 +251,7 @@ pub async fn health(app: &App, path: &str) -> Option<String> {
 pub async fn status(app: &App) -> anyhow::Result<String> {
     let config = &app.config.altmount;
     if config.url.is_empty() || config.api_key.is_empty() {
-        bail!("AltMount er ikke sat op i config.toml");
+        bail!("AltMount er ikke forbundet endnu");
     }
     // Without a file the real address refuses with 400 when the key is right
     // and streaming is on. The version alone would prove neither.

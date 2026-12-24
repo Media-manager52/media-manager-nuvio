@@ -50,28 +50,16 @@ pub async fn run(app: &App) -> Result<Report> {
     build(app, &Tmdb::live(app), &PROFILES, today).await
 }
 
-/// For the start of the program: builds the catalogs that are missing or whose
-/// settings changed, and tries again every hour while one is missing.
-pub async fn first_start(app: App) {
-    if let Err(error) = install_settings(&app) {
-        tracing::error!("catalog settings: {error:#}");
-    }
-    loop {
-        let missing = |p: &Profile| previous(&app, *p).is_none();
-        let wanted: Vec<Profile> = PROFILES.into_iter().filter(|p| missing(p) || settings_changed(&app, *p)).collect();
-        if wanted.is_empty() {
-            return;
-        }
-        let today = Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).date_naive();
-        match build(&app, &Tmdb::live(&app), &wanted, today).await {
-            Ok(report) => tracing::info!(rows = report.rows, titles = report.titles, "catalogs built"),
-            Err(error) => tracing::error!("catalogs: {error:#}"),
-        }
-        if !PROFILES.iter().any(missing) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_secs(3600)).await;
-    }
+/// At the start of the program: should the catalogs be built before tonight?
+pub fn wanted(app: &App) -> Result<bool> {
+    install_settings(app)?;
+    Ok(missing(app) || PROFILES.iter().any(|profile| settings_changed(app, *profile)))
+}
+
+/// A profile still has no titles at all, and there is a key to get some with.
+pub fn missing(app: &App) -> bool {
+    let empty = |profile: &Profile| super::data::current(app, *profile).catalogs.values().all(Vec::is_empty);
+    !app.config.keys.tmdb.is_empty() && PROFILES.iter().any(empty)
 }
 
 fn label(profile: Profile) -> &'static str {

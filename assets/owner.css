@@ -38,6 +38,17 @@ ul{list-style:none;margin:0;padding:0}
 .said{padding:12px 16px;border:1px solid var(--green);border-radius:12px;background:#16402b;color:#c9f5dd}
 .tag{display:inline-block;padding:2px 10px;border-radius:99px;background:#1d4a33;color:#9fe3bd;font-size:.85rem;font-weight:600;vertical-align:middle}
 .tag.note{background:#46371a;color:#f5d596}
+.tag.bad{background:#4a1d1d;color:#fbdada}
+p.state,p.said{margin:12px 0}
+.tag.plain{background:#1f3a2b;color:var(--soft)}
+p+.rows{margin-top:18px}
+section[id]{scroll-margin-top:72px}
+label .small{display:block;margin-top:4px;color:var(--soft);font-weight:400}
+[data-on]{opacity:.7}
+@supports selector(:has(*)){
+.only-other,.only-oldboys{display:none}
+form:has([value=andet]:checked) .only-other,form:has([value=OldBoys]:checked) .only-oldboys{display:block}
+}
 summary{min-height:44px;padding:9px 0;color:var(--soft);cursor:pointer}
 .card>summary{font-weight:700;color:var(--text)}
 .ask summary{padding:0 20px;color:var(--text);list-style:none}
@@ -56,5 +67,5 @@ progress::-moz-progress-bar{background:var(--green)}
 @media(max-width:640px){
 main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
 nav{position:fixed;top:auto;bottom:0;left:0;right:0;gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));border-top:1px solid var(--line);border-bottom:0}
-nav a{flex:1;justify-content:center;padding:0;font-size:.8rem}
+nav a{flex:auto;justify-content:center;padding:0 4px;font-size:clamp(.68rem,3.4vw,.85rem);white-space:nowrap}
 }

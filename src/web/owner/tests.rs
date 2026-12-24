@@ -1,4 +1,5 @@
 use axum::{body::Body, http::Request};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::{health::*, *};
@@ -337,6 +338,17 @@ fn outside_text_is_only_text() {
     let job = read_job(JOBS[0], "03:15", &json!({"started_at": now, "ok": false, "error": evil()}), 0, now);
     let facts =
         Facts { checks: vec![indexer_check(&[indexer(&evil(), (9, 9), None)], now)], jobs: vec![job], backups: vec![(evil(), 5, now)] };
+    let mut config = crate::config::Config::default();
+    config.indexers.push(crate::config::Indexer { name: evil(), api_key: evil(), ..Default::default() });
+    let connections = connections::Facts {
+        config: &config,
+        servers: Ok(vec![crate::altmount::providers::Provider { id: evil(), host: evil(), username: evil(), ..Default::default() }]),
+        usage: vec![indexer(&evil(), (1, 2), None)],
+        said: ("usenet", Err(&evil())),
+        typed: &Form::from([("host".into(), evil()), ("url".into(), evil())]),
+        now,
+    }
+    .page();
     let history = pages::history(&[watched], std::slice::from_ref(&person), &evil(), "", 1, now);
     assert!(history.contains("Sæson 2, afsnit 3") && history.contains("antal=151"));
     for html in [
@@ -346,7 +358,7 @@ fn outside_text_is_only_text() {
         pages::operation(&facts, now),
         pages::people(std::slice::from_ref(&person), now),
         pages::person(&person, "https://addon.test", now),
-        pages::indexers(&[indexer(&evil(), (1, 2), None)], now),
+        connections,
         pages::notice(Err(&evil())),
     ] {
         assert!(html.contains("&quot;&gt;&lt;script&gt;&#39;&amp;") && !html.contains("<script>"), "{html}");
@@ -420,4 +432,26 @@ async fn reports_and_the_uploads_they_hid() {
     site.0.db.set_setting("problems", &"damaged").unwrap();
     assert_eq!(site.ask("POST", "/admin/problem/fjern", &head, "id=1&release=Frost.B").await.status, 422);
     assert_eq!(site.0.db.setting::<String>("problems").unwrap().unwrap(), "damaged", "never overwritten");
+}
+
+#[test]
+fn what_kom_i_gang_says_about_the_rows() {
+    for (titles, tmdb, job, level, text) in [
+        (false, false, json!({"started_at": 1}), Level::Note, "når TMDB er på plads"),
+        (false, true, json!({"asked": true}), Level::Note, "Går i gang om lidt"),
+        (false, true, json!({"running": true}), Level::Note, "Bliver bygget lige nu"),
+        (
+            false,
+            true,
+            json!({"ok": false, "error": "Voksne: TMDB svarer ikke"}),
+            Level::Bad,
+            "Kunne ikke bygges: Voksne: TMDB svarer ikke. Der",
+        ),
+        (false, true, json!({"asked": true, "error": "x"}), Level::Note, "Går i gang om lidt"),
+        (false, true, json!({"ok": true}), Level::Bad, "uden titler"),
+        (true, true, json!({"ok": false, "error": "x"}), Level::Good, "Klar."),
+    ] {
+        let step = connections::rows(titles, tmdb, &job);
+        assert!(step.level == level && step.text.contains(text), "{job}: {}", step.text);
+    }
 }

@@ -226,7 +226,7 @@ fn day_label(day: NaiveDate, today: NaiveDate) -> String {
 /// Keeps the episode rows fresh. Start it once with `tokio::spawn`.
 pub async fn refresh_forever(app: App) {
     loop {
-        match refresh(&app).await {
+        match refresh(&app.current()).await {
             Ok((0, _)) => {}
             Ok((checked, failed)) => tracing::info!(checked, failed, "episodes refreshed"),
             Err(error) => tracing::warn!("episodes: {error:#}"),

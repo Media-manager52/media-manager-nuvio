@@ -295,6 +295,17 @@ pub fn answered(app: &App, indexer: &Indexer) {
     change(app, indexer, |s| s.failures = 0);
 }
 
+/// A test went well: what the indexer said during it now counts for the real name.
+pub fn passed(app: &App, trial: &Indexer, indexer: &Indexer) {
+    let learned = saved(app, trial);
+    change(app, indexer, |s| *s = learned);
+    forget(app, trial);
+}
+
+pub fn forget(app: &App, indexer: &Indexer) {
+    change(app, indexer, |s| *s = Saved::default());
+}
+
 /// Keeps the numbers the indexer stated in an answer.
 pub fn stated(app: &App, indexer: &Indexer, searches: Option<Stated>, grabs: Option<Stated>) {
     fn newer(old: &mut Option<Stated>, new: Option<Stated>) {

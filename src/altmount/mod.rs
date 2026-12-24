@@ -3,6 +3,7 @@ mod client;
 mod files;
 mod flights;
 mod nzbs;
+pub mod providers;
 #[cfg(test)]
 mod tests;
 

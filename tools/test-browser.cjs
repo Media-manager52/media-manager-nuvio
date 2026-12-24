@@ -5,7 +5,7 @@ const playwright = require("playwright");
 
 const origin = "http://127.0.0.1:7000";
 const paths = [
-  "/admin", "/admin/drift", "/admin/indexere", "/admin/historik",
+  "/admin", "/admin/drift", "/admin/forbindelser", "/admin/historik",
   "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
   "/teen-test-only/uden-unge/min-side", "/kids-test-only/min-side",
 ];
@@ -49,6 +49,16 @@ async function check(engine) {
     await page.fill("input[name=name]", "Test " + engine);
     await click("Tilføj person");
     await page.waitForURL(/ok=oprettet/);
+    // Only loopback answers here, so the test of a key has to fail.
+    await page.goto(origin + "/admin/forbindelser");
+    const indexer = page.locator("#indexer form").last();
+    assert.equal(await indexer.locator("[name=pid]").isVisible(), false);
+    await indexer.locator("[name=choice]").selectOption("OldBoys");
+    assert.equal(await indexer.locator("[name=pid]").isVisible(), true);
+    await page.fill("#tmdb [name=key]", "browser-test-key");
+    await page.locator("#tmdb button").first().click();
+    await page.locator("#tmdb [role=alert]").getByText("Der er ikke ændret noget.").waitFor();
+    assert.ok(!(await page.content()).includes("browser-test-key"));
     await page.goto(origin + "/admin");
     await click("Log ud");
     await page.waitForURL(origin + "/admin/login");

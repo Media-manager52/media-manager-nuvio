@@ -1,4 +1,5 @@
 use anyhow::Result;
+use reqwest::RequestBuilder;
 use serde_json::Value;
 
 use super::fetch::{self, Failure};
@@ -12,17 +13,20 @@ pub async fn get(app: &App, path: &str, query: &[(&str, &str)], cache_seconds: i
     let request = app.http_no_redirect.get(format!("{place}{path}")).query(query);
     let key = app.config.keys.tmdb.trim().to_string();
     fetch::cached(app, &place, format!("tmdb {path}?{text}"), async move {
-        let request = match key.as_str() {
-            "" => return Err(Failure::Other("TMDB has no key in the settings file".into())),
-            // The old kind of key goes in the address, the long token does not.
-            key if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) => request.query(&[("api_key", key)]),
-            key => request.bearer_auth(key),
-        };
-        let value = fetch::json("TMDB", request).await?;
+        if key.is_empty() {
+            return Err(Failure::Other("TMDB has no key in the settings file".into()));
+        }
+        let value = fetch::json("TMDB", with_key(request, &key)).await?;
         let seconds = keep(&path, &value, cache_seconds);
         Ok((value, seconds))
     })
     .await
+}
+
+/// The old kind of key goes in the address, the long token does not.
+pub fn with_key(request: RequestBuilder, key: &str) -> RequestBuilder {
+    let old = key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit());
+    if old { request.query(&[("api_key", key)]) } else { request.bearer_auth(key) }
 }
 
 /// A new title gets its IMDb link on TMDB within days, so an answer without

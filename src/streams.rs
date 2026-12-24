@@ -79,7 +79,7 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
         return Vec::new();
     }
     if let Some(text) = live::refusal(app, viewer, target) {
-        return vec![refusal_card(viewer, text)];
+        return vec![message_card(viewer, text)];
     }
     let started = Instant::now();
     let search = start(app, target);
@@ -102,7 +102,7 @@ fn render(viewer: &Viewer, target: &Target, list: &List) -> Vec<Card> {
 }
 
 /// Players show no errors, so the reason is a card that plays a short video.
-fn refusal_card(viewer: &Viewer, text: String) -> Card {
+pub fn message_card(viewer: &Viewer, text: String) -> Card {
     Card {
         name: "Media Manager".into(),
         title: text,
