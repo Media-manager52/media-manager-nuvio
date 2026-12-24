@@ -248,9 +248,14 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
             |c: &&crate::model::Candidate| !c.release.guid.is_empty() && c.release.upload_key() == other.candidate.release.upload_key();
         other.candidate.ready = ready.iter().find(same).and_then(|c| c.ready.clone());
     }
-    others.retain(|other| {
+    let possible = |other: &Choice| {
         !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != choice.candidate.release.indexer
-    });
+    };
+    others.retain(possible);
+    if others.is_empty() && trouble.upload {
+        others = streams::look_again(app, viewer, choice).await;
+        others.retain(possible);
+    }
     let (ready, next) = in_order(choice, others);
     for other in ready {
         let path = other.candidate.ready.as_deref().unwrap_or_default();

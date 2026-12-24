@@ -573,6 +573,4 @@ async fn the_last_answer_is_shown_while_the_search_runs() {
     assert_eq!(cards.len(), 2, "{cards:?}");
     let id = cards[0].url.rsplit('/').next().unwrap();
     assert_eq!(choice(&app, id).unwrap().title.name, "Film");
-    search::tests::save(&app, &movie(), &title, &["Film.1999.1080p.HDCAM-A"]);
-    assert!(list(&app, &viewer(Profile::Main, None), &movie()).await.is_empty(), "only a cinema recording: the search decides");
 }

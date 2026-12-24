@@ -2,13 +2,16 @@
 //! lists open at once.
 use std::{
     collections::{HashMap, HashSet},
+    sync::atomic::Ordering::Relaxed,
     time::Duration,
 };
 
 use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
-use futures::{StreamExt, stream};
-use tokio::time::{sleep, timeout};
+use tokio::{
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 
 use super::plan;
 use crate::{
@@ -31,6 +34,24 @@ const PAUSE: Duration = Duration::from_secs(10 * 60);
 /// A title that gave no answer is left alone this long.
 const TRY_AGAIN: i64 = 20 * 3600;
 
+/// Somebody who looks at the rows soon opens a list, and then no indexer may be
+/// busy with this: a list without its answer misses uploads.
+const SOMEBODY_HERE: i64 = 90;
+
+pub fn somebody_browses(app: &App) {
+    app.nightly.browsed_at.store(now(), Relaxed);
+}
+
+async fn until_nobody_browses(app: &App) {
+    loop {
+        let left = app.nightly.browsed_at.load(Relaxed) + SOMEBODY_HERE - now();
+        if left <= 0 {
+            return;
+        }
+        sleep(Duration::from_secs(left.min(SOMEBODY_HERE) as u64)).await;
+    }
+}
+
 /// Start it once with `tokio::spawn`.
 pub async fn searches_forever(newest: App) {
     let mut tried = HashMap::new();
@@ -49,14 +70,25 @@ pub async fn searches_forever(newest: App) {
 
 /// False when an indexer only has the searches left that are for people.
 async fn round(app: App, titles: Vec<Target>) -> bool {
-    let may_go_on = || !app.config.indexers.is_empty() && plan::searches_used(&app.config.indexers, &budget::usage(&app)).is_none();
-    let answers = stream::iter(titles)
-        .take_while(|_| std::future::ready(may_go_on()))
-        .map(|target| timeout(LONGEST, search_for(&app, target)))
-        .buffer_unordered(TOGETHER);
-    let found = answers.filter(|answer| std::future::ready(matches!(answer, Ok(true)))).count().await;
+    let may_go_on = |app: &App| !app.config.indexers.is_empty() && plan::searches_used(&app.config.indexers, &budget::usage(app)).is_none();
+    let (mut running, mut found) = (JoinSet::new(), 0);
+    let mut count = |answer: Option<Result<Result<bool, _>, _>>| found += u32::from(matches!(answer, Some(Ok(Ok(true)))));
+    for target in titles {
+        until_nobody_browses(&app).await;
+        if !may_go_on(&app) {
+            break;
+        }
+        if running.len() >= TOGETHER {
+            count(running.join_next().await);
+        }
+        let app = app.clone();
+        running.spawn(async move { timeout(LONGEST, search_for(&app, target)).await });
+    }
+    while !running.is_empty() {
+        count(running.join_next().await);
+    }
     tracing::info!(found, "titles searched for ahead");
-    may_go_on()
+    may_go_on(&app)
 }
 
 /// Each title once, the likeliest first.

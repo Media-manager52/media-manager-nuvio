@@ -268,6 +268,11 @@ async fn a_dead_upload_gives_way_to_a_prepared_one() {
     let (status, _, body) = home.ask(Profile::Main, "dead", false, &[("range", "bytes=2-4")]).await;
     assert_eq!((status, body.as_str()), (206, "234"));
     assert_eq!(replacement(&home.app, &dead).unwrap().candidate.id, "ready");
+    // Its own list held nothing else.
+    let alone = Choice { list_id: "another".into(), ..choice("alone", 1, "A", "a") };
+    home.save(&alone);
+    let (status, _, body) = home.ask(Profile::Main, "alone", false, &[("range", "bytes=2-4")]).await;
+    assert_eq!((status, body.as_str()), (206, "234"));
 }
 
 #[tokio::test]

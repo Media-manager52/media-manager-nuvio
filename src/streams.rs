@@ -73,6 +73,15 @@ pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
     later
 }
 
+/// Other uploads than the list held, for when nothing in it can stand in: the
+/// list may have missed a slow indexer. By now that one has answered.
+pub async fn look_again(app: &App, viewer: &Viewer, choice: &Choice) -> Vec<Choice> {
+    let mut found = ranked(app, viewer, &choice.target, false).await.unwrap_or_default();
+    found.retain(|c| c.candidate.release.upload_key() != choice.candidate.release.upload_key() && rules::may_replace(choice, c));
+    // Their addresses are used by whoever goes on watching.
+    if choices::save(app, &found, false) { found } else { Vec::new() }
+}
+
 /// Fast when something is ready; never waits longer than the TV allows.
 pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     if !people::may_open(app, viewer.person.profile, target) {
@@ -156,10 +165,6 @@ async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search
     };
     let list =
         search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| cards::rank_all(viewer, target, &title, c)));
-    // A film that only was in the cinema last time may be out by now.
-    if whole && list.choices.first().is_none_or(|c| c.candidate.facts.cam) {
-        return None;
-    }
     // The full list may have been saved this moment; it knows the order better.
     if list.shown == 0 || !choices::save(app, &list.choices, false) {
         return None;

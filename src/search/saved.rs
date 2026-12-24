@@ -76,7 +76,11 @@ pub fn write(app: &App, target: &Target, title: &Title, uploads: &[Upload], whol
     let kept: Vec<&Release> = best.iter().map(|u| &u.release).collect();
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
     packed.write_all(&serde_json::to_vec(&(title, kept))?)?;
-    let good_for = good_for(target, title, now()).min(if whole { i64::MAX } else { DAY });
+    let mut good_for = good_for(target, title, now()).min(if whole { i64::MAX } else { DAY });
+    if best.iter().all(|u| u.facts.cam) {
+        // The film itself can come any day.
+        good_for = good_for.min(12 * HOUR);
+    }
     let row = params![target.stremio_id(), target.kind.as_str(), packed.finish()?, now(), now() + good_for];
     let conflict = if whole { "REPLACE" } else { "IGNORE" };
     app.db.with(|c| {
