@@ -28,6 +28,9 @@ pub(super) mod send;
 
 /// AltMount gets this long; the work goes on when the person gives up first.
 const PREPARE_LIMIT: Duration = Duration::from_secs(130);
+/// Uploads tried for one card, and when no further one is begun.
+const MOST_TRIED: usize = 5;
+const TRY_FOR: Duration = Duration::from_secs(60);
 /// A replacement stays with its card for as long as the card can play.
 const KEEP_REPLACEMENT: i64 = 24 * 60 * 60;
 /// The first seconds of a film should not share the line with ffprobe.
@@ -42,6 +45,7 @@ pub struct State {
 }
 
 /// Why a choice did not play, and what to do about it.
+#[derive(Clone)]
 struct Trouble {
     status: StatusCode,
     text: &'static str,
@@ -225,22 +229,73 @@ pub(crate) fn unplayable(app: &App, choice: &Choice) -> bool {
     !choice.candidate.library && app.db.with(|db| db.query_row(sql, row, |r| r.get(0))).unwrap_or(false)
 }
 
-/// The chosen file, or another upload when this one cannot play. At most one
-/// other upload is ever fetched for a card, however often the player tries.
+/// The chosen file, or another upload when it cannot play. Old uploads are often
+/// dead, so at the beginning a few are tried, each once: a player that tries
+/// again goes on where this came to.
 async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> Result<(Choice, Video), Trouble> {
-    let id = &choice.candidate.id;
-    if let Some(other) = replacement(app, choice) {
-        return open(app, &other, beginning).await.map(|video| (other, video));
+    let started = Instant::now();
+    let mut tried = vec![choice.candidate.id.clone()];
+    let mut playing = choice.clone();
+    while let Some(other) = replacement(app, &playing).filter(|other| !tried.contains(&other.candidate.id)) {
+        tried.push(other.candidate.id.clone());
+        playing = other;
     }
-    let trouble = match open(app, choice, beginning).await {
-        Ok(video) => return Ok((choice.clone(), video)),
-        Err(trouble) if trouble.hangs => return Err(trouble),
-        // Stopped by the owner meanwhile: then no other upload either.
-        Err(trouble) if live::refusal(app, viewer, &choice.target).is_some() => return Err(trouble),
-        Err(trouble) => trouble,
-    };
+    let mut first = None;
+    loop {
+        let trouble = match open(app, &playing, beginning).await {
+            Ok(video) => return Ok((playing, video)),
+            // Stopped by the owner meanwhile: then no other upload either.
+            Err(trouble) if trouble.hangs || live::refusal(app, viewer, &choice.target).is_some() => return Err(trouble),
+            // In the middle of a film the bytes of another file are no use.
+            Err(trouble) if !beginning && tried.len() > 1 => return Err(trouble),
+            Err(trouble) => trouble,
+        };
+        let may_fetch = trouble.upload && tried.len() < if beginning { MOST_TRIED } else { 2 } && started.elapsed() < TRY_FOR;
+        let possible = |other: &Choice| {
+            !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != playing.candidate.release.indexer
+        };
+        let others = others(app, viewer, choice, &tried, may_fetch, possible).await;
+        // What the person is told is about the card they chose.
+        let trouble = first.get_or_insert(trouble).clone();
+        let (ready, next) = in_order(&playing, others);
+        for other in ready {
+            let path = other.candidate.ready.as_deref().unwrap_or_default();
+            match open_sound(app, &other, path, beginning).await {
+                Ok(video) => {
+                    if let Some(first) = keep_replacement(app, &playing, &other) {
+                        return open(app, &first, beginning).await.map(|video| (first, video));
+                    }
+                    tracing::info!(upload = %choice.candidate.release.name, instead = %other.candidate.release.name, "playing a ready upload instead");
+                    measure_later(app, &other, path);
+                    return Ok((other, video));
+                }
+                Err(ReadError::Hangs) => return Err(ReadError::Hangs.into()),
+                Err(ReadError::Broken) => _ = unreadable(app, &other, ReadError::Broken),
+                Err(ReadError::Missing) => {}
+            }
+        }
+        let Some(next) = next.filter(|_| may_fetch) else { return Err(trouble) };
+        let next = keep_replacement(app, &playing, &next).unwrap_or(next);
+        if tried.contains(&next.candidate.id) {
+            return Err(trouble);
+        }
+        tracing::info!(upload = %choice.candidate.release.name, instead = %next.candidate.release.name, "trying another upload instead");
+        tried.push(next.candidate.id.clone());
+        playing = next;
+    }
+}
+
+/// What may play instead of `choice` and was not tried, from its list, and else
+/// from a new look at the search.
+async fn others(
+    app: &App,
+    viewer: &Viewer,
+    choice: &Choice,
+    tried: &[String],
+    look_again: bool,
+    possible: impl Fn(&Choice) -> bool,
+) -> Vec<Choice> {
     let mut others = streams::alternatives(app, choice);
-    others.retain(|other| other.target == choice.target && other.candidate.id != *id);
     let (worker, target) = (app.clone(), choice.target.clone());
     let ready = app.playback.play.reads.run(move || Ok(altmount::ready_for(&worker, &target))).await.unwrap_or_default();
     for other in others.iter_mut().filter(|other| other.candidate.ready.is_none()) {
@@ -248,38 +303,13 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
             |c: &&crate::model::Candidate| !c.release.guid.is_empty() && c.release.upload_key() == other.candidate.release.upload_key();
         other.candidate.ready = ready.iter().find(same).and_then(|c| c.ready.clone());
     }
-    let possible = |other: &Choice| {
-        !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != choice.candidate.release.indexer
-    };
-    others.retain(possible);
-    if others.is_empty() && trouble.upload {
+    let wanted = |other: &Choice| other.target == choice.target && !tried.contains(&other.candidate.id) && possible(other);
+    others.retain(wanted);
+    if others.is_empty() && look_again {
         others = streams::look_again(app, viewer, choice).await;
-        others.retain(possible);
+        others.retain(wanted);
     }
-    let (ready, next) = in_order(choice, others);
-    for other in ready {
-        let path = other.candidate.ready.as_deref().unwrap_or_default();
-        match open_sound(app, &other, path, beginning).await {
-            Ok(video) => {
-                if let Some(first) = keep_replacement(app, choice, &other) {
-                    return open(app, &first, beginning).await.map(|video| (first, video));
-                }
-                tracing::info!(upload = %choice.candidate.release.name, instead = %other.candidate.release.name, "playing a ready upload instead");
-                measure_later(app, &other, path);
-                return Ok((other, video));
-            }
-            Err(ReadError::Hangs) => return Err(ReadError::Hangs.into()),
-            Err(ReadError::Broken) => _ = unreadable(app, &other, ReadError::Broken),
-            Err(ReadError::Missing) => {}
-        }
-    }
-    let Some(next) = next.filter(|_| trouble.upload) else { return Err(trouble) };
-    let next = keep_replacement(app, choice, &next).unwrap_or(next);
-    tracing::info!(upload = %choice.candidate.release.name, instead = %next.candidate.release.name, "trying another upload instead");
-    match open(app, &next, beginning).await {
-        Ok(video) => Ok((next, video)),
-        Err(_) => Err(trouble),
-    }
+    others
 }
 
 /// What to try, from `streams::alternatives`, which has already left out

@@ -196,12 +196,14 @@ async fn another_file_takes_over_and_stays_for_seeks() {
     home.file("also-gone.mkv", "YYYYYYYYYY");
     let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=7-9")]).await;
     assert_eq!((status, body.as_str()), (206, "111"));
-    // When that one goes as well, a third is not tried.
+    // When that one goes as well, a third is only played from the beginning.
     std::fs::remove_file(home.folder.path().join("mount/here.mkv")).unwrap();
     home.file("later.mkv", "ZZZZZZZZZZ");
-    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[]).await;
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[("range", "bytes=7-9")]).await;
     assert_eq!(status, 503);
     assert!(body.contains("Vælg en anden kilde"), "{body}");
+    let (status, _, body) = home.ask(Profile::Main, "gone", false, &[]).await;
+    assert_eq!((status, body.as_str()), (200, "YYYYYYYYYY"));
 }
 
 #[tokio::test]
