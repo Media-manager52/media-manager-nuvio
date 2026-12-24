@@ -88,8 +88,9 @@ impl Search {
         progress.wait_for(|p| p.end.is_some()).await.ok()?.end.as_ref()?.found.clone()
     }
 
-    pub fn finished(&self) -> bool {
-        self.progress.borrow().end.is_some()
+    /// Its answer is there now.
+    pub fn succeeded(&self) -> bool {
+        self.progress.borrow().end.as_ref().is_some_and(|end| end.found.is_some())
     }
 
     pub fn with_ids<T>(&self, viewer: &Viewer, use_ids: impl FnOnce(&mut Ids) -> T) -> T {

@@ -27,6 +27,8 @@ use crate::{
 /// Titles at a time. Each indexer still gets one request at a time with its
 /// own pause, and people always go first.
 const TOGETHER: usize = 8;
+/// While the night's work needs the same queues.
+const TOGETHER_AT_NIGHT: usize = 2;
 /// Then the order is made again: people have watched something meanwhile.
 const ROUND: usize = 60;
 const LONGEST: Duration = Duration::from_secs(300);
@@ -61,12 +63,11 @@ pub async fn searches_forever(newest: App) {
         tried.retain(|_, at| *at > now() - TRY_AGAIN);
         let titles = if may_search(&app) { titles(&app, &tried).await } else { Vec::new() };
         // On its own task: a crash must not end the loop.
-        let asked = tokio::spawn(round(app.clone(), titles)).await.unwrap_or_default();
-        let fresh = search::fresh_answers(&app);
-        tried.extend(asked.iter().filter(|t| !fresh.contains(&key(t))).map(|t| (t.clone(), now())));
-        if asked.is_empty() {
+        let answers = tokio::spawn(round(app, titles)).await.unwrap_or_default();
+        if answers.is_empty() {
             sleep(PAUSE).await;
         }
+        tried.extend(answers.into_iter().filter(|(_, found)| !found).map(|(target, _)| (target, now())));
     }
 }
 
@@ -78,26 +79,31 @@ fn key(target: &Target) -> (String, String) {
     (target.kind.as_str().into(), target.stremio_id())
 }
 
-/// The titles that were asked for.
-async fn round(app: App, titles: Vec<Target>) -> Vec<Target> {
-    let (mut running, mut asked) = (JoinSet::new(), Vec::new());
+/// The titles that were asked for, and whether something was found.
+async fn round(app: App, titles: Vec<Target>) -> Vec<(Target, bool)> {
+    let (mut running, mut answers) = (JoinSet::new(), Vec::new());
     for target in titles {
+        let night = app.nightly.running.try_lock().is_err();
+        while running.len() >= if night { TOGETHER_AT_NIGHT } else { TOGETHER } {
+            answers.extend(running.join_next().await.and_then(Result::ok));
+        }
         until_nobody_browses(&app).await;
         if !may_search(&app) {
             break;
         }
-        if running.len() >= TOGETHER {
-            running.join_next().await;
-        }
-        asked.push(target.clone());
         let app = app.clone();
-        running.spawn(async move { timeout(LONGEST, search_for(&app, &target)).await });
+        running.spawn(async move {
+            let found = timeout(LONGEST, search_for(&app, &target)).await.unwrap_or(false);
+            (target, found)
+        });
     }
-    while running.join_next().await.is_some() {}
-    if !asked.is_empty() {
-        tracing::info!(titles = asked.len(), "searched ahead");
+    while let Some(answer) = running.join_next().await {
+        answers.extend(answer.ok());
     }
-    asked
+    if !answers.is_empty() {
+        tracing::info!(titles = answers.len(), found = answers.iter().filter(|(_, found)| *found).count(), "searched ahead");
+    }
+    answers
 }
 
 /// The next titles without a fresh answer, the likeliest first.
@@ -114,9 +120,8 @@ async fn titles(app: &App, tried: &HashMap<Target, i64>) -> Vec<Target> {
     parts.into_iter().flatten().filter(wanted).take(ROUND).collect()
 }
 
-async fn search_for(app: &App, target: &Target) {
-    if let Ok(title) = meta::title(app, target).await {
-        // `find` saves the answer. It waits for every indexer, so no list has to.
-        let _ = search::find(app, target, &title, true).await;
-    }
+async fn search_for(app: &App, target: &Target) -> bool {
+    let Ok(title) = meta::title(app, target).await else { return false };
+    // `find` saves the answer. It waits for every indexer, so no list has to.
+    search::find(app, target, &title, true).await.is_ok_and(|found| !found.candidates.is_empty() && !found.loading)
 }

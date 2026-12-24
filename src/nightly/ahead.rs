@@ -9,7 +9,10 @@ use std::{
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Europe::Copenhagen;
 use serde_json::Value;
-use tokio::{sync::Mutex as Turn, time::timeout};
+use tokio::{
+    sync::Mutex as Turn,
+    time::{Instant, timeout},
+};
 
 use super::{Trouble, choose, plan, prepare_and_measure, ready};
 use crate::{
@@ -24,6 +27,7 @@ use crate::{
 
 /// Uploads tried for an open list.
 const MOST_FOR_A_LIST: usize = 4;
+const LONGEST_FOR_A_LIST: Duration = Duration::from_secs(180);
 /// Children have their own share, however much the adults browse.
 const LISTS_PER_DAY: u32 = 100;
 const NEXT_PER_DAY: u32 = 200;
@@ -43,6 +47,8 @@ pub struct Ahead {
 struct Memory {
     /// What was asked for, and until when it is not done again.
     pauses: HashMap<String, i64>,
+    /// When a person last started a title.
+    pressed: HashMap<String, Instant>,
     day: NaiveDate,
     used: [u32; 3],
 }
@@ -82,6 +88,15 @@ fn memory<T>(app: &App, f: impl FnOnce(&mut Memory) -> T) -> T {
     f(&mut app.nightly.ahead.memory.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// A person starts the title now. The playback finds a file that works by
+/// itself, so no further one is prepared ahead for it.
+pub fn play_pressed(app: &App, target: &Target) {
+    memory(app, |m| {
+        m.pressed.retain(|_, at| at.elapsed() < WAIT);
+        m.pressed.insert(title_key(target), Instant::now());
+    });
+}
+
 /// Is a person well into an episode? About two thirds, counted against the
 /// upload's size, which is a little larger than the video. A quarter must have
 /// been sent, so a jump forward alone does not count.
@@ -116,7 +131,8 @@ pub fn list_opened(app: &App, viewer: &Viewer, choices: &[Choice]) {
         let why = if children { Why::ChildList } else { Why::AdultList };
         let key = format!("list {children} {}", title_key(&order[0].target));
         if memory(&app, |m| m.claim(key, now(), TITLE_PAUSE) && m.within_day(why, Utc::now())) {
-            first_that_works(&app, &order, true).await;
+            // The turn is needed for next episodes too.
+            let _ = timeout(LONGEST_FOR_A_LIST, first_that_works(&app, &order, true)).await;
         }
     });
 }
@@ -172,8 +188,12 @@ fn title_key(target: &Target) -> String {
 }
 
 async fn first_that_works(app: &App, order: &[Choice], background: bool) {
-    for choice in order {
+    let started = Instant::now();
+    for (n, choice) in order.iter().enumerate() {
         let title = choice.target.stremio_id();
+        if n > 0 && memory(app, |m| m.pressed.get(&title_key(&choice.target)).is_some_and(|at| *at >= started)) {
+            return;
+        }
         match prepare_and_measure(app, choice, background).await {
             Ok(_) => return tracing::info!(title, "prepared ahead"),
             Err(Trouble::Silent) => return tracing::info!(title, "could not prepare ahead: no answer"),

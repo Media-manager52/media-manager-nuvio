@@ -217,9 +217,9 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
     drop(start(&movie(), Some(found(true, 1))));
     let (one, two) = (start(&movie(), None), start(&movie(), None));
     assert_eq!(one.title().await.unwrap().name, "Film");
-    assert!(!one.finished());
+    assert!(!one.succeeded());
     assert_eq!(one.found().await.unwrap().candidates.len(), 1);
-    assert!(two.finished() && Arc::ptr_eq(&two, &start(&movie(), None)) && searches.open(&movie()).is_some());
+    assert!(two.succeeded() && Arc::ptr_eq(&two, &start(&movie(), None)) && searches.open(&movie()).is_some());
     assert_eq!(calls.load(SeqCst), 1);
     // Adults and children have their own list of the same search.
     let list = |v: &Viewer| one.with_ids(v, |ids| ids.list.clone());

@@ -67,6 +67,10 @@ pub fn choice(app: &App, id: &str) -> Option<Choice> {
 /// card above the chosen one: it may have been skipped on purpose.
 pub fn alternatives(app: &App, choice: &Choice) -> Vec<Choice> {
     let mut later = choices::after(app, choice);
+    // One may have been measured since the list was shown.
+    for other in &mut later {
+        measure::apply(app, &choice.target, std::slice::from_mut(&mut other.candidate));
+    }
     later.retain(|c| rules::may_replace(choice, c));
     if !later.is_empty() {
         let avoid = choices::avoided(app, &choice.target);
@@ -95,7 +99,7 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     let started = Instant::now();
     let search = start(app, target);
     let local = local_files(app, target).await;
-    let early = if search.finished() { None } else { early(app, viewer, target, &local, started).await };
+    let early = if search.succeeded() { None } else { early(app, viewer, target, &local, started).await };
     // On its own task: it saves the whole list even when the person got the
     // early one or closed the page.
     let full = tokio::spawn(full_list(app.clone(), viewer.clone(), target.clone(), search.clone(), local));
@@ -171,6 +175,7 @@ async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate],
 
 async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, early: Early) -> Option<List> {
     let rank = |title: &Title, candidates| cards::rank_all(viewer, target, title, candidates);
+    let known = early.title.is_some();
     let list = match early.title {
         // Its own addresses: the full list puts the same uploads in another
         // order, and what plays instead of a card follows the order shown.
@@ -181,6 +186,11 @@ async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search
             search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| rank(&title, c)))
         }
     };
+    // The upload with Danish speech can be one this TV does not show.
+    let shown: Vec<Candidate> = list.choices[..list.shown].iter().map(|c| c.candidate.clone()).collect();
+    if known && viewer.person.profile.children() && !rules::good_for_children(&shown) {
+        return None;
+    }
     // The full list may have been saved this moment; it knows the order better.
     if list.shown == 0 || !choices::save(app, &list.choices, false) {
         return None;
@@ -203,6 +213,10 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
     // A list that misses a slow indexer can miss the Danish upload: preparing
     // from it could be the wrong file.
     let Some(found) = found else { return Err(list) };
+    // Nothing, and an indexer did not answer: that is no answer either.
+    if list.choices.is_empty() && !found.complete {
+        return Err(list);
+    }
     if !found.loading {
         nightly::list_opened(&app, &viewer, &list.choices);
     }

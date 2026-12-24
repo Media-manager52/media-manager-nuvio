@@ -43,7 +43,7 @@ fn stated_numbers_only_make_us_more_careful() {
         ("not used up is believed all day", 100, 3, 40, says(Some(60), 100), DAY - 1, true),
         ("a day old says nothing", 1000, 200, 0, says(Some(90), 100), DAY, false),
     ] {
-        assert_eq!(used_up(Use::Search, limit, used, since, stated, false, at + later), want, "{name}");
+        assert_eq!(used_up(Use::Search, limit, used, since, stated, For::People, at + later), want, "{name}");
     }
 }
 
@@ -58,7 +58,8 @@ fn background_leaves_a_reserve_for_people() {
         (Use::Grab, 0, 75, true),
         (Use::Grab, 1, 0, false),
     ] {
-        assert_eq!(used_up(use_, limit, used, 0, None, true, 0), want, "{use_:?} {used}/{limit}");
+        assert_eq!(used_up(use_, limit, used, 0, None, For::Night, 0), want, "{use_:?} {used}/{limit}");
+        assert!(!want || used_up(use_, limit, used, 0, None, For::Ahead, 0));
     }
 }
 

@@ -137,12 +137,12 @@ pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
 
 /// Can titles be searched for ahead now? Not while an indexer is only pausing
 /// for a while, because the answers would miss its uploads. One that is away
-/// for longer is not waited for.
+/// for longer, or fails again and again, is not waited for.
 pub fn may_search_ahead(indexers: &[Indexer], usage: &[Usage], now: i64) -> bool {
     let away = |u: &Usage| u.cooling_down_until.map_or(0, |until| (until - now).max(0));
     let mut any = false;
     for (_, u) in in_use(indexers, usage) {
-        if u.searches_ahead_kept || (1..=HOUR).contains(&away(u)) {
+        if u.searches_ahead_kept || !u.failing && (1..=HOUR).contains(&away(u)) {
             return false;
         }
         any = any || away(u) == 0;
@@ -295,6 +295,8 @@ mod tests {
         }
         assert!(!may_search_ahead(&indexers, &[usage("A", None), Usage { searches_ahead_kept: true, ..usage("B", None) }], 0));
         assert!(!may_search_ahead(&[], &[], 0));
+        let failing = Usage { failing: true, ..usage("B", Some(50)) };
+        assert!(may_search_ahead(&indexers, &[usage("A", None), failing], 0), "one broken key does not stop the rest");
     }
 
     #[test]

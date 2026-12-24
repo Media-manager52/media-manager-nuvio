@@ -71,8 +71,10 @@ async fn person_page(
         None => (false, rest.as_str()),
     };
     let Some(viewer) = viewer(&app, &token, no_teen, &headers, peer) else { return not_found() };
-    nightly::somebody_browses(&app);
     let parts: Vec<&str> = rest.split('/').collect();
+    if matches!(parts[0], "manifest.json" | "catalog" | "meta" | "stream") {
+        nightly::somebody_browses(&app);
+    }
     let mut answer = match parts.as_slice() {
         ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 60),
         ["configure"] => Redirect::temporary(&format!("{}/min-side", viewer.base_url)).into_response(),

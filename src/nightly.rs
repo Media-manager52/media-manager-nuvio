@@ -16,7 +16,7 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
-pub use ahead::{list_opened, next_episode, well_into};
+pub use ahead::{list_opened, next_episode, play_pressed, well_into};
 pub use renew::{searches_forever, somebody_browses};
 
 use crate::{

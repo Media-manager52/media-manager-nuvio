@@ -116,10 +116,14 @@ pub fn read(app: &App, target: &Target) -> Option<Answer> {
     Some(Answer { title, uploads: releases.into_iter().map(upload).collect(), whole })
 }
 
-/// The titles (kind and id) with an answer that has more than half its time left.
+/// A partial answer is worth another try after this long.
+const PARTIAL: i64 = 6 * HOUR;
+
+/// The titles (kind and id) not worth asking for again yet: more than half of
+/// the time is left.
 pub fn fresh(app: &App) -> HashSet<(String, String)> {
-    let sql = "SELECT kind, id FROM searches WHERE until>?1 AND (at+until)/2>?1";
-    let rows = app.db.with(|c| c.prepare(sql)?.query_map([now()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
+    let sql = "SELECT kind, id FROM searches WHERE until>?1 AND (at+until)/2>?1 AND (whole OR at>?1-?2)";
+    let rows = app.db.with(|c| c.prepare(sql)?.query_map([now(), PARTIAL], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
     rows.unwrap_or_default()
 }
 
