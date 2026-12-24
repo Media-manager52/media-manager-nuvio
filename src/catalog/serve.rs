@@ -267,7 +267,9 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
     let Some(source) = source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id) else { return Ok(None) };
     let metas = match source {
         Source::Empty => Vec::new(),
-        Source::TitleSearch(_) if extra.search.is_empty() || extra.search.len() > 120 => Vec::new(),
+        // Compared with every title, so a very long one would take seconds.
+        _ if extra.search.len() > 120 => Vec::new(),
+        Source::TitleSearch(_) if extra.search.is_empty() => Vec::new(),
         Source::TitleSearch(kind) => meta::page::search(app, viewer, kind.as_str(), &extra.search).await?,
         // Each sports row is one page.
         Source::Sports if extra.skip > 0 => Vec::new(),

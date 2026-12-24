@@ -310,7 +310,7 @@ async fn ask(app: &App, method: &str, path: &str, origin: &str, body: &str) -> (
         .unwrap();
     let answer = crate::server::router(app.clone()).oneshot(request).await.unwrap();
     let (status, headers) = (answer.status(), answer.headers().clone());
-    let body = to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
     (status, headers, String::from_utf8_lossy(&body).into())
 }
 

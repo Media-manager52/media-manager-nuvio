@@ -86,6 +86,24 @@ async fn the_door() {
     assert_eq!(site.ask("GET", "/admin/personer", &[("cookie", cookie)], "").await.status, 303);
 }
 
+/// Both addresses reach the same port; Cosmos' key belongs to the private one.
+#[test]
+fn the_key_from_cosmos_opens_nothing_on_the_public_address() {
+    let site = Site::new();
+    for (headers, public) in [
+        (&[("host", "addon.test")][..], true),
+        (&[("host", "ADDON.test:443")], true),
+        (&[("host", "mm:7000"), ("x-forwarded-host", "addon.test")], true),
+        (&[("host", "admin.test"), ("x-forwarded-host", "admin.test, addon.test")], true),
+        (&[("host", "admin.test")], false),
+        (&[("host", "admin.addon.test"), ("x-forwarded-host", "admin.addon.test")], false),
+        (&[("host", "127.0.0.1:7000")], false),
+    ] {
+        let headers = headers.iter().map(|(n, v)| (header::HeaderName::from_static(n), v.parse().unwrap())).collect();
+        assert_eq!(on_public_address(&site.0, &headers), public, "{headers:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_old_session_ends() {
     let site = Site::new();

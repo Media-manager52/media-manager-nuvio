@@ -1,4 +1,6 @@
 //! Every address a child can call, asked through the router.
+mod doors;
+
 use std::collections::BTreeSet;
 
 use axum::{
@@ -29,6 +31,8 @@ const OFF: Row = ("tt0000005", 105, "movie", "Navn-Slukket");
 const OFF_SERIES: Row = ("tmdb:900", 900, "series", "Navn-Slukserie");
 const ADULT: Row = ("tt0000006", 106, "movie", "Navn-Voksenfilm");
 const ADULT_SERIES: Row = ("tt0000007", 107, "series", "Navn-Voksenserie");
+/// In no children's catalog, whatever a row says.
+const EVENT: &str = "Navn-Kamp";
 const ALL: [Row; 9] = [KLUMP, GRIS, NEW, TEEN_FILM, TEEN_SERIES, OFF, OFF_SERIES, ADULT, ADULT_SERIES];
 
 const KIDS: &str = r#"{"libraries":[
@@ -84,8 +88,12 @@ struct Home {
 }
 
 async fn home() -> Home {
+    home_with(Knows).await
+}
+
+async fn home_with(outside: impl Respond + 'static) -> Home {
     let net = MockServer::start().await;
-    Mock::given(any()).respond_with(Knows).mount(&net).await;
+    Mock::given(any()).respond_with(outside).mount(&net).await;
     let folder = tempfile::tempdir().unwrap();
     let app = App::test(folder.path(), |config, hosts| {
         config.keys.tmdb = "k".into();
@@ -112,6 +120,9 @@ async fn home() -> Home {
     put("catalog-snapshot.json", rows(&[("mf-pop", &[ADULT]), ("ms-pop", &[ADULT_SERIES])]));
     let person = |name: &str, profile| people::add(&app, name, profile, None).unwrap();
     let (kid, teen, adult) = (person("Barn", Profile::Kids), person("Ung", Profile::Teen), person("Far", Profile::Main));
+
+    let fights = json!({ "list": [{ "date": "2026-11-21", "name": EVENT }], "until": i64::MAX, "good": 1 });
+    app.db.set_setting("sports:ufc", &fights).unwrap();
 
     std::fs::create_dir_all(folder.path().join("mount/nuvio")).unwrap();
     for (n, title) in ALL.into_iter().enumerate() {
@@ -177,7 +188,7 @@ impl Home {
     async fn walk(&self, base: &str, own: &[Row]) -> BTreeSet<(&'static str, String)> {
         let mut out = BTreeSet::new();
         let mut note = |path: &str, text: &str| {
-            for (.., name) in ALL {
+            for name in ALL.map(|row| row.3).into_iter().chain([EVENT]) {
                 // `Navn-Ny` is not `Navn-Nyt`; the names are chosen so.
                 if text.contains(name) && !out.iter().any(|(known, _)| *known == name) {
                     out.insert((name, path.to_string()));
@@ -273,6 +284,7 @@ impl Home {
         let own_site = [("origin", "https://addon.test"), ("host", "addon.test")];
         for (n, title) in ALL.into_iter().enumerate() {
             for body in [
+                format!("action=remove&id={}", title.0),
                 format!("action=add&id={}&kind={}", title.0, title.2),
                 format!("action=report&category=other&id=h0-{n}"),
                 format!("action=report&category=other&id=h1-{n}"),
@@ -280,6 +292,23 @@ impl Home {
             ] {
                 // A person may send 20 forms; a fresh router has a fresh count.
                 note(&body, &self.send("POST", &format!("{base}/min-side"), &own_site, &body).await.2);
+            }
+        }
+
+        let (_, listed) = self.get(&format!("{base}/manifest.json")).await;
+        let (_, tiles) = self.get(&format!("{base}/collections.json")).await;
+        let teen = own.contains(&TEEN_FILM);
+        let may_list = base == format!("/{}", self.teen.token);
+        for (row, shown) in
+            [("uf-pop", teen), ("us-pop", teen), ("uf-search", teen), ("mf-pop", false), ("ufc-", false), ("tmdb-search", false)]
+        {
+            assert_eq!(listed.contains(row), shown, "{base}: {row} in {listed}");
+            assert!(may_list && row.starts_with('u') && row != "ufc-" || !tiles.contains(row), "{base}: {row} in {tiles}");
+        }
+        for n in (0..ALL.len()).filter(|n| !own.contains(&ALL[*n])) {
+            for (method, headers) in [("HEAD", &[][..]), ("GET", &[("x-mm-prepare", "1")]), ("GET", &[("range", "bytes=5-")])] {
+                let (status, _, text) = self.send(method, &format!("{base}/usenet/choice{n}"), headers, "").await;
+                assert_eq!((status, text.as_str()), (StatusCode::NOT_FOUND, ""), "{base}: {method} {headers:?} {:?}", ALL[n]);
             }
         }
 
@@ -333,9 +362,89 @@ async fn children_get_their_own_catalog_and_nothing_else() {
     }
     put("catalog-snapshot-kids.json", &catalog);
     put("catalogs-kids.json", &KIDS[..KIDS.len() / 2]);
-    // Without valid settings the playback gate must close even for known titles.
-    assert_eq!(home.get(&format!("{kid}/usenet/choice0")).await.0, StatusCode::NOT_FOUND);
+    // Without valid settings the gate must close even for known titles.
+    for path in ["usenet/choice0", "meta/movie/tt0000001.json"] {
+        assert_eq!(home.get(&format!("{kid}/{path}")).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(home.get(&format!("{kid}/stream/movie/tt0000001.json")).await.1, r#"{"streams":[]}"#);
     let off = KIDS.replace(r#""teen":true,"rows":[{"#, r#""teen":true,"rows":[{"enabled":false,"#);
     put("catalogs-kids.json", &off);
     check("the teen rows switched off", &kid, &for_kids).await;
+}
+
+/// A title that left the catalog closes by every road at once, also where the
+/// teen section still has it.
+#[tokio::test]
+async fn a_title_taken_out_of_the_catalog_closes() {
+    let home = home().await;
+    let (kid, teen) = (format!("/{}", home.kid.token), format!("/{}", home.teen.token));
+    assert_eq!(home.get(&format!("{kid}/usenet/choice0")).await.0, StatusCode::OK);
+    let file = home.folder.path().join("catalog-snapshot-kids.json");
+    let mut catalog: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    catalog["catalogs"]["kf-pop"].as_array_mut().unwrap().retain(|item| item["id"] != KLUMP.0);
+    std::fs::write(&file, catalog.to_string()).unwrap();
+    for (base, own) in [(&kid, &[GRIS, NEW][..]), (&teen, &[KLUMP, GRIS, NEW, TEEN_FILM, TEEN_SERIES, OFF, OFF_SERIES])] {
+        let out = home.walk(base, own).await;
+        assert_eq!(out.iter().map(|(name, _)| *name).collect::<Vec<_>>(), names(own), "{out:?}");
+    }
+}
+
+#[tokio::test]
+async fn files_that_cannot_be_read_at_the_start_close_everything() {
+    let half = |text: &str| Some(text[..text.len() / 2].to_string());
+    for (file, text) in [
+        ("catalog-snapshot-kids.json", None),
+        ("catalog-snapshot-kids.json", Some(String::new())),
+        ("catalog-snapshot-kids.json", half(&json!({ "catalogs": { "kf-pop": [item(KLUMP)] } }).to_string())),
+        ("catalog-snapshot-kids.json", Some(r#"{"catalogs":{}}"#.into())),
+        // A file of another form.
+        ("catalog-snapshot-kids.json", Some(json!([item(KLUMP), item(ADULT)]).to_string())),
+        ("catalogs-kids.json", None),
+        ("catalogs-kids.json", half(KIDS)),
+        ("catalogs-kids.json", Some("{}".into())),
+    ] {
+        let home = home().await;
+        let path = home.folder.path().join(file);
+        match &text {
+            Some(text) => std::fs::write(path, text).unwrap(),
+            None => std::fs::remove_file(path).unwrap(),
+        }
+        let out = home.walk(&format!("/{}", home.kid.token), &[]).await;
+        assert!(out.is_empty(), "{file} {text:?}: {out:?}");
+        if file.starts_with("catalog-") {
+            let out = home.walk(&format!("/{}", home.teen.token), &[]).await;
+            assert!(out.is_empty(), "Unge: {file} {text:?}: {out:?}");
+        }
+    }
+}
+
+/// Down, nonsense or half an answer from outside: the gate stays as closed.
+#[tokio::test]
+async fn an_outage_outside_opens_nothing() {
+    type Answer = Box<dyn Fn(&Asked) -> ResponseTemplate + Send + Sync>;
+    let always = |answer: ResponseTemplate| -> Answer { Box::new(move |_| answer.clone()) };
+    // The question "which title is this" fails, the title page after it does not.
+    let gate = |asked: &Asked| asked.url.query_pairs().any(|(key, value)| key == "append_to_response" && value == "external_ids");
+    for (what, answer) in [
+        ("down", always(ResponseTemplate::new(500))),
+        ("nonsense", always(ResponseTemplate::new(200).set_body_string("<html>"))),
+        ("empty", always(ResponseTemplate::new(200).set_body_json(json!({})))),
+        ("half down", Box::new(move |asked| if gate(asked) { ResponseTemplate::new(503) } else { Knows.respond(asked) })),
+    ] {
+        let home = home_with(answer).await;
+        let for_teens = [KLUMP, GRIS, NEW, TEEN_FILM, TEEN_SERIES, OFF, OFF_SERIES];
+        for (base, own) in [(&home.kid.token, &[KLUMP, GRIS, NEW][..]), (&home.teen.token, &for_teens)] {
+            for (id, number, kind, name) in ALL.into_iter().filter(|title| !own.contains(title)) {
+                for id in [id.to_string(), format!("tmdb:{number}")] {
+                    let (status, text) = home.get(&format!("/{base}/meta/{kind}/{id}.json")).await;
+                    assert!(status != 200 && !text.contains(name), "{what}: {kind} {id}: {status} {text}");
+                    let part = if kind == "series" { ":1:1" } else { "" };
+                    let (_, text) = home.get(&format!("/{base}/stream/{kind}/{id}{part}.json")).await;
+                    assert_eq!(text, r#"{"streams":[]}"#, "{what}: {kind} {id}");
+                }
+            }
+            let (status, text) = home.get(&format!("/{base}/meta/movie/{}.json", KLUMP.0)).await;
+            assert!(status == 200 && text.contains(KLUMP.3), "{what}: a child's own film is closed: {status} {text}");
+        }
+    }
 }
