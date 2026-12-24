@@ -2,7 +2,7 @@
 //! night went through, opens at once. The list is then renewed behind the back
 //! of the person. Losing them costs only a slower list.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
 };
 
@@ -21,8 +21,8 @@ use crate::{
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
-/// Indexers with the same upload that are remembered. With more, one that has
-/// used its day is still replaced by another.
+/// Indexers remembered for the same upload, so that one that has used its day is
+/// replaced by another.
 const COPIES: usize = 3;
 /// Different uploads remembered in each picture quality, Danish ones first.
 const MOST: usize = 80;
@@ -55,11 +55,11 @@ pub fn good_for(target: &Target, title: &Title, now: i64) -> i64 {
 pub fn write(app: &App, target: &Target, title: &Title, uploads: &[Upload], whole: bool) -> Result<()> {
     let mut best: Vec<&Upload> = uploads.iter().collect();
     best.sort_by_key(|u| !u.danish());
-    let mut copies = HashMap::<&str, usize>::new();
+    let mut copies = HashMap::<&str, Vec<&str>>::new();
     let mut different = HashMap::<Resolution, usize>::new();
     best.retain(|u| {
-        let seen = copies.entry(if u.key.is_empty() { &u.release.guid } else { &u.key }).or_default();
-        if *seen == 0 {
+        let indexers = copies.entry(if u.key.is_empty() { &u.release.guid } else { &u.key }).or_default();
+        if indexers.is_empty() {
             let resolution = if u.facts.resolution == Resolution::Unknown { u.release.resolution } else { u.facts.resolution };
             let others = different.entry(resolution).or_default();
             if *others == MOST {
@@ -67,8 +67,11 @@ pub fn write(app: &App, target: &Target, title: &Title, uploads: &[Upload], whol
             }
             *others += 1;
         }
-        *seen += 1;
-        *seen <= COPIES
+        let new = indexers.len() < COPIES && !indexers.contains(&u.release.indexer.as_str());
+        if new {
+            indexers.push(&u.release.indexer);
+        }
+        new
     });
     if best.is_empty() {
         return Ok(());
@@ -81,35 +84,43 @@ pub fn write(app: &App, target: &Target, title: &Title, uploads: &[Upload], whol
         // The film itself can come any day.
         good_for = good_for.min(12 * HOUR);
     }
-    let row = params![target.stremio_id(), target.kind.as_str(), packed.finish()?, now(), now() + good_for];
-    let conflict = if whole { "REPLACE" } else { "IGNORE" };
+    let row = params![target.stremio_id(), target.kind.as_str(), now(), now() + good_for, whole, packed.finish()?];
     app.db.with(|c| {
         c.execute("DELETE FROM searches WHERE until<?1", [now()])?;
-        c.execute(&format!("INSERT OR {conflict} INTO searches VALUES(?1,?2,?3,?4,?5)"), row)
+        let sql = "INSERT INTO searches VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id, kind) DO UPDATE \
+                   SET at=excluded.at, until=excluded.until, whole=excluded.whole, answer=excluded.answer WHERE excluded.whole>=whole";
+        c.execute(sql, row)
     })?;
     Ok(())
 }
 
-/// Read again by today's rules for names.
-pub fn read(app: &App, target: &Target) -> Option<(Title, Vec<Upload>)> {
-    let packed: Vec<u8> = app
+pub struct Answer {
+    pub title: Title,
+    /// Read again by today's rules for names.
+    pub uploads: Vec<Upload>,
+    pub whole: bool,
+}
+
+pub fn read(app: &App, target: &Target) -> Option<Answer> {
+    let (packed, whole): (Vec<u8>, bool) = app
         .db
         .with(|c| {
-            let sql = "SELECT answer FROM searches WHERE id=?1 AND kind=?2 AND until>?3";
-            c.query_row(sql, params![target.stremio_id(), target.kind.as_str(), now()], |r| r.get(0)).optional()
+            let sql = "SELECT answer, whole FROM searches WHERE id=?1 AND kind=?2 AND until>?3";
+            c.query_row(sql, params![target.stremio_id(), target.kind.as_str(), now()], |r| Ok((r.get(0)?, r.get(1)?))).optional()
         })
         .ok()??;
     let mut json = Vec::new();
     GzDecoder::new(packed.as_slice()).take(MOST_BYTES).read_to_end(&mut json).ok()?;
     let (title, releases): (Title, Vec<Release>) = serde_json::from_slice(&json).ok()?;
     let upload = |release: Release| Upload { key: names::same_upload_key(&release.name), facts: names::parse(&release.name), release };
-    Some((title, releases.into_iter().map(upload).collect()))
+    Some(Answer { title, uploads: releases.into_iter().map(upload).collect(), whole })
 }
 
-/// Has the answer used more than half of its time, or is there none?
-pub fn worth_renewing(app: &App, target: &Target) -> bool {
-    let sql = "SELECT EXISTS(SELECT 1 FROM searches WHERE id=?1 AND kind=?2 AND (at+until)/2>?3)";
-    !app.db.with(|c| c.query_row(sql, params![target.stremio_id(), target.kind.as_str(), now()], |r| r.get(0))).unwrap_or(false)
+/// The titles (kind and id) with an answer that has more than half its time left.
+pub fn fresh(app: &App) -> HashSet<(String, String)> {
+    let sql = "SELECT kind, id FROM searches WHERE until>?1 AND (at+until)/2>?1";
+    let rows = app.db.with(|c| c.prepare(sql)?.query_map([now()], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
+    rows.unwrap_or_default()
 }
 
 /// Titles whose list opens at once.
@@ -160,29 +171,34 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let app = App::test(folder.path(), |_, _| {});
         let target = Target::parse("movie", "tt1").unwrap();
-        assert!(read(&app, &target).is_none() && worth_renewing(&app, &target));
+        let is_fresh = || fresh(&app).contains(&("movie".into(), "tt1".into()));
+        assert!(read(&app, &target).is_none() && !is_fresh());
         write(&app, &target, &film(1999), &[], true).unwrap();
         assert!(read(&app, &target).is_none(), "nothing found is not kept");
         let mut uploads: Vec<Upload> = ["A", "B", "C", "D"].iter().map(|i| upload(i, "Film.1999.NORDiC.ENG.1080p-X")).collect();
+        uploads.insert(1, uploads[0].clone());
         uploads.push(upload("D", "Film.1999.2160p-Y"));
         write(&app, &target, &film(1999), &uploads, true).unwrap();
-        let (title, back) = read(&app, &target).unwrap();
+        let Answer { title, uploads: back, whole } = read(&app, &target).unwrap();
+        assert!(whole);
         assert_eq!((title, back.len()), (film(1999), 4), "three copies of the first");
-        assert_eq!((&back[3].release, &back[3].facts, &back[3].key), (&uploads[4].release, &uploads[4].facts, &uploads[4].key));
+        assert_eq!((&back[3].release, &back[3].facts, &back[3].key), (&uploads[5].release, &uploads[5].facts, &uploads[5].key));
         let many: Vec<Upload> = (0..200)
             .map(|n| upload("A", &format!("Film.1999.1080p-{n}")))
             .chain([upload("A", "Film.1999.DANiSH.1080p-Z"), upload("A", "Film.1999.720p-Z")])
             .collect();
         let other = Target::parse("movie", "tt2").unwrap();
         write(&app, &other, &film(1999), &many, false).unwrap();
-        let (_, best) = read(&app, &other).unwrap();
+        let best = read(&app, &other).unwrap().uploads;
         assert!(best.len() == MOST + 1 && best[0].danish() && best[MOST].facts.resolution == Resolution::P720);
-        assert!(back[0].danish() && !worth_renewing(&app, &target));
+        assert!(back[0].danish() && is_fresh());
         write(&app, &target, &film(1999), &many, false).unwrap();
-        assert_eq!(read(&app, &target).unwrap().1.len(), 4, "half an answer does not replace a whole one");
+        assert_eq!(read(&app, &target).unwrap().uploads.len(), 4, "half an answer does not replace a whole one");
+        write(&app, &other, &film(1999), &uploads, false).unwrap();
+        assert_eq!(read(&app, &other).unwrap().uploads.len(), 4, "but it replaces another half");
         let later = |by: i64| app.db.with(|c| c.execute("UPDATE searches SET at=at-?1, until=until-?1", [by])).unwrap();
         later(11 * DAY);
-        assert!(read(&app, &target).is_some() && worth_renewing(&app, &target));
+        assert!(read(&app, &target).is_some() && !is_fresh());
         later(11 * DAY);
         assert!(read(&app, &target).is_none());
     }

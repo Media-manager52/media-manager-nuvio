@@ -120,6 +120,12 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
         && !several_seasons(b)
 }
 
+/// Can a child be shown this list without waiting for the search? Only with
+/// Danish speech in it: else the search may just have found some.
+pub fn good_for_children(candidates: &[Candidate]) -> bool {
+    candidates.iter().any(danish_speech)
+}
+
 /// The files to answer with before the search is done, and how long to let the
 /// search try first. None: wait for the search. A child waits unless Danish
 /// speech is certain.

@@ -22,7 +22,7 @@ use futures::FutureExt;
 use tokio::{sync::watch, time::Instant};
 
 use merge::Upload;
-pub use saved::{count as saved_answers, worth_renewing};
+pub use saved::{count as saved_answers, fresh as fresh_answers};
 
 use crate::{
     app::App,
@@ -66,9 +66,9 @@ const LIMITS: Limits = Limits {
     keep_failure: Duration::from_secs(90),
 };
 
-/// Together a little more than an indexer's whole time.
+/// For an indexer that has more pages coming.
 const LATER: Duration = Duration::from_secs(8);
-const LATER_LOOKS: usize = 5;
+const LATER_LOOKS: usize = 3;
 
 #[derive(Default)]
 pub struct State(Arc<Mutex<Memory>>);
@@ -187,26 +187,34 @@ impl Shown {
     }
 }
 
-/// The last full answer for the title, when it is still good enough to show.
-/// Asks nobody.
-pub fn saved(app: &App, target: &Target) -> Option<(Title, Vec<Candidate>)> {
-    let (title, mut uploads) = saved::read(app, target)?;
+/// The last answer for a title, without what cannot be fetched now.
+pub struct Saved {
+    pub title: Title,
+    pub candidates: Vec<Candidate>,
+    /// Every indexer answered then.
+    pub whole: bool,
+}
+
+/// Asks nobody. None when there is no answer good enough to show.
+pub fn saved(app: &App, target: &Target) -> Option<Saved> {
+    let saved::Answer { title, mut uploads, whole } = saved::read(app, target)?;
     // The owner may have removed or stopped an indexer since.
     uploads.retain(|u| app.config.indexers.iter().any(|i| i.name == u.release.indexer && !i.disabled));
     let candidates = Shown::load(app, target, &title).ok()?.merge(uploads);
-    (!candidates.is_empty()).then_some((title, candidates))
+    (!candidates.is_empty()).then_some(Saved { title, candidates, whole })
 }
 
 /// Waits for the indexers that were too slow for a list, so that the whole
-/// answer is saved. Asks nobody again.
+/// answer is saved. As background work: what must be asked for again stands
+/// behind people.
 pub fn finish_later(app: &App, target: &Target, title: &Title) {
     let (app, target, title) = (app.clone(), target.clone(), title.clone());
     tokio::spawn(async move {
         for _ in 0..LATER_LOOKS {
-            tokio::time::sleep(LATER).await;
-            if !matches!(find(&app, &target, &title, false).await, Ok(Found { loading: true, .. })) {
+            if !matches!(find(&app, &target, &title, true).await, Ok(Found { loading: true, .. })) {
                 return;
             }
+            tokio::time::sleep(LATER).await;
         }
     });
 }
@@ -256,10 +264,12 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
         .map(|u| u.indexer)
         .collect();
     let complete = !gaps.loading && gaps.failed.iter().all(|name| away.contains(name));
-    if !gaps.loading
-        && let Err(error) = saved::write(app, target, title, &uploads, complete)
-    {
-        tracing::warn!("a search answer could not be saved: {error:#}");
+    if !gaps.loading {
+        let (app, target, title, uploads, whole) = (app.clone(), target.clone(), title.clone(), uploads.clone(), gaps.failed.is_empty());
+        let save = move || saved::write(&app, &target, &title, &uploads, whole);
+        if let Ok(Err(error)) = tokio::task::spawn_blocking(save).await {
+            tracing::warn!("a search answer could not be saved: {error:#}");
+        }
     }
     Ok(Found { candidates: shown.merge(uploads), loading: gaps.loading, complete })
 }

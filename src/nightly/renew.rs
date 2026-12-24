@@ -54,45 +54,53 @@ async fn until_nobody_browses(app: &App) {
 
 /// Start it once with `tokio::spawn`.
 pub async fn searches_forever(newest: App) {
-    let mut tried = HashMap::new();
+    let mut tried: HashMap<Target, i64> = HashMap::new();
     loop {
         let app = newest.current();
         tried.retain(|_, at| *at > now() - TRY_AGAIN);
+        let titles = if may_search(&app) { titles(&app, &tried).await } else { Vec::new() };
         // On its own task: a crash must not end the loop.
-        let titles: Vec<Target> =
-            titles(&app).await.into_iter().filter(|t| !tried.contains_key(t) && search::worth_renewing(&app, t)).take(ROUND).collect();
-        tried.extend(titles.iter().map(|t| (t.clone(), now())));
-        if titles.is_empty() || !matches!(tokio::spawn(round(app, titles)).await, Ok(true)) {
+        let asked = tokio::spawn(round(app.clone(), titles)).await.unwrap_or_default();
+        let fresh = search::fresh_answers(&app);
+        tried.extend(asked.iter().filter(|t| !fresh.contains(&key(t))).map(|t| (t.clone(), now())));
+        if asked.is_empty() {
             sleep(PAUSE).await;
         }
     }
 }
 
-/// False when an indexer only has the searches left that are for people.
-async fn round(app: App, titles: Vec<Target>) -> bool {
-    let may_go_on = |app: &App| !app.config.indexers.is_empty() && plan::searches_used(&app.config.indexers, &budget::usage(app)).is_none();
-    let (mut running, mut found) = (JoinSet::new(), 0);
-    let mut count = |answer: Option<Result<Result<bool, _>, _>>| found += u32::from(matches!(answer, Some(Ok(Ok(true)))));
+fn may_search(app: &App) -> bool {
+    plan::may_search_ahead(&app.config.indexers, &budget::usage(app), now())
+}
+
+fn key(target: &Target) -> (String, String) {
+    (target.kind.as_str().into(), target.stremio_id())
+}
+
+/// The titles that were asked for.
+async fn round(app: App, titles: Vec<Target>) -> Vec<Target> {
+    let (mut running, mut asked) = (JoinSet::new(), Vec::new());
     for target in titles {
         until_nobody_browses(&app).await;
-        if !may_go_on(&app) {
+        if !may_search(&app) {
             break;
         }
         if running.len() >= TOGETHER {
-            count(running.join_next().await);
+            running.join_next().await;
         }
+        asked.push(target.clone());
         let app = app.clone();
-        running.spawn(async move { timeout(LONGEST, search_for(&app, target)).await });
+        running.spawn(async move { timeout(LONGEST, search_for(&app, &target)).await });
     }
-    while !running.is_empty() {
-        count(running.join_next().await);
+    while running.join_next().await.is_some() {}
+    if !asked.is_empty() {
+        tracing::info!(titles = asked.len(), "searched ahead");
     }
-    tracing::info!(found, "titles searched for ahead");
-    may_go_on(&app)
+    asked
 }
 
-/// Each title once, the likeliest first.
-async fn titles(app: &App) -> Vec<Target> {
+/// The next titles without a fresh answer, the likeliest first.
+async fn titles(app: &App, tried: &HashMap<Target, i64>) -> Vec<Target> {
     let month = Utc::now().with_timezone(&Copenhagen).month();
     let mut parts = vec![personal::likely_tonight(app).await];
     let catalogs = super::catalogs(app).0;
@@ -100,12 +108,14 @@ async fn titles(app: &App) -> Vec<Target> {
     for _ in 0..plan::SEARCH_PARTS {
         parts.extend(rows.iter_mut().filter_map(Iterator::next));
     }
-    let mut seen = HashSet::new();
-    parts.into_iter().flatten().filter(|target| seen.insert(target.clone())).collect()
+    let (fresh, mut seen) = (search::fresh_answers(app), HashSet::new());
+    let wanted = |target: &Target| !tried.contains_key(target) && !fresh.contains(&key(target)) && seen.insert(target.clone());
+    parts.into_iter().flatten().filter(wanted).take(ROUND).collect()
 }
 
-async fn search_for(app: &App, target: Target) -> bool {
-    let Ok(title) = meta::title(app, &target).await else { return false };
-    // `find` saves the answer. It waits for every indexer, so no list has to.
-    search::find(app, &target, &title, true).await.is_ok_and(|found| !found.candidates.is_empty())
+async fn search_for(app: &App, target: &Target) {
+    if let Ok(title) = meta::title(app, target).await {
+        // `find` saves the answer. It waits for every indexer, so no list has to.
+        let _ = search::find(app, target, &title, true).await;
+    }
 }

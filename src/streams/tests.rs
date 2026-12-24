@@ -188,10 +188,13 @@ async fn a_slow_search_does_not_hold_a_ready_file() {
     let slow = || {
         tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(80)).await;
-            "full"
+            Ok("full")
         })
     };
-    assert_eq!(full_or_early(tokio::spawn(async { "full" }), soon(), async { Some("early") }).await, Some("full"));
+    assert_eq!(full_or_early(tokio::spawn(async { Ok("full") }), soon(), async { Some("early") }).await, Some("full"));
+    let failed = || tokio::spawn(async { Err("without the search") });
+    assert_eq!(full_or_early(failed(), soon(), async { Some("early") }).await, Some("early"));
+    assert_eq!(full_or_early(failed(), soon(), async { None }).await, Some("without the search"));
     assert_eq!(full_or_early(slow(), soon(), async { Some("early") }).await, Some("early"));
     // The ready file could not be offered after all.
     assert_eq!(full_or_early(slow(), soon(), async { None }).await, Some("full"));

@@ -30,6 +30,8 @@ use crate::{
 const LOCAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(2) };
 /// A ready file waits this long for its proper title; usually it is saved.
 const TITLE_LIMIT: Duration = Duration::from_secs(2);
+/// Long enough for a search that asks nobody.
+const IN_MEMORY: Duration = Duration::from_millis(60);
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(180);
 /// Shown cards plus the ones kept only for when those cannot play.
 const KEPT: usize = 20;
@@ -93,13 +95,13 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
     let started = Instant::now();
     let search = start(app, target);
     let local = local_files(app, target).await;
-    let early = if search.finished() { None } else { early(app, viewer, target, &local).await };
+    let early = if search.finished() { None } else { early(app, viewer, target, &local, started).await };
     // On its own task: it saves the whole list even when the person got the
     // early one or closed the page.
     let full = tokio::spawn(full_list(app.clone(), viewer.clone(), target.clone(), search.clone(), local));
     let list = match early {
-        None => full.await.ok(),
-        Some(early) => full_or_early(full, started + early.delay, early_list(app, viewer, target, &search, early)).await,
+        None => any(full).await,
+        Some(early) => full_or_early(full, early.at, early_list(app, viewer, target, &search, early)).await,
     };
     render(viewer, target, &list.unwrap_or_default())
 }
@@ -120,76 +122,91 @@ pub fn message_card(viewer: &Viewer, text: String) -> Card {
     }
 }
 
-/// The full list when it is there in time, else what can start now.
-async fn full_or_early<T>(mut full: JoinHandle<T>, until: Instant, early: impl Future<Output = Option<T>>) -> Option<T> {
-    if let Ok(done) = timeout_at(until, &mut full).await {
-        return done.ok();
+/// The full list when it is there in time, else what can start now. `Err`: the
+/// list was made without the search, which failed.
+async fn full_or_early<T>(mut full: JoinHandle<Result<T, T>>, until: Instant, early: impl Future<Output = Option<T>>) -> Option<T> {
+    match timeout_at(until, &mut full).await {
+        Ok(Ok(Ok(done))) => Some(done),
+        Ok(Ok(Err(poor))) => early.await.or(Some(poor)),
+        Ok(Err(_)) => early.await,
+        Err(_) => match early.await {
+            Some(list) => Some(list),
+            None => any(full).await,
+        },
     }
-    match early.await {
-        Some(list) => Some(list),
-        None => full.await.ok(),
-    }
+}
+
+async fn any<T>(full: JoinHandle<Result<T, T>>) -> Option<T> {
+    full.await.ok().map(|list| list.unwrap_or_else(|poor| poor))
 }
 
 /// What can be shown before the search is done.
 struct Early {
-    /// Known when it is the last search's whole answer.
+    /// Of the last search, when its answer is in here.
     title: Option<Title>,
     candidates: Vec<Candidate>,
-    /// How long the search gets to be first.
-    delay: Duration,
+    /// Can the upload to prepare be chosen from this?
+    whole: bool,
+    /// The search may be first until then.
+    at: Instant,
 }
 
 /// The last search's answer with what is ready now, else the ready files alone.
-async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate]) -> Option<Early> {
+async fn early(app: &App, viewer: &Viewer, target: &Target, local: &[Candidate], started: Instant) -> Option<Early> {
+    let children = viewer.person.profile.children();
     let (worker, wanted, files) = (app.clone(), target.clone(), local.to_vec());
     let saved = tokio::task::spawn_blocking(move || {
-        let (title, found) = search::saved(&worker, &wanted)?;
-        Some(Early { title: Some(title), candidates: combine(&worker, &wanted, files, found), delay: Duration::ZERO })
+        let search::Saved { title, candidates, whole } = search::saved(&worker, &wanted)?;
+        Some((title, combine(&worker, &wanted, files, candidates), whole))
     });
-    if let Ok(Some(early)) = saved.await {
-        return Some(early);
+    if let Ok(Some((title, candidates, whole))) = saved.await
+        && (!children || rules::good_for_children(&candidates))
+    {
+        // A search whose answers are all in memory is there in a moment.
+        return Some(Early { title: Some(title), candidates, whole, at: Instant::now() + IN_MEMORY });
     }
-    let (candidates, delay) = rules::early_answer(viewer.person.profile.children(), local)?;
-    Some(Early { title: None, candidates, delay })
+    let (candidates, delay) = rules::early_answer(children, local)?;
+    Some(Early { title: None, candidates, whole: false, at: started + delay })
 }
 
 async fn early_list(app: &App, viewer: &Viewer, target: &Target, search: &Search, early: Early) -> Option<List> {
-    let whole = early.title.is_some();
-    let title = match early.title {
-        Some(title) => title,
+    let rank = |title: &Title, candidates| cards::rank_all(viewer, target, title, candidates);
+    let list = match early.title {
+        // Its own addresses: the full list puts the same uploads in another
+        // order, and what plays instead of a card follows the order shown.
+        Some(title) => arrange(target, &title, &mut Ids::default(), early.candidates, |c| rank(&title, c)),
         None => {
             let title = timeout(TITLE_LIMIT, search.title()).await.ok().flatten();
-            title.map_or_else(|| named_after(&early.candidates), |t| (*t).clone())
+            let title = title.map_or_else(|| named_after(&early.candidates), |t| (*t).clone());
+            search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| rank(&title, c)))
         }
     };
-    let list =
-        search.with_ids(viewer, |ids| arrange(target, &title, ids, early.candidates, |c| cards::rank_all(viewer, target, &title, c)));
     // The full list may have been saved this moment; it knows the order better.
     if list.shown == 0 || !choices::save(app, &list.choices, false) {
         return None;
     }
-    if whole {
+    if early.whole {
         nightly::list_opened(app, viewer, &list.choices);
     }
     Some(list)
 }
 
-async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>, local: Vec<Candidate>) -> List {
+async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>, local: Vec<Candidate>) -> Result<List, List> {
     let found = search.found().await;
     let title = search.title().await.map_or_else(|| named_after(&local), |t| (*t).clone());
     let all = combine(&app, &target, local, found.as_ref().map(|f| f.candidates.clone()).unwrap_or_default());
     let list = search.with_ids(&viewer, |ids| arrange(&target, &title, ids, all, |c| cards::rank_all(&viewer, &target, &title, c)));
     if !choices::save(&app, &list.choices, true) {
         // Its addresses would not play.
-        return List::default();
+        return Err(List::default());
     }
     // A list that misses a slow indexer can miss the Danish upload: preparing
     // from it could be the wrong file.
-    if found.is_some_and(|f| !f.loading) {
+    let Some(found) = found else { return Err(list) };
+    if !found.loading {
         nightly::list_opened(&app, &viewer, &list.choices);
     }
-    list
+    Ok(list)
 }
 
 /// Ranked choices without cards, for the preparations: `ready` and `measured`

@@ -127,17 +127,27 @@ fn in_use<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> impl Iterator<Item
 /// A search asks every indexer, so one used share of searches ends the night.
 /// Used downloads end it when no indexer has any left.
 pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
-    if let Some(name) = searches_used(indexers, usage) {
-        return Some(format!("Resten af dagens søgninger hos {name} er gemt til seerne"));
+    if let Some((i, _)) = in_use(indexers, usage).find(|(_, u)| u.searches_kept) {
+        return Some(format!("Resten af dagens søgninger hos {} er gemt til seerne", i.name));
     }
     let active = indexers.iter().filter(|i| !i.disabled).count();
     let empty = in_use(indexers, usage).filter(|(_, u)| u.grabs_kept).count();
     (active > 0 && empty == active).then(|| "Resten af dagens hentninger er gemt til seerne".into())
 }
 
-/// An indexer with only the searches left that are for people.
-pub fn searches_used<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> Option<&'a str> {
-    in_use(indexers, usage).find(|(_, u)| u.searches_kept).map(|(i, _)| i.name.as_str())
+/// Can titles be searched for ahead now? Not while an indexer is only pausing
+/// for a while, because the answers would miss its uploads. One that is away
+/// for longer is not waited for.
+pub fn may_search_ahead(indexers: &[Indexer], usage: &[Usage], now: i64) -> bool {
+    let away = |u: &Usage| u.cooling_down_until.map_or(0, |until| (until - now).max(0));
+    let mut any = false;
+    for (_, u) in in_use(indexers, usage) {
+        if u.searches_ahead_kept || (1..=HOUR).contains(&away(u)) {
+            return false;
+        }
+        any = any || away(u) == 0;
+    }
+    any
 }
 
 /// Indexers nothing may be fetched from right now.
@@ -268,6 +278,23 @@ mod tests {
         assert_eq!(held_back(&indexers, std::slice::from_ref(&pausing), 49).len(), 1);
         assert!(held_back(&indexers, &[pausing], 50).is_empty());
         assert_eq!(budget_used(&[], &[]), None);
+    }
+
+    #[test]
+    fn when_to_search_ahead() {
+        let indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
+        let usage = |name: &str, until: Option<i64>| Usage { indexer: name.into(), cooling_down_until: until, ..Default::default() };
+        for (a, b, want) in [
+            (None, None, true),
+            (None, Some(50), false),
+            (None, Some(2 * HOUR), true),
+            (Some(2 * HOUR), Some(2 * HOUR), false),
+            (Some(-5), None, true),
+        ] {
+            assert_eq!(may_search_ahead(&indexers, &[usage("A", a), usage("B", b)], 0), want, "{a:?} {b:?}");
+        }
+        assert!(!may_search_ahead(&indexers, &[usage("A", None), Usage { searches_ahead_kept: true, ..usage("B", None) }], 0));
+        assert!(!may_search_ahead(&[], &[], 0));
     }
 
     #[test]
