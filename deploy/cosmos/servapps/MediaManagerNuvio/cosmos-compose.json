@@ -5,20 +5,14 @@
       {
         "name": "intro",
         "type": "info",
-        "label": "Du skal bruge en Usenet-konto, en TMDB-nøgle og mindst én indexer. Indtast først nøglerne i Media Manager efter installation. Kræver /dev/fuse og HTTPS med underdomæner."
-      },
-      {
-        "name": "altmountPath",
-        "type": "path",
-        "label": "Tom mappe til AltMount på værten med delt montering",
-        "initialValue": "{DefaultDataPath}/{ServiceName}/usenet"
+        "label": "Du skal kun trykke Næste. AltMount følger med. Dine oplysninger til Usenet, TMDB og indexere indtaster du bagefter i Media Manager. Serveren skal have /dev/fuse og HTTPS med underdomæner."
       }
     ],
     "post-install": [
       {
         "type": "success",
         "name": "setup",
-        "label": "Åbn Media Manager fra Cosmos som administrator. Udfyld forbindelserne, åbn Hjem under Personer, og kopiér adressen til Nuvio. Del ikke personlige links."
+        "label": "Åbn Media Manager fra Cosmos' forside, og følg “Kom i gang”: Usenet-server, TMDB og mindst én indexer. Åbn derefter Hjem under Personer, og kopiér adressen til Nuvio. Den er som en nøgle: del den ikke."
       }
     ]
   },
@@ -42,14 +36,15 @@
       ],
       "environment": [
         "MM_COSMOS_TOKEN={Passwords.0}{Passwords.1}{Passwords.2}",
-        "MM_PUBLIC_URL=https://nuvio-{ServiceName}.{RootHostname}",
+        "MM_PUBLIC_URL=https://{Hostnames.{StaticServiceName}.{StaticServiceName}-nuvio.host}",
         "MM_ALTMOUNT_URL=http://{ServiceName}-altmount:8080"
       ],
       "labels": {
         "cosmos-force-network-secured": "true",
+        "cosmos-auto-update": "true",
         "cosmos-stack": "{ServiceName}",
         "cosmos-stack-main": "{ServiceName}",
-        "cosmos-icon": "https://azukaar.github.io/cosmos-servapps-official/servapps/MediaManagerNuvio/icon.png"
+        "cosmos-icon": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/icon.png"
       },
       "volumes": [
         {
@@ -59,7 +54,7 @@
         },
         {
           "type": "bind",
-          "source": "{Context.altmountPath}",
+          "source": "{DefaultDataPath}/{ServiceName}/usenet",
           "target": "/mnt",
           "readOnly": true,
           "bindOptions": {
@@ -67,13 +62,14 @@
           }
         }
       ],
+      "network_mode": "{ServiceName}",
       "networks": {
         "{ServiceName}": {}
       },
       "routes": [
         {
           "name": "{ServiceName}",
-          "description": "Private setup and administration. Keep Cosmos administrator login enabled.",
+          "description": "Media Managers side. Kun for dig: behold Cosmos-login.",
           "useHost": true,
           "host": "{Hostnames.{ServiceName}.{ServiceName}.host}",
           "target": "http://{ServiceName}:7000",
@@ -90,8 +86,9 @@
         },
         {
           "name": "{ServiceName}-nuvio",
-          "description": "Nuvio. Each profile has its own secret address.",
-          "useHost": false,
+          "hostPrefix": "nuvio-",
+          "description": "Adressen til Nuvio. Uden login, for hver profil har sit eget hemmelige link.",
+          "useHost": true,
           "host": "nuvio-{ServiceName}.{RootHostname}",
           "target": "http://{ServiceName}:7000",
           "mode": "SERVAPP",
@@ -103,7 +100,8 @@
           },
           "AuthEnabled": false,
           "AdminOnly": false,
-          "DisableHeaderHardening": true
+          "DisableHeaderHardening": true,
+          "HideFromDashboard": true
         }
       ],
       "healthcheck": {
@@ -116,7 +114,8 @@
         "timeout": 5,
         "retries": 4,
         "start_period": 20
-      }
+      },
+      "stop_grace_period": 15
     },
     "{ServiceName}-altmount": {
       "image": "ghcr.io/media-manager52/altmount:mm-stable",
@@ -140,6 +139,7 @@
       ],
       "labels": {
         "cosmos-force-network-secured": "true",
+        "cosmos-auto-update": "true",
         "cosmos-stack": "{ServiceName}",
         "cosmos-stack-main": "{ServiceName}"
       },
@@ -150,14 +150,20 @@
           "type": "volume"
         },
         {
+          "source": "{ServiceName}-altmount-metadata",
+          "target": "/metadata",
+          "type": "volume"
+        },
+        {
           "type": "bind",
-          "source": "{Context.altmountPath}",
+          "source": "{DefaultDataPath}/{ServiceName}/usenet",
           "target": "/mnt",
           "bindOptions": {
             "propagation": "rshared"
           }
         }
       ],
+      "network_mode": "{ServiceName}",
       "networks": {
         "{ServiceName}": {}
       },
@@ -170,12 +176,14 @@
         "timeout": 5,
         "retries": 4,
         "start_period": 30
-      }
+      },
+      "stop_grace_period": 15
     }
   },
   "volumes": {
     "{ServiceName}-data": {},
-    "{ServiceName}-altmount-config": {}
+    "{ServiceName}-altmount-config": {},
+    "{ServiceName}-altmount-metadata": {}
   },
   "networks": {
     "{ServiceName}": {}
