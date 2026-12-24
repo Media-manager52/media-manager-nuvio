@@ -77,6 +77,9 @@ async fn admin(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if crate::setup::enabled() && !crate::setup::authorized(&headers) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let path: Vec<&str> = uri.path().split('/').skip(2).filter(|p| !p.is_empty()).collect();
     let read = |text: &[u8]| url::form_urlencoded::parse(text).into_owned().collect::<Form>();
     let mut answer = match method {
@@ -158,6 +161,9 @@ fn sessions(app: &App) -> Vec<Session> {
 }
 
 fn signed_in(app: &App, headers: &HeaderMap) -> bool {
+    if crate::setup::enabled() {
+        return crate::setup::authorized(headers);
+    }
     let known = sessions(app);
     cookies(headers).any(|token| {
         let hash = session_hash(app, token);

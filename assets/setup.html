@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="da"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kom i gang · Media Manager</title>
+<style nonce="{{nonce}}">
+*{box-sizing:border-box}body{margin:0;background:#10171e;color:#eef6fa;font:16px/1.5 system-ui,sans-serif}
+main{width:min(640px,94%);margin:3rem auto}h1{font-size:clamp(1.7rem,6vw,2.4rem);line-height:1.15;margin:.3em 0}
+h2{font-size:1.15rem;margin:0}p{color:#c3d1de;margin:.4rem 0 1rem}section,details{margin:1rem 0;padding:1.2rem;background:#1a2531;border:1px solid #334455;border-radius:14px}
+label,summary{display:block;font-weight:600;margin:.8rem 0 .2rem}summary{cursor:pointer;margin:0;display:list-item}
+input,button{display:block;width:100%;margin-top:.3rem;font:inherit;color:inherit;background:#10171e;border:1px solid #617689;border-radius:8px;padding:.65rem}
+button{color:#09221e;background:#64ddbd;font-weight:700;cursor:pointer}a,strong{color:#75e5c7}small{color:#b4c6d6}
+</style></head>
+<body><main><strong>Media Manager</strong><h1>Gør Nuvio klar</h1>
+<p>Brug dine egne konti. Du får en personlig adresse til Nuvio, når forbindelserne er sat op.</p>
+<form action="/admin" method="post" autocomplete="off">
+<section><h2>1. Usenet</h2><p>Brug din udbyders oplysninger til nyhedsserveren. AltMount opretter forbindelsen med TLS.</p>
+<label>Servernavn<input name="host" placeholder="news.example.com" required></label>
+<label>TLS-port<input name="port" type="number" min="1" max="65535" value="563" required></label>
+<label>Antal forbindelser<input name="connections" type="number" min="1" max="100" value="4" required></label>
+<small>Hold dig inden for dit abonnement.</small>
+<label>Brugernavn<input name="username" required></label>
+<label>Adgangskode<input name="password" type="password" required></label></section>
+<section><h2>2. Film og serier</h2><p><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer">Find din nøgle hos TMDB</a></p>
+<label>TMDB-nøgle eller læseadgangstoken<input type="password" name="tmdb" required></label>
+<details><summary>Flere datakilder (valgfrit)</summary><label>TVDB-nøgle<input type="password" name="tvdb"></label><label>MDBList-nøgle<input type="password" name="mdblist"></label></details></section>
+<section><h2>3. Søgning</h2><p>Tilføj mindst én Newznab-indexer eller OldBoys. Brug API-adressen uden nøgle i linket.</p>
+<label>API-adresse<input name="url1" type="url" placeholder="https://example.com/api"></label>
+<label>API-nøgle<input type="password" name="key1"></label>
+<!--more-->
+<details><summary>OldBoys</summary><label>API-token<input type="password" name="oldboys"></label><label>PID<input type="password" name="pid"></label></details></section>
+<p>Vi kontrollerer TMDB, Newznab-søgemuligheder og dit Usenet-login. De øvrige nøgler bruges ved første opslag. Nøgler gemmes i datamappen og indgår i lokale sikkerhedskopier.</p>
+<p role="status"></p><button type="submit">Kontrollér og opret min profil</button></form></main>
+<script nonce="{{nonce}}">
+const form = document.querySelector("form");
+const button = form.querySelector("button");
+const statusLine = form.querySelector('[role="status"]');
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (button.disabled) return;
+  button.disabled = true;
+  statusLine.textContent = "Kontrollerer forbindelserne …";
+  try {
+    const response = await fetch(form.action, {
+      method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "error"
+    });
+    if (response.status === 200) {
+      form.reset();
+      statusLine.textContent = "Gemt. Åbn Hjem under Personer, og kopiér adressen til Nuvio.";
+      setTimeout(() => location.replace("/admin/personer"), 3000);
+      return;
+    }
+    if (response.status !== 422) throw new Error();
+    const result = new DOMParser().parseFromString(await response.text(), "text/html");
+    statusLine.textContent = result.querySelector("p").textContent;
+  } catch {
+    statusLine.textContent = "Ingen bekræftelse. Åbn Media Manager igen fra Cosmos for at se, om opsætningen er gemt.";
+  }
+  button.disabled = false;
+});
+</script></body></html>

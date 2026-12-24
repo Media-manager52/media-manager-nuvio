@@ -20,6 +20,7 @@ mod people;
 mod playback;
 mod search;
 mod server;
+mod setup;
 mod sports;
 mod streams;
 mod web;
@@ -51,6 +52,16 @@ async fn main() -> Result<()> {
         println!("{}", backup::restore(file.as_ref(), &path)?);
         return Ok(());
     }
+    let mut installed = false;
+    if setup::enabled() && !path.try_exists()? {
+        if args == ["healthcheck"] {
+            return healthcheck(setup::LISTEN).await;
+        }
+        if args.is_empty() || args == ["serve"] {
+            setup::install(&path).await?;
+            installed = true;
+        }
+    }
     let config = config::Config::load(&path)?;
     if args == ["healthcheck"] {
         return healthcheck(&config.listen).await;
@@ -73,6 +84,9 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         _ => bail!("usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck]"),
+    }
+    if installed && people::all(&app)?.is_empty() {
+        people::add(&app, "Hjem", model::Profile::Main, None)?;
     }
     let listener = tokio::net::TcpListener::bind(&app.config.listen).await?;
     tracing::info!(address = %app.config.listen, "ready");

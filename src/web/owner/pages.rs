@@ -256,7 +256,11 @@ pub fn overview(facts: &Facts, playing: &[Playing], reports: Result<usize, Strin
     out += &section("Nattens arbejde", &format!("<ul class=\"rows\">{jobs}</ul>"));
     let checks: String = facts.checks.iter().map(|c| row(c, "")).collect();
     out + &section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>"))
-        + "<form method=\"post\" action=\"/admin/logout\"><button class=\"btn quiet\">Log ud</button></form>"
+        + if crate::setup::enabled() {
+            "<p>Du er logget ind via Cosmos. Log ud i Cosmos.</p>"
+        } else {
+            r#"<form method="post" action="/admin/logout"><button class="btn quiet">Log ud</button></form>"#
+        }
 }
 
 pub fn people(all: &[Person], now: i64) -> String {

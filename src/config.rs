@@ -1,12 +1,11 @@
 //! One settings file, `config.toml`, holds everything including keys. It must
-//! be readable by the owner only. Nothing is read from the environment except
-//! `MM_CONFIG`, the path to the file.
+//! be readable by the owner only. See setup.rs for Cosmos first-run settings.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Where the addon and the owner's page listen, e.g. `0.0.0.0:7000`.
@@ -26,7 +25,7 @@ pub struct Config {
     pub backup_time: String,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AltMount {
     pub url: String,
@@ -36,7 +35,7 @@ pub struct AltMount {
     pub category: String,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Keys {
     pub tmdb: String,
@@ -44,7 +43,7 @@ pub struct Keys {
     pub mdblist: String,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Indexer {
     pub name: String,

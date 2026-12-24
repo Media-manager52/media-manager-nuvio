@@ -6,6 +6,11 @@ Media Manager giver Nuvio og Stremio film, serier og sport fra Usenet, med dansk
 tale og danske undertekster først. Det er ét program, én databasefil og én fil
 med indstillinger. Videoen kommer gennem [AltMount](https://github.com/Media-manager52/altmount).
 
+**Cosmos Cloud** · [Pakken til Nuvio](deploy/cosmos/README.md) indeholder
+AltMount og en dansk opsætningsguide. Pakken er endnu ikke udgivet.
+
+## Manuel installation
+
 Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`,
 mindst én indexer, en TMDB-nøgle og en https-adresse, der peger på
 `127.0.0.1:7000`.

@@ -119,13 +119,21 @@ fn known_modes(app: &App, indexer: &Indexer) -> Option<Modes> {
     serde_json::from_slice(&app.db.cached(&modes_key(indexer)).ok()??).ok()
 }
 
+async fn request_modes(app: &App, indexer: &Indexer) -> Result<Modes> {
+    let body = fetch::get(app, indexer, fetch::api(indexer, &[("t", "caps")])?, Use::Search, true).await?;
+    parse::modes(&body).ok_or_else(|| anyhow!("{} did not say which searches it knows", indexer.name))
+}
+
+/// First-run check. Keep the same request limits and cache as normal searches.
+pub async fn check_setup(app: &App, indexer: &Indexer) -> Result<()> {
+    let modes = request_modes(app, indexer).await?;
+    app.db.cache(&modes_key(indexer), &serde_json::to_vec(&modes)?, MODES_SECONDS)?;
+    Ok(())
+}
+
 /// Asks the indexer which searches it knows (`t=caps`), once a month.
 async fn ask_modes(app: &App, indexer: &Indexer) -> Modes {
-    let asked = async {
-        let body = fetch::get(app, indexer, fetch::api(indexer, &[("t", "caps")])?, Use::Search, true).await?;
-        parse::modes(&body).ok_or_else(|| anyhow!("{} did not say which searches it knows", indexer.name))
-    };
-    let (modes, seconds) = match asked.await {
+    let (modes, seconds) = match request_modes(app, indexer).await {
         Ok(modes) => (modes, MODES_SECONDS),
         Err(error) => {
             tracing::warn!(%error, "using the common Newznab searches");

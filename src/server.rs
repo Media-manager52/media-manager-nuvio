@@ -125,6 +125,7 @@ async fn person_page(
 
 pub fn router(app: App) -> Router {
     Router::new()
+        .route("/", get(|| async { Redirect::temporary("/admin") }))
         .route("/healthz", get(|| async { "ok\n" }))
         .merge(web::owner::routes())
         .merge(web::min_side::routes())
