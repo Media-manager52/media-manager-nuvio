@@ -63,7 +63,9 @@ pub enum Failure {
     Failed,
     /// The upload plays but does not hold the asked episode.
     EpisodeMissing,
-    /// AltMount or the indexer is not answering; nothing is wrong with the upload.
+    /// The indexer cannot send NZBs now, so an upload from another one may work.
+    NotDelivered,
+    /// AltMount is not answering; nothing is wrong with the upload.
     Unavailable,
 }
 
@@ -108,7 +110,7 @@ pub async fn prepare(app: &App, target: &Target, candidate: &Candidate, backgrou
         let (result, was_background) = app.altmount.jobs.share(&key, background, work).await;
         let result = result.unwrap_or(Err(Failure::Unavailable));
         // The night job stops earlier than a person may: ask again as a person.
-        if first && was_background && !background && result == Err(Failure::Unavailable) {
+        if first && was_background && !background && matches!(result, Err(Failure::Unavailable | Failure::NotDelivered)) {
             first = false;
             continue;
         }
@@ -255,7 +257,7 @@ async fn nzb(app: &App, release: &Release, background: bool) -> Result<Arc<Vec<u
         let work = async move { fetch_nzb(&app_, &release, background).await };
         let (body, was_background) = app.altmount.nzbs.share(&upload, background, work).await;
         let body = body.unwrap_or(Err(Trouble::Outage));
-        if first && was_background && !background && body == Err(Trouble::Outage) {
+        if first && was_background && !background && matches!(body, Err(Trouble::Outage | Trouble::NoNzb)) {
             first = false;
             continue;
         }
@@ -267,7 +269,7 @@ async fn fetch_nzb(app: &App, release: &Release, background: bool) -> Result<Arc
     let (folder, upload) = (app.config.data_dir.join("nzb"), release.upload_key());
     let (place, key) = (folder.clone(), upload.clone());
     // A removed indexer's cached NZB is not used either.
-    let indexer = app.config.indexers.iter().find(|i| i.name == release.indexer && !i.disabled).ok_or(Trouble::Outage)?;
+    let indexer = app.config.indexers.iter().find(|i| i.name == release.indexer && !i.disabled).ok_or(Trouble::NoNzb)?;
     if let Some(body) = aside(app, move |_| nzbs::load(&place, &key)).await.ok_or(Trouble::Outage)? {
         return Ok(Arc::new(body));
     }
@@ -275,7 +277,7 @@ async fn fetch_nzb(app: &App, release: &Release, background: bool) -> Result<Arc
     let body = download.await.unwrap_or_else(|_| Err(Unavailable::new(indexer, "is too slow").into())).map_err(|error| {
         tracing::warn!(upload = release.name, %error, "no NZB");
         // Limits and outages say nothing about the upload.
-        if error.is::<Unavailable>() { Trouble::Outage } else { Trouble::Unclear }
+        if error.is::<Unavailable>() { Trouble::NoNzb } else { Trouble::Unclear }
     })?;
     let body = Arc::new(body);
     let copy = body.clone();
@@ -318,7 +320,7 @@ fn save(app: &App, target: &Target, candidate: &Candidate, rows: &BTreeMap<(u16,
     }
 }
 
-fn avoid(app: &App, release: &Release, title_id: &str, reason: &str, seconds: i64) {
+pub(crate) fn avoid(app: &App, release: &Release, title_id: &str, reason: &str, seconds: i64) {
     // Never shortens a ban the owner made.
     let sql = "INSERT INTO avoid(upload,title_id,name,reason,until) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(upload,title_id)
         DO UPDATE SET name=excluded.name, reason=excluded.reason, until=excluded.until WHERE excluded.until > avoid.until";
@@ -340,6 +342,7 @@ fn is_dead(app: &App, upload: &str) -> bool {
 fn note_failure(app: &App, target: &Target, release: &Release, trouble: Trouble) -> Failure {
     match trouble {
         Trouble::Outage => return Failure::Unavailable,
+        Trouble::NoNzb => return Failure::NotDelivered,
         Trouble::NoVideo => return Failure::EpisodeMissing,
         Trouble::Dead => {
             avoid(app, release, "", "dead", DEAD_FOR);

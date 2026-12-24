@@ -295,7 +295,7 @@ async fn prepare_and_measure(app: &App, choice: &Choice, background: bool) -> Re
     let (target, candidate) = (&choice.target, &choice.candidate);
     let prepared = match timeout(PREPARE_WAIT, altmount::prepare(app, target, candidate, background)).await {
         Ok(Ok(prepared)) => prepared,
-        Ok(Err(Failure::Unavailable)) => return Err(Trouble::Silent),
+        Ok(Err(Failure::Unavailable | Failure::NotDelivered)) => return Err(Trouble::Silent),
         Ok(Err(Failure::Dead)) => return Err(Trouble::Upload { reason: "Udgaven er væk", days: 7 }),
         Ok(Err(Failure::EpisodeMissing)) => return Err(Trouble::Upload { reason: "Afsnittet er ikke i udgaven", days: 7 }),
         Ok(Err(Failure::Failed)) => return Err(Trouble::Upload { reason: "Klargøringen fejlede", days: 2 }),

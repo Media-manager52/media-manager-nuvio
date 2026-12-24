@@ -20,8 +20,10 @@ use crate::{app::App, config::Indexer, db::now};
 
 const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
-/// A person in front of the TV rather gets the other indexers' answers.
-const PERSON_WAIT: Duration = Duration::from_secs(8);
+/// Long enough for one slow search and its pause, so a download does not fail
+/// because of it. A list answers on time without the indexer; its answer is
+/// then there for the next look.
+const PERSON_WAIT: Duration = Duration::from_secs(25);
 const BACKGROUND_WAIT: Duration = Duration::from_secs(300);
 const LONGEST_BACK_OFF: i64 = 1800;
 
@@ -223,6 +225,18 @@ fn used_up(use_: Use, own_limit: u32, used: u32, since: u32, stated: Option<Stat
     limit > 0 && used >= limit
 }
 
+/// What was sent the last day, and the part of it after the indexer stated its
+/// numbers.
+fn sent(c: &rusqlite::Connection, indexer: &Indexer, use_: Use, stated: Option<Stated>, now: i64) -> rusqlite::Result<(u32, u32)> {
+    // A request sent just before the indexer counted may not be in its number.
+    let since = stated.map_or(now, |s| s.at - 60);
+    c.query_row(
+        "SELECT count(*), coalesce(sum(at>?3),0) FROM indexer_requests WHERE indexer=?1 AND kind=?2 AND at>?4",
+        params![indexer.name, use_.as_str(), since, now - DAY],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
 fn count(app: &App, indexer: &Indexer, use_: Use, background: bool) -> Result<()> {
     let saved = saved(app, indexer);
     let (own_limit, stated) = match use_ {
@@ -233,12 +247,7 @@ fn count(app: &App, indexer: &Indexer, use_: Use, background: bool) -> Result<()
     let full = app.db.with(|c| {
         let tx = c.transaction()?;
         tx.execute("DELETE FROM indexer_requests WHERE at<=?1", [now - DAY])?;
-        // A request sent just before the indexer counted may not be in its number.
-        let (used, since): (u32, u32) = tx.query_row(
-            "SELECT count(*), coalesce(sum(at>?3),0) FROM indexer_requests WHERE indexer=?1 AND kind=?2",
-            params![indexer.name, use_.as_str(), stated.map_or(now, |s| s.at - 60)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (used, since) = sent(&tx, indexer, use_, stated, now)?;
         let full = used_up(use_, own_limit, used, since, stated, background, now);
         if !full {
             tx.execute("INSERT INTO indexer_requests VALUES(?1,?2,?3)", params![indexer.name, use_.as_str(), now])?;
@@ -308,14 +317,16 @@ pub struct Usage {
     pub searches_today: u32,
     pub grabs_today: u32,
     pub cooling_down_until: Option<i64>,
+    /// Nothing can be fetched from it now, also for a person.
+    pub no_grabs: bool,
 }
 
 pub fn usage(app: &App) -> Vec<Usage> {
-    let count = |indexer: &Indexer, use_: Use| {
-        let sql = "SELECT count(*) FROM indexer_requests WHERE indexer=?1 AND kind=?2 AND at>?3";
-        app.db.with(|c| c.query_row(sql, params![indexer.name, use_.as_str(), now() - DAY], |r| r.get(0))).unwrap_or_else(|error| {
+    let now = now();
+    let count = |indexer: &Indexer, use_: Use, stated| {
+        app.db.with(|c| sent(c, indexer, use_, stated, now)).unwrap_or_else(|error| {
             tracing::error!(%error, "could not count the indexer's requests");
-            0
+            (0, 0)
         })
     };
     let active = app.config.indexers.iter().filter(|i| !i.disabled);
@@ -323,11 +334,13 @@ pub fn usage(app: &App) -> Vec<Usage> {
         .map(|indexer| {
             let saved = saved(app, indexer);
             let until = saved.until.max(saved.searches_until).max(saved.grabs_until);
+            let (grabs, since) = count(indexer, Use::Grab, saved.grabs);
             Usage {
                 indexer: indexer.name.clone(),
-                searches_today: count(indexer, Use::Search),
-                grabs_today: count(indexer, Use::Grab),
-                cooling_down_until: (until > now()).then_some(until),
+                searches_today: count(indexer, Use::Search, None).0,
+                grabs_today: grabs,
+                cooling_down_until: (until > now).then_some(until),
+                no_grabs: saved.grabs_until > now || used_up(Use::Grab, indexer.grabs_per_day, grabs, since, saved.grabs, false, now),
             }
         })
         .collect()

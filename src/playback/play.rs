@@ -45,29 +45,32 @@ pub struct State {
 struct Trouble {
     status: StatusCode,
     text: &'static str,
-    /// Something is wrong with this very upload, so another is worth a grab.
-    /// A slow or silent AltMount says nothing about it.
+    /// Something is wrong with this very upload or its indexer, so another is
+    /// worth a grab. A slow or silent AltMount says nothing about it.
     upload: bool,
+    /// Nothing can be fetched from the same indexer now.
+    indexer: bool,
     /// The mount does not answer: no other file will either.
     hangs: bool,
 }
 
 impl From<Failure> for Trouble {
     fn from(failure: Failure) -> Self {
-        let (text, upload) = match failure {
+        let (text, upload) = match &failure {
             Failure::Dead => ("Udgivelsen kan ikke afspilles: dele af filen mangler på Usenet. Vælg en anden kilde.", true),
             Failure::Failed => ("Udgivelsen kunne ikke hentes eller åbnes. Vælg en anden kilde.", true),
             Failure::EpisodeMissing => ("Udgivelsen indeholder ikke afsnittet. Vælg en anden kilde.", true),
+            Failure::NotDelivered => ("Indexeren kan ikke levere udgivelsen lige nu. Vælg en anden kilde.", true),
             Failure::Unavailable => ("Media Manager kan ikke klargøre lige nu. Prøv igen om lidt.", false),
         };
-        Trouble { status: StatusCode::SERVICE_UNAVAILABLE, text, upload, hangs: false }
+        Trouble { status: StatusCode::SERVICE_UNAVAILABLE, text, upload, indexer: failure == Failure::NotDelivered, hangs: false }
     }
 }
 
 impl From<ReadError> for Trouble {
     fn from(error: ReadError) -> Self {
         let (status, text) = error.answer();
-        Trouble { status, text, upload: error == ReadError::Broken, hangs: error == ReadError::Hangs }
+        Trouble { status, text, upload: error == ReadError::Broken, indexer: false, hangs: error == ReadError::Hangs }
     }
 }
 
@@ -241,6 +244,9 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
             |c: &&crate::model::Candidate| !c.release.guid.is_empty() && c.release.upload_key() == other.candidate.release.upload_key();
         other.candidate.ready = ready.iter().find(same).and_then(|c| c.ready.clone());
     }
+    others.retain(|other| {
+        !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != choice.candidate.release.indexer
+    });
     let (ready, next) = in_order(choice, others);
     for other in ready {
         let path = other.candidate.ready.as_deref().unwrap_or_default();

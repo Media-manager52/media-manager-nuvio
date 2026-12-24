@@ -30,6 +30,8 @@ pub enum Trouble {
     Strange,
     /// AltMount or its news servers are out; nothing is known about the upload.
     Outage,
+    /// The indexer cannot send any NZB now; nothing is known about the upload.
+    NoNzb,
 }
 
 /// Texts that mean the same NZB can never work.

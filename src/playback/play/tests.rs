@@ -46,8 +46,13 @@ fn ready_ones_smallest_first() {
 
 #[test]
 fn only_a_fault_in_the_upload_is_worth_another_grab() {
-    for (failure, want) in [(Failure::Dead, true), (Failure::Failed, true), (Failure::EpisodeMissing, true), (Failure::Unavailable, false)]
-    {
+    for (failure, want) in [
+        (Failure::Dead, true),
+        (Failure::Failed, true),
+        (Failure::EpisodeMissing, true),
+        (Failure::NotDelivered, true),
+        (Failure::Unavailable, false),
+    ] {
         assert_eq!(Trouble::from(failure.clone()).upload, want, "{failure:?}");
     }
     assert!(Trouble::from(ReadError::Broken).upload);
@@ -294,4 +299,32 @@ async fn the_message_address() {
     // Without ffmpeg the text itself is the answer.
     let found = (answer.status().as_u16(), answer.headers()[header::CONTENT_TYPE].to_str().unwrap());
     assert!(matches!(found, (200, "video/mp4") | (429, "text/plain; charset=utf-8")), "{found:?}");
+}
+
+#[tokio::test]
+async fn an_indexer_that_cannot_deliver_gives_way_to_another_indexers_card() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let (busy, works, altmount) = (MockServer::start().await, MockServer::start().await, MockServer::start().await);
+    // One refused download; its next card is not even asked for.
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(429)).expect(1).mount(&busy).await;
+    let nzb = r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="s"><groups><group>a.b.c</group></groups><segments><segment bytes="100" number="1">id@host</segment></segments></file></nzb>"#;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_string(nzb)).expect(1).mount(&works).await;
+    let file = serde_json::json!({ "streams": [{ "url": "http://altmount/api/files/stream?path=/nuvio/c/film.mkv", "name": "x" }] });
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(file)).expect(1).mount(&altmount).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join("mount/nuvio/c")).unwrap();
+    let app = App::test(folder.path(), |config, _| {
+        config.altmount.url = altmount.uri();
+        for (name, server) in [("A", &busy), ("B", &works)] {
+            let (name, url) = (name.into(), server.uri());
+            config.indexers.push(crate::config::Indexer { name, url, kind: "newznab".into(), api_key: "k3y".into(), ..Default::default() });
+        }
+    });
+    let home = Home { folder, app };
+    home.file("nuvio/c/film.mkv", "0123456789");
+    for choice in [choice("a", 1, "A", "X.a"), choice("b", 2, "A", "X.b"), choice("c", 3, "B", "X.c")] {
+        home.save(&choice);
+    }
+    let (status, _, body) = home.ask(Profile::Main, "a", false, &[("range", "bytes=0-3")]).await;
+    assert_eq!((status, body.as_str()), (206, "0123"));
 }
