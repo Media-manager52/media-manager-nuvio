@@ -49,6 +49,14 @@ struct Limits {
     keep_failure: Duration,
 }
 
+impl Limits {
+    /// Nobody waits for a background search, and it stands behind people in
+    /// each indexer's queue.
+    fn longest(&self, background: bool) -> Duration {
+        self.indexer * if background { 4 } else { 1 }
+    }
+}
+
 const LIMITS: Limits = Limits {
     enough: Duration::from_millis(2500),
     no_danish: Duration::from_millis(4500),
@@ -301,8 +309,7 @@ where
             }
         }
         let wait = |indexer: &Indexer| match () {
-            // Nobody waits for it, so it waits for everybody.
-            _ if search.background => limits.indexer,
+            _ if search.background => limits.longest(true),
             _ if indexer.kind == "oldboys" => limits.oldboys,
             _ if !danish => limits.no_danish,
             _ => limits.enough,
@@ -363,6 +370,7 @@ where
         memory.queries.insert((indexer.name.clone(), search.target.clone()), query.clone());
         queries.push(query);
         let (indexer, search) = (indexer.clone(), search.clone());
+        let longest = limits.longest(search.background);
         tokio::spawn(async move {
             let name = indexer.name.clone();
             let started = Instant::now();
@@ -372,7 +380,7 @@ where
                 anyhow::Ok((read_all(&releases, &search.read), whole))
             })
             .catch_unwind();
-            let answer = match tokio::time::timeout(limits.indexer, asking).await {
+            let answer = match tokio::time::timeout(longest, asking).await {
                 Ok(Ok(Ok((uploads, whole)))) => {
                     tracing::debug!(indexer = name, uploads = uploads.len(), ms = started.elapsed().as_millis() as u64, "indexer answered");
                     Some((Arc::new(uploads), whole))
