@@ -346,6 +346,7 @@ fn only_an_equal_copy_replaces_a_choice() {
         ),
         ("fewer subtitles", &tagged, &nothing, false),
         ("reported subtitles", &tagged, &|c| c.candidate.release.subtitles = words(&["en", "da"]), true),
+        ("a tag for reported subtitles", &|c| c.candidate.release.subtitles = words(&["da"]), &tagged, true),
         ("subtitles without Danish", &nothing, &|c| c.candidate.release.subtitles = words(&["en"]), false),
         ("heavier picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P2160, false),
         ("lighter picture", &nothing, &|c| c.candidate.facts.resolution = Resolution::P720, true),

@@ -113,7 +113,8 @@ pub fn may_replace(chosen: &Choice, other: &Choice) -> bool {
         && a.id != b.id
         && fits
         && cards::danish_speech(&other.title, b) >= cards::danish_speech(&chosen.title, a)
-        && danish_subtitles(b) >= danish_subtitles(a)
+        // A tag such as NORDiC is as good as the indexer's word.
+        && danish_subtitles(b) >= danish_subtitles(a).min(3)
         && (needs_dolby_vision(a) || !needs_dolby_vision(b))
         && (last_resort(a) || !last_resort(b))
         && fight_part(&a.release.name) == fight_part(&b.release.name)
