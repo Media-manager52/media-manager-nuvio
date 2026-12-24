@@ -160,9 +160,15 @@ async fn build(app: &App, tmdb: &Tmdb, profiles: &[Profile], today: NaiveDate) -
     // Shared: many titles are in both catalogs.
     let mut titles = Titles::new();
     let (mut report, mut failed) = (Report::default(), Vec::new());
+    // A new install gets its front page in minutes; all rows take much longer.
+    for profile in profiles.iter().filter(|p| previous(app, **p).is_none()) {
+        if let Err(error) = build_one(app, tmdb, *profile, true, today, &mut titles, &mut available).await {
+            tracing::warn!("catalog: the first rows for {}: {error:#}", label(*profile));
+        }
+    }
     for profile in profiles {
         let name = label(*profile);
-        match build_one(app, tmdb, *profile, today, &mut titles, &mut available).await {
+        match build_one(app, tmdb, *profile, false, today, &mut titles, &mut available).await {
             Ok(one) => {
                 report.rows += one.rows;
                 report.titles += one.titles;
@@ -287,6 +293,7 @@ async fn build_one(
     app: &App,
     tmdb: &Tmdb,
     profile: Profile,
+    front_page_only: bool,
     today: NaiveDate,
     titles: &mut Titles,
     available: &mut Availability,
@@ -298,6 +305,9 @@ async fn build_one(
     let raw = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
     let mut settings = settings::load(&path)?;
     rows::fill_ids(&mut settings);
+    if front_page_only {
+        settings.libraries.iter_mut().for_each(|library| library.rows.retain(|row| row.home));
+    }
     let before = previous(app, profile);
     let old = before.clone().unwrap_or_default();
     let mut problems = Vec::new();
