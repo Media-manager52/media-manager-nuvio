@@ -87,7 +87,7 @@ pub fn parse(name: &str) -> NameFacts {
     let group = group(name, &words, end)
         .filter(|_| !scope.as_ref().is_some_and(|s| !s.episodes.is_empty() && words.last().is_some_and(|w| w.start == s.start)));
     if let Some(scope) = scope {
-        if group.is_some() && words.last().is_some_and(|w| w.start <= scope.start) && end + 1 < words.len() {
+        if group.is_some() && words.last().is_some_and(|w| w.start <= scope.start) && end + 2 < words.len() {
             dated_or_season = date.is_some();
         } else {
             facts.seasons = scope.seasons;
@@ -152,6 +152,11 @@ fn without_leading_group(title: &str) -> &str {
     if rest.chars().any(char::is_alphabetic) { rest } else { title }
 }
 
+/// `1080pWEBRip`, `SWESUB1080p`: somebody forgot the dot. `m1080p` and
+/// `1080i50` are whole words.
+static GLUED_LINES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:|.*[^m]|.+m)((?:2160|1080|720|576|540|480)[pi])(?:\D|10bit|$)").unwrap());
+
 fn split<'a>(raw: &'a str, lower: &'a str) -> Vec<Word<'a>> {
     let separator = |c: char| c.is_whitespace() || "._-()[]{},;:/|\"".contains(c);
     let mut words = Vec::with_capacity(24);
@@ -160,7 +165,20 @@ fn split<'a>(raw: &'a str, lower: &'a str) -> Vec<Word<'a>> {
         match (separator(c), start) {
             (false, None) => start = Some(at),
             (true, Some(from)) => {
-                words.push(Word { text: &lower[from..at], raw: &raw[from..at], start: from, dash });
+                let mut cut = |from: usize, to: usize| {
+                    if from < to {
+                        words.push(Word { text: &lower[from..to], raw: &raw[from..to], start: from, dash });
+                        dash = false;
+                    }
+                };
+                match GLUED_LINES.captures(&lower[from..at]).and_then(|c| c.get(1)) {
+                    Some(lines) => {
+                        cut(from, from + lines.start());
+                        cut(from + lines.start(), from + lines.end());
+                        cut(from + lines.end(), at);
+                    }
+                    None => cut(from, at),
+                }
                 (start, dash) = (None, c == '-');
             }
             (true, None) => dash |= c == '-',
@@ -227,6 +245,8 @@ fn group(name: &str, words: &[Word], end: usize) -> Option<String> {
     let valid =
         last.text.len() <= 24 && last.text.bytes().all(|b| b.is_ascii_alphanumeric()) && last.text.bytes().any(|b| b.is_ascii_alphabetic());
     let tag = quality::starts_tags(words, words.len() - 1)
+        || languages::ends_name(last)
+        || last.text.strip_prefix("hdma").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
         || quality::is_pair(words[words.len() - 2].text, last.text)
         || matches!(
             last.text,

@@ -38,10 +38,13 @@ pub fn rank(viewer: &Viewer, target: &Target, title: &Title, candidates: Vec<Can
     }
     if !kids {
         rows.sort_by_key(|r| match r.role {
-            Role::Ready if r.facts.unwanted == Unwanted::No => 0,
-            Role::Recommended => 1,
-            Role::Smaller => 2,
-            _ => 3,
+            Role::Ready if leads(&r.facts, &r.copy, target) > 0 && r.facts.unwanted == Unwanted::No => 0,
+            // The best copy is not held back by others that are also here.
+            Role::Recommended if r.facts.starts_at_once(&r.copy) => 1,
+            Role::Ready if r.facts.unwanted == Unwanted::No => 2,
+            Role::Recommended => 3,
+            Role::Smaller => 4,
+            _ => 5,
         });
     }
     if has_preference(viewer) {
@@ -73,9 +76,11 @@ fn key(f: &Facts, c: &Candidate, target: &Target, kids: bool) -> [i64; 21] {
         c.ready.is_some() as i64,
         !f.several_seasons as i64,
         -(f.fight_part as i64),
-        child(f.speech as i64),
+        // A name that is silent about a foreign film is hardly ever Danish, so it
+        // must not come before English with Danish text.
+        child(f.speech.max(Speech::Unknown) as i64),
         series(f.danish() as i64),
-        series(subtitles),
+        series(hoped(f)),
         // One grab covers the season and makes the next episode start at once,
         // but never at the cost of Danish.
         series(f.good_pack as i64),
@@ -95,6 +100,12 @@ fn key(f: &Facts, c: &Candidate, target: &Target, kids: bool) -> [i64; 21] {
         c.measured.is_some() as i64,
         subtitles,
     ]
+}
+
+/// How sure Danish subtitles are, before the picture counts. An indexer that
+/// lists others is no reason to choose a worse picture nobody knows about.
+fn hoped(f: &Facts) -> i64 {
+    f.subtitles.max(Subtitles::Unknown) as i64
 }
 
 /// Danish speech as a card shows it: 2 with the tick children's cards have,
@@ -172,7 +183,7 @@ fn best(list: &[(&Facts, &Candidate)], target: &Target, kids: bool) -> Option<us
             (!f.several_seasons && f.fight_part == 0) as i64,
             (f.picture.rank >= WATCHABLE) as i64,
             f.danish() as i64,
-            if series { f.subtitles as i64 } else { 0 },
+            if series { hoped(f) } else { 0 },
             (series && f.good_pack) as i64,
             f.picture.rank as i64,
         ]

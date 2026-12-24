@@ -45,7 +45,10 @@ pattern!(
     r"^(?:-|[ ._]*(?:&|\+|,|to[ ._]|and[ ._]|og[ ._]|til[ ._]|-[ ._]*s(?:ea|ae|æ)son)[ ._-]*(?:s(?:ea|ae|æ)son[ ._-]*)?)(\d{1,2})(?:$|[^a-z0-9])"
 );
 pattern!(NAMED_SPACED_END, r"^[ ._]*-[ ._]*(\d{1,2})(?:$|[^a-z0-9])");
-pattern!(NAMED_EPISODE, r"^[ ._-]+(?:episode|ep|e|afsnit|folge)[ ._]*(\d{1,4})(?:$|[^a-z0-9])");
+// "S03.2015.E09" too.
+pattern!(NAMED_EPISODE, r"^[ ._-]+(?:(?:19|20)\d{2}[ ._-]+)?(?:episode|ep|e|afsnit|folge)[ ._]*(\d{1,4})(?:$|[^a-z0-9])");
+// An episode further on: "Staffel_24_Meister_Reisen_Folge_38" is no season.
+pattern!(LATER_EPISODE, r"[^a-z0-9](?:episode|ep|e|afsnit|folge)[ ._]*\d{1,3}(?:$|[^a-z0-9])");
 // Anime: "S3 - 05".
 pattern!(SPACED_EPISODE, r"^[ ._]+-[ ._]+(\d{1,3})(?:v\d)?(?:$|[^a-z0-9])");
 pattern!(
@@ -121,7 +124,7 @@ fn one_season(start: usize, season: u16, episode: Option<u16>, rest: &str) -> Sc
     let mut scope = Scope { start, seasons: vec![season], episodes: episode.into_iter().collect(), ..Default::default() };
     if scope.episodes.is_empty() {
         scope.extras = EXTRAS.is_match(rest);
-        scope.partial_season = !scope.extras && PART.is_match(rest);
+        scope.partial_season = !scope.extras && (PART.is_match(rest) || LATER_EPISODE.is_match(rest));
         scope.season_pack = !scope.extras && !scope.partial_season;
     }
     scope

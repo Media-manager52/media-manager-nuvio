@@ -169,9 +169,11 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
     };
     let read = {
         let (target, title) = (target.clone(), title.clone());
+        let oldboys: HashSet<String> = indexers.iter().filter(|i| i.kind == "oldboys").map(|i| i.name.clone()).collect();
         move |release: &Release| {
             let facts = names::parse(&release.name);
-            matching::matches(&target, &title, release, &facts).then(|| Upload {
+            let matches = if oldboys.contains(&release.indexer) { matching::matches_oldboys } else { matching::matches };
+            matches(&target, &title, release, &facts).then(|| Upload {
                 key: names::same_upload_key(&release.name),
                 release: release.clone(),
                 facts,

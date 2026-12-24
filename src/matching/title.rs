@@ -14,7 +14,7 @@ fn words(text: &str, digraphs: bool) -> Vec<String> {
     let mut folded = String::with_capacity(text.len());
     for letter in text.to_lowercase().nfc() {
         match letter {
-            '\'' | '’' | '‘' | '`' => {}
+            '\'' | '’' | '‘' | '`' | 'ʻ' | 'ʼ' => {}
             'ø' | 'ö' if digraphs => folded.push_str("oe"),
             'ä' if digraphs => folded.push_str("ae"),
             'å' if digraphs => folded.push_str("aa"),
@@ -45,10 +45,11 @@ pub fn release_words(name: &str) -> Vec<String> {
 }
 
 /// The ways an upload may write a title: ø as o or oe, `&` left out or as
-/// "and"/"og", and S.W.A.T. as SWAT.
+/// "and"/"og", S.W.A.T. as SWAT M*A*S*H as MASH and
+/// 3-D as 3D.
 pub fn spellings(title: &str) -> Vec<Vec<String>> {
-    static INITIALS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:\pL\.){2,}(?:\pL\b)?").unwrap());
-    let joined = INITIALS.replace_all(title, |found: &regex::Captures| found[0].replace('.', "") + " ");
+    static INITIALS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:\pL[.*]){2,}(?:\pL\b)?").unwrap());
+    let joined = INITIALS.replace_all(title, |found: &regex::Captures| found[0].replace(['.', '*'], "") + " ").replace("3-D", "3D");
     let mut all = Vec::new();
     for text in [title, &joined] {
         for and in ["&", " and ", " og "] {
@@ -61,6 +62,12 @@ pub fn spellings(title: &str) -> Vec<Vec<String>> {
         }
     }
     all
+}
+
+/// Whether the name begins with "The", and whether one word is all the rest.
+pub fn article(name: &str) -> (bool, bool) {
+    let the = name.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).is_some_and(|w| w.eq_ignore_ascii_case("the"));
+    (the, words(name, false).len() < 2)
 }
 
 /// How many words of the release the longest matching name takes; 0 when it

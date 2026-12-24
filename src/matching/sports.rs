@@ -11,7 +11,7 @@ use crate::model::{Kind, NameFacts, Target, Title};
 /// None when the ordinary film or episode rules decide.
 pub fn matches(target: &Target, title: &Title, names: &[&str], words: &[String], facts: &NameFacts) -> Option<bool> {
     if target.kind == Kind::Series {
-        return weekly_show(title, names, words);
+        return weekly_show(title, names, words, facts);
     }
     // `wwe:2026-05-23-2` is the second event that day. A fight has a number
     // instead of a date (`boxing:3002`), and its day is in the title.
@@ -58,11 +58,15 @@ fn extra(words: &[String]) -> bool {
 /// A weekly wrestling show named by date (`WWE.SmackDown.2026.11.27`). Uploads
 /// shorten the name, so its first and last word must frame what stands before
 /// the date, with at most one unknown word between.
-fn weekly_show(title: &Title, names: &[&str], words: &[String]) -> Option<bool> {
+fn weekly_show(title: &Title, names: &[&str], words: &[String], facts: &NameFacts) -> Option<bool> {
     // The library may know WWE Raw only as "Raw"; another name says WWE.
     let name = names.iter().find(|name| is_event(name))?;
-    let aired = DateTime::parse_from_rfc3339(title.aired_at.as_deref()?.trim()).ok()?;
     let [(at, date)] = dates(words)[..] else { return None };
+    let Some(aired) = title.aired_at.as_deref().and_then(|day| DateTime::parse_from_rfc3339(day.trim()).ok()) else {
+        // Indexers count these seasons from another year, so their own number
+        // for a dated upload is the wrong episode.
+        return facts.seasons.is_empty().then_some(false);
+    };
     // SmackDown on Friday night is 04:00 UTC on Saturday and is named by the
     // Friday. An air time known only as a date arrives as midnight UTC.
     let eastern = aired.with_timezone(&chrono_tz::America::New_York).date_naive();

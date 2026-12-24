@@ -27,18 +27,22 @@ pub fn lines(text: &str) -> Option<(u16, bool)> {
 }
 
 pub fn is_source_or_codec(text: &str) -> bool {
-    video_codec([text, "", ""]).is_some()
-        || matches!(
-            text,
-            "2160" | "1080" | "4k" | "uhd" | "web" | "webdl" | "webrip" | "hdtv" | "pdtv" | "dsr" | "bluray" | "bdrip" | "brrip" | "dvdrip"
-        )
+    video_codec([text, "", ""]).is_some() || names_source(text) || matches!(text, "2160" | "1080" | "4k" | "uhd" | "web" | "pdtv" | "dsr")
+}
+
+/// Also glued to its neighbours: `HDTVMux`, `10biWEBRip`, `UHDBluRay`.
+fn names_source(text: &str) -> bool {
+    ["bluray", "remux", "bdrip", "brrip", "webrip", "webdl", "hdtv", "dvdrip", "dvbrip"].iter().any(|source| text.contains(source))
+        && text != "uhdtv"
+        || matches!(text, "webmux" | "dlmux" | "bdmux" | "dvdmux")
 }
 
 /// Words no title has: the title ends before them at the latest.
 pub fn starts_tags(words: &[Word], i: usize) -> bool {
     let [word, next, _] = at(words, i);
     lines(word).is_some()
-        || matches!(word, "bluray" | "bdrip" | "brrip" | "webrip" | "webdl" | "hdtv" | "dvdrip" | "remux" | "bdremux" | "10bit")
+        || names_source(word)
+        || word == "10bit"
         || matches!((word, next), ("blu", "ray") | ("web", "dl" | "rip"))
         || word != "avc" && video_codec([word, next, ""]).is_some()
         || is_cinema(word, next)
@@ -47,8 +51,12 @@ pub fn starts_tags(words: &[Word], i: usize) -> bool {
 /// Words that could be part of a title, but not in a name without a year.
 pub fn starts_tags_without_year(words: &[Word], i: usize) -> bool {
     let [word, next, _] = at(words, i);
-    let tag =
-        matches!(word, "4k" | "uhd" | "web" | "dvd" | "bd25" | "bd50" | "repack" | "proper" | "amzn" | "dsnp" | "hmax" | "atvp" | "dvdr");
+    let cinema = matches!(word, "cam" | "ts" | "scr" | "screener") && lines(next).is_none();
+    let tag = cinema
+        || matches!(
+            word,
+            "4k" | "uhd" | "web" | "dvd" | "bd25" | "bd50" | "repack" | "proper" | "amzn" | "dsnp" | "hmax" | "atvp" | "dvdr"
+        );
     let sound = ["dts", "truehd", "ddp", "eac3", "ac3", "aac", "flac"].iter().any(|codec| word.starts_with(codec));
     (tag || sound || word.starts_with("hdr")) && words.get(i + 1).is_none_or(is_tag)
         || word == "complete" && matches!(next, "bluray" | "uhd")
@@ -96,7 +104,7 @@ pub fn read(words: &[Word], end: usize, episodic: bool, has_seasons: bool, video
         // "DV+HDR10" is one word, and so is "DVHDR".
         for part in word.split('+') {
             let hdr = part.strip_prefix("dv").unwrap_or(part);
-            facts.hdr10 |= hdr.starts_with("hdr") && hdr != "hdrip";
+            facts.hdr10 |= hdr.starts_with("hdr") && !hdr.starts_with("hdri") && !hdr.starts_with("hdre");
             facts.dolby_vision |= matches!(part, "dv" | "dovi" | "dolbyvision") || hdr.len() < part.len() && hdr.starts_with("hdr");
             facts.hlg |= part == "hlg";
         }
@@ -132,7 +140,7 @@ fn resolution(words: &[Word], end: usize) -> Resolution {
     }
     // "1080p.UHD.BluRay" is made from a UHD disc, so these come last.
     let alias = words.iter().enumerate().skip(1).find_map(|(i, w)| match w.text {
-        "4k" | "uhd" | "uhdbd" => Some(Resolution::P2160),
+        "4k" | "4klight" | "uhd" | "uhdbd" => Some(Resolution::P2160),
         "2160" if i > end => Some(Resolution::P2160),
         "1080" if i > end => Some(Resolution::P1080),
         "720" if i > end => Some(Resolution::P720),
@@ -150,20 +158,24 @@ fn source(words: &[Word], end: usize) -> Option<&'static str> {
         let tag_follows = words.get(i + 1).is_none_or(is_tag);
         Some(match word {
             _ if word.contains("remux") => 0,
-            _ if word.starts_with("bluray") => 1,
-            _ if word.ends_with("bdrip") => 1,
-            "brrip" | "uhdbd" => 1,
-            "blu" if next == "ray" => 1,
+            _ if ["bluray", "bdrip", "brrip"].iter().any(|disc| word.contains(disc)) => 1,
+            "uhdbd" | "bdmux" => 1,
+            "blu" if next.starts_with("ray") => 1,
             "br" if next == "rip" => 1,
             "bd" if tag_follows => 1,
-            "webdl" | "webhd" | "amazonhd" | "netflixhd" | "netflixuhd" | "ituneshd" | "itunesuhd" | "disneyhd" => 2,
-            "web" if next == "dl" => 2,
-            "webrip" | "hdrip" | "webhdrip" => 3,
+            _ if word.contains("webdl") => 2,
+            "webmux" | "dlmux" | "webhd" | "amazonhd" | "netflixhd" | "netflixuhd" | "ituneshd" | "itunesuhd" | "disneyhd" => 2,
+            // Also WEB-DLRip and WEB-DLMux.
+            "web" if next.starts_with("dl") => 2,
+            _ if word.contains("webrip") || word.starts_with("hdrip") => 3,
+            "webhdrip" => 3,
             "web" | "hd" if next == "rip" => 3,
-            "hdtv" | "pdtv" | "dsr" | "dtv" | "sdtv" | "tvrip" | "hdtvrip" | "satrip" | "dvbrip" => 4,
+            _ if word.contains("hdtv") || word.contains("dvbrip") => 4,
+            "pdtv" | "dsr" | "dtv" | "sdtv" | "tvrip" | "satrip" => 4,
             "dvd" if tag_follows => 5,
-            "dvdrip" | "dvdr" | "dvd5" | "dvd9" => 5,
-            "web" if tag_follows => 6,
+            _ if word.contains("dvdrip") => 5,
+            "dvdmux" | "dvdr" | "dvd5" | "dvd9" => 5,
+            "web" if tag_follows || words[i].raw == "WEB" => 6,
             _ => return None,
         })
     };
@@ -212,9 +224,11 @@ fn cinema_copy(words: &[Word], end: usize) -> bool {
     (1..words.len()).any(|i| {
         let [word, next, _] = at(words, i);
         // The short words are only tags after the title: "Cam.2018" is a film.
-        // TC is also a theatrical cut.
+        // TC is also a theatrical cut, and TS the file format.
         is_cinema(word, next)
-            || i > end && words[i - 1].text != "video" && (matches!(word, "cam" | "ts" | "scr" | "screener") || word == "tc" && !retail())
+            || i >= end
+                && !matches!(words[i - 1].text, "video" | "mpeg")
+                && (matches!(word, "cam" | "ts" | "scr" | "screener") || word == "tc" && !retail())
     })
 }
 
@@ -239,6 +253,8 @@ fn audio_format(words: &[Word], from: usize) -> Option<&'static str> {
         ["TrueHD Atmos", "DTS:X", "TrueHD", "DTS-HD MA", "DTS-HD", "FLAC", "PCM", "EAC3 Atmos", "EAC3", "DTS", "AC3", "Opus", "AAC", "MP3"];
     // MA, MA5 (from "MA5.1"), but not "Mandarin".
     let ma = |text: &str| text.strip_prefix("ma").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+    // Glued to the word before it: `BluRayDts-HDMa5.1`. HDTS is a cinema copy.
+    let is_dts = |text: &str| text.ends_with("dts") && !is_cinema(text, "");
     let mut atmos = false;
     let mut best = labels.len();
     for i in from..words.len() {
@@ -246,20 +262,20 @@ fn audio_format(words: &[Word], from: usize) -> Option<&'static str> {
         let starts = |list: &[&str]| list.iter().any(|t| word.starts_with(t));
         atmos |= word.contains("atmos") || word.starts_with("ddpa");
         let rank = match found {
-            _ if starts(&["truehd"]) || word == "true" && next.starts_with("hd") => 2,
+            _ if word.contains("truehd") || word == "true" && next.starts_with("hd") => 2,
             _ if starts(&["dtsx"]) || (word, next) == ("dts", "x") => 1,
             _ if starts(&["dtshdma", "dtsma"]) => 3,
             ["dtshd", ..] if ma(next) => 3,
-            ["dts", ..] if next.starts_with("hdma") || ma(next) || next == "hd" && ma(third) => 3,
-            _ if starts(&["dtshd"]) || word == "dts" && next.starts_with("hd") && !next.starts_with("hdtv") => 4,
+            [dts, ..] if is_dts(dts) && (next.starts_with("hdma") || ma(next) || next == "hd" && ma(third)) => 3,
+            _ if starts(&["dtshd"]) || is_dts(word) && next.starts_with("hd") && !next.starts_with("hdtv") => 4,
             _ if starts(&["flac"]) => 5,
             _ if starts(&["pcm", "lpcm"]) => 6,
             _ if starts(&["eac3", "ddp", "dd+"]) || matches!(found, ["e", "ac3", _] | ["e", "ac", "3"] | ["dolby", "digital", "plus"]) => 8,
-            _ if starts(&["dts"]) => 9,
+            _ if starts(&["dts"]) || is_dts(word) => 9,
             ["ac", "3", _] | ["dolby", "digital", _] => 10,
             _ if starts(&["ac3"]) || word.strip_prefix("dd").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) => 10,
             _ if starts(&["opus"]) => 11,
-            _ if starts(&["aac"]) || word == "heaac" => 12,
+            _ if starts(&["aac"]) || matches!(word, "heaac" | "qaac" | "faac") => 12,
             ["mp3", ..] => 13,
             _ => continue,
         };

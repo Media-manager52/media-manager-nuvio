@@ -2,6 +2,8 @@
 use super::*;
 use crate::model::{Kind, Measured, NameFacts, Person, Profile, Release, Resolution};
 
+mod real;
+
 const GB: u64 = 1 << 30;
 
 /// A choice with the facts these tests need from its name (`names::parse` has
@@ -342,7 +344,7 @@ fn children_get_danish_speech_first_and_never_guess() {
         copy("M.2020.2160p.REMUX-E").measured(&["en"], &["da"]),
         copy("M.2020.2160p.BluRay-F").library().measured(&["en"], &[]),
     ];
-    assert_eq!(letters(&child(), &film(), &list), "C B F D A E");
+    assert_eq!(letters(&child(), &film(), &list), "C B F D E A");
     let list = [copy("Show.S01.1080p-A"), copy("Show.S01E01.1080p.DKDUB-B"), copy("Show.S01.720p.DKDUB-C")];
     assert_eq!(letters(&child(), &episode(1), &list), "C B A");
 
