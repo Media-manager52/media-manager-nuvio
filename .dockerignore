@@ -1,0 +1,8 @@
+*
+!Cargo.toml
+!Cargo.lock
+!src
+!assets
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!third_party

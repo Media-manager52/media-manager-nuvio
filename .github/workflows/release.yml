@@ -1,0 +1,55 @@
+name: Release
+
+# A published GitHub release becomes the image that Cosmos installs. `stable`
+# moves last, so it only ever names a version that was tested and pushed.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  image:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/media-manager52/media-manager-nuvio
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          docker build -t "$IMAGE:$TAG" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$TAG" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" .
+      - name: Start it once
+        run: |
+          docker run -d --name mm -e MM_COSMOS_TOKEN="$(openssl rand -hex 32)" \
+            -e MM_PUBLIC_URL=https://tv.example.org -e MM_ALTMOUNT_URL=http://altmount:8080 "$IMAGE:$TAG"
+          for _ in $(seq 20); do docker exec mm mm healthcheck && exit 0; sleep 1; done
+          docker logs mm; exit 1
+      - name: Publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GHCR_TOKEN"
+          docker push -q "$IMAGE:$TAG"
+          docker tag "$IMAGE:$TAG" "$IMAGE:stable"
+          docker push -q "$IMAGE:stable"

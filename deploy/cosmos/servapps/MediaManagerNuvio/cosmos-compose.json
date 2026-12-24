@@ -1,0 +1,191 @@
+{
+  "cosmos-installer": {
+    "skip-default-network": true,
+    "form": [
+      {
+        "name": "intro",
+        "type": "info",
+        "label": "Du skal kun trykke Næste. AltMount følger med. Dine oplysninger til Usenet, TMDB og indexere indtaster du bagefter i Media Manager. Serveren skal have /dev/fuse og HTTPS med underdomæner."
+      }
+    ],
+    "post-install": [
+      {
+        "type": "success",
+        "name": "setup",
+        "label": "Åbn Media Manager fra Cosmos' forside, og følg “Kom i gang”: Usenet-server, TMDB og mindst én indexer. Åbn derefter Hjem under Personer, og kopiér adressen til Nuvio. Den er som en nøgle: del den ikke."
+      }
+    ]
+  },
+  "minVersion": "0.23.4",
+  "services": {
+    "{ServiceName}": {
+      "image": "ghcr.io/media-manager52/media-manager-nuvio:stable",
+      "container_name": "{ServiceName}",
+      "restart": "unless-stopped",
+      "user": "1000:1000",
+      "depends_on": {
+        "{ServiceName}-altmount": {
+          "condition": "service_healthy"
+        }
+      },
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "environment": [
+        "MM_COSMOS_TOKEN={Passwords.0}{Passwords.1}{Passwords.2}",
+        "MM_PUBLIC_URL=https://{Hostnames.{StaticServiceName}.{StaticServiceName}-nuvio.host}",
+        "MM_ALTMOUNT_URL=http://{ServiceName}-altmount:8080"
+      ],
+      "labels": {
+        "cosmos-force-network-secured": "true",
+        "cosmos-auto-update": "true",
+        "cosmos-stack": "{ServiceName}",
+        "cosmos-stack-main": "{ServiceName}",
+        "cosmos-icon": "https://raw.githubusercontent.com/Media-manager52/media-manager-nuvio/main/deploy/cosmos/servapps/MediaManagerNuvio/icon.png"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "{ServiceName}-data",
+          "target": "/data"
+        },
+        {
+          "type": "bind",
+          "source": "{DefaultDataPath}/{ServiceName}/usenet",
+          "target": "/mnt",
+          "readOnly": true,
+          "bindOptions": {
+            "propagation": "rslave"
+          }
+        }
+      ],
+      "network_mode": "{ServiceName}",
+      "networks": {
+        "{ServiceName}": {}
+      },
+      "routes": [
+        {
+          "name": "{ServiceName}",
+          "description": "Media Managers side. Kun for dig: behold Cosmos-login.",
+          "useHost": true,
+          "host": "{Hostnames.{ServiceName}.{ServiceName}.host}",
+          "target": "http://{ServiceName}:7000",
+          "mode": "SERVAPP",
+          "Timeout": 600000,
+          "AuthEnabled": true,
+          "AdminOnly": true,
+          "ExtraHeaders": {
+            "Authorization": "Bearer {Passwords.0}{Passwords.1}{Passwords.2}"
+          },
+          "SmartShield": {
+            "Enabled": true
+          }
+        },
+        {
+          "name": "{ServiceName}-nuvio",
+          "hostPrefix": "nuvio-",
+          "description": "Adressen til Nuvio. Uden login, for hver profil har sit eget hemmelige link.",
+          "useHost": true,
+          "host": "nuvio-{ServiceName}.{RootHostname}",
+          "target": "http://{ServiceName}:7000",
+          "mode": "SERVAPP",
+          "Timeout": 0,
+          "ThrottlePerMinute": 0,
+          "BlockCommonBots": false,
+          "SmartShield": {
+            "Enabled": false
+          },
+          "AuthEnabled": false,
+          "AdminOnly": false,
+          "DisableHeaderHardening": true,
+          "HideFromDashboard": true
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/usr/local/bin/mm",
+          "healthcheck"
+        ],
+        "interval": 15,
+        "timeout": 5,
+        "retries": 4,
+        "start_period": 20
+      },
+      "stop_grace_period": 15
+    },
+    "{ServiceName}-altmount": {
+      "image": "ghcr.io/media-manager52/altmount:mm-stable",
+      "container_name": "{ServiceName}-altmount",
+      "restart": "unless-stopped",
+      "uid": 1000,
+      "gid": 1000,
+      "environment": [
+        "PUID=1000",
+        "PGID=1000",
+        "ALTMOUNT_PRESET=media-manager"
+      ],
+      "devices": [
+        "/dev/fuse:/dev/fuse:rwm"
+      ],
+      "cap_add": [
+        "SYS_ADMIN"
+      ],
+      "security_opt": [
+        "apparmor:unconfined"
+      ],
+      "labels": {
+        "cosmos-force-network-secured": "true",
+        "cosmos-auto-update": "true",
+        "cosmos-stack": "{ServiceName}",
+        "cosmos-stack-main": "{ServiceName}"
+      },
+      "volumes": [
+        {
+          "source": "{ServiceName}-altmount-config",
+          "target": "/config",
+          "type": "volume"
+        },
+        {
+          "source": "{ServiceName}-altmount-metadata",
+          "target": "/metadata",
+          "type": "volume"
+        },
+        {
+          "type": "bind",
+          "source": "{DefaultDataPath}/{ServiceName}/usenet",
+          "target": "/mnt",
+          "bindOptions": {
+            "propagation": "rshared"
+          }
+        }
+      ],
+      "network_mode": "{ServiceName}",
+      "networks": {
+        "{ServiceName}": {}
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://localhost:8080/api/auth/config"
+        ],
+        "interval": 15,
+        "timeout": 5,
+        "retries": 4,
+        "start_period": 30
+      },
+      "stop_grace_period": 15
+    }
+  },
+  "volumes": {
+    "{ServiceName}-data": {},
+    "{ServiceName}-altmount-config": {},
+    "{ServiceName}-altmount-metadata": {}
+  },
+  "networks": {
+    "{ServiceName}": {}
+  }
+}

@@ -1,0 +1,51 @@
+# Media Manager: alle indstillinger i én fil. / All settings in one file.
+# Gem den som data/config.toml, og kør: chmod 600 data/config.toml
+# Save it as data/config.toml and run: chmod 600 data/config.toml
+
+# Adressen inde i containeren. Lad den stå. / Leave this as it is.
+listen = "0.0.0.0:7000"
+# Adressen, dine tv'er bruger. / The address your TVs use.
+public_url = "https://nuvio.example.com"
+data_dir = "/data"
+# Mindst 32 tegn. Lav en med: openssl rand -hex 24 / At least 32 characters.
+admin_password = ""
+
+# Dansk tid, "TT:MM". Tom = slået fra. / Danish time, "HH:MM". Empty = off.
+backup_time = "03:30"
+catalog_time = "03:45"
+measure_time = "04:15"
+
+[altmount]
+url = "http://altmount:8080"
+api_key = ""
+# Mappen, hvor AltMount viser sine filer. / Where AltMount shows its files.
+mount = "/mnt/altmount"
+category = "nuvio"
+
+[keys]
+tmdb = ""
+# Kan være tomme. / May be empty.
+tvdb = ""
+mdblist = ""
+
+# Nøgler og indexere kan også udfyldes på siden Forbindelser (/admin).
+# Keys and indexers can also be filled in on the page Forbindelser (/admin).
+#
+# En blok pr. indexer. / One block per indexer.
+# [[indexers]]
+# name = "Min indexer"
+# kind = "newznab"
+# url = "https://api.example.com"
+# api_key = ""
+# # 0 = ingen kendt grænse pr. døgn. / 0 = no known daily limit.
+# searches_per_day = 0
+# grabs_per_day = 0
+#
+# OldBoys: api_key = dit API-token, password = din pass key (PID).
+# OldBoys: api_key = your API token, password = your pass key (PID).
+# [[indexers]]
+# name = "OldBoys"
+# kind = "oldboys"
+# api_key = ""
+# password = ""
+# no_sport = true

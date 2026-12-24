@@ -1,0 +1,17 @@
+{
+  "name": "Media Manager for Nuvio",
+  "description": "Beta. A personal Usenet addon for Nuvio with Danish audio and subtitles first. Includes AltMount.",
+  "longDescription": "<p>Use your own Usenet account, TMDB key and Newznab indexer or OldBoys account. Everything is set up on its own website, in Danish. Give each viewer a personal Nuvio link.</p><p><strong>Installing</strong> is just pressing Next. Two addresses are created: the website, behind your Cosmos login, and the one Nuvio uses. Open the website afterwards and follow <em>Kom i gang</em>.</p><p>Requires a Linux amd64 server with /dev/fuse, and HTTPS with subdomains. The included AltMount needs FUSE and SYS_ADMIN. Keep your data volumes private: they and the backups hold your logins.</p>",
+  "repository": "https://github.com/Media-manager52/media-manager-nuvio",
+  "image": "ghcr.io/media-manager52/media-manager-nuvio:stable",
+  "tags": [
+    "media",
+    "nuvio",
+    "usenet",
+    "altmount",
+    "danish"
+  ],
+  "supported_architectures": [
+    "amd64"
+  ]
+}

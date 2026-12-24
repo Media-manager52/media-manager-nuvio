@@ -1,0 +1,152 @@
+# Media Manager for Nuvio
+
+Dansk nedenfor · [English](#english)
+
+Media Manager giver Nuvio og Stremio film, serier og sport fra Usenet, med dansk
+tale og danske undertekster først. Det er ét program, én databasefil og én fil
+med indstillinger. Videoen kommer gennem [AltMount](https://github.com/Media-manager52/altmount).
+
+**Cosmos Cloud** · [Pakken til Nuvio](deploy/cosmos/README.md) indeholder
+AltMount. Det er den lette vej: alt udfyldes på en dansk hjemmeside bagefter.
+
+Programmet er i **beta**.
+
+**Forbindelser** · Efter installationen åbner du Media Manager og følger “Kom i
+gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
+Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
+prøvet, før den gemmes, og virker med det samme uden genstart.
+
+## Manuel installation
+
+Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`, og
+en https-adresse, der peger på `127.0.0.1:7000`.
+
+## Installér
+
+1. Lav mappen og filen med indstillinger. Mappen skal ejes af bruger 1000:
+
+   ```sh
+   mkdir -m 700 data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
+   sudo chown -R 1000:1000 data
+   ```
+
+2. Skriv `public_url` og `admin_password` i `data/config.toml`. Resten kan du
+   udfylde på siden Forbindelser. Når siden gemmer, forsvinder kommentarerne i
+   filen, men alle indstillinger bliver.
+3. Start programmet:
+
+   ```sh
+   docker compose up -d
+   ```
+
+Åbn derefter `https://din-adresse/admin`, og følg “Kom i gang”. Rækkerne bliver
+bygget af sig selv, og hver person får sin egen adresse til Nuvio. Har din
+AltMount sit eget login, skal Usenet-serverne rettes i AltMount og dens nøgle
+skrives i filen.
+
+AltMount skal være på Docker-netværket `media-manager`. Hedder dit noget andet,
+eller er port 7000 optaget, så skriv `MEDIA_NETWORK=...` eller `MM_PORT=...` i en
+fil, der hedder `.env`.
+
+## Opdatér
+
+```sh
+docker compose exec mm mm backup
+docker compose pull
+docker compose up -d
+```
+
+## Backup
+
+Hver nat gemmes databasen, `config.toml` og begge katalogfiler i én fil i
+`data/backups`. Filen bliver åbnet og kontrolleret, før den tæller, og de 7
+nyeste gemmes. Den er ikke krypteret og indeholder dine nøgler, så pas på den.
+Kopiér den gerne til et andet sted: går serveren tabt, gør filerne på den også.
+
+## Gendan
+
+```sh
+ls data/backups
+docker compose stop
+docker compose run --rm mm restore /data/backups/mm-20261223T023000Z.backup
+docker compose up -d
+```
+
+Tiden i navnet er UTC (dansk tid minus 1 time om vinteren, 2 om sommeren). Det,
+der var før, bliver lagt i `data/foer-gendannelse-...`; slet mappen, når alt
+virker. På en ny server: lav `data` som i trin 1, læg backuppen i
+`data/backups`, og gendan. Rækkerne bliver bygget af sig selv.
+
+## English
+
+Media Manager gives Nuvio and Stremio films, series and sport from Usenet, with
+Danish speech and subtitles first. It is one program, one database file and one
+settings file. The video comes through [AltMount](https://github.com/Media-manager52/altmount).
+The pages are in Danish. This is a beta. The easy way is the
+[Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
+
+You need Docker with Compose, AltMount running with its folder below `/mnt`, and
+an https address that points to `127.0.0.1:7000`.
+
+### Install
+
+1. Make the folder and the settings file. User 1000 must own the folder:
+
+   ```sh
+   mkdir -m 700 data && cp config.example.toml data/config.toml && chmod 600 data/config.toml
+   sudo chown -R 1000:1000 data
+   ```
+
+2. Write `public_url` and `admin_password` in `data/config.toml`. The rest can be
+   filled in on the page Forbindelser. Saving there removes the comments from
+   the file but keeps every setting.
+3. Start the program:
+
+   ```sh
+   docker compose up -d
+   ```
+
+Then open `https://your-address/admin` and follow “Kom i gang”: your own Usenet
+server, TMDB key and indexers. Each is tested before it is saved and works at
+once. The rows are built by themselves, and each person gets their own address
+for Nuvio. If your AltMount has its own login, change its Usenet servers there
+and write its key in the file.
+
+AltMount must be on the Docker network `media-manager`. If yours has another
+name, or port 7000 is taken, put `MEDIA_NETWORK=...` or `MM_PORT=...` in a file
+called `.env`.
+
+### Update
+
+```sh
+docker compose exec mm mm backup
+docker compose pull
+docker compose up -d
+```
+
+### Backup
+
+Every night the database, `config.toml` and both catalog files are saved as one
+file in `data/backups`. It is opened and checked before it counts, and the 7
+newest are kept. It is not encrypted and holds your keys, so look after it. Do
+copy it somewhere else: if the server is lost, so are the files on it.
+
+### Restore
+
+```sh
+ls data/backups
+docker compose stop
+docker compose run --rm mm restore /data/backups/mm-20261223T023000Z.backup
+docker compose up -d
+```
+
+The time in the name is UTC. What was there before is moved to
+`data/foer-gendannelse-...`; delete that folder once everything works. On a new
+server: make `data` as in step 1, put the backup in `data/backups`, and restore.
+The rows are built by themselves.
+
+## Licens / License
+
+AGPL-3.0-only, se / see [LICENSE](LICENSE) og / and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Brug kun indhold, du har ret til.
+Only use content you have the right to.

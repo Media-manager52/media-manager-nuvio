@@ -1,0 +1,75 @@
+{
+  "events": [
+    {
+      "idEvent": "3001",
+      "strEvent": "Agit  Kabayel vs Nelson Hysa",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28",
+      "dateEventLocal": "2026-11-28",
+      "strPoster": "https://img/kab.jpg",
+      "strFanart": "https://img/kab_fan.jpg",
+      "strVenue": "Arena",
+      "strCity": "Cologne",
+      "strCountry": "Germany"
+    },
+    {
+      "idEvent": "3002",
+      "strEvent": "Canelo Álvarez vs. Christian Mbilli",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28",
+      "dateEventLocal": "2026-11-27",
+      "strDescriptionEN": "  Super fight.  ",
+      "strPoster": "",
+      "strThumb": "https://img/canelo_t.jpg",
+      "strVenue": "T-Mobile Arena",
+      "strCity": "Las Vegas",
+      "strCountry": "USA"
+    },
+    {
+      "idEvent": "3003",
+      "strEvent": "Boxing Awards Night",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28"
+    },
+    {
+      "idEvent": "3004",
+      "strEvent": "Someone vs Other",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28",
+      "strPostponed": "yes"
+    },
+    {
+      "idEvent": "3005",
+      "strEvent": "Wrong League vs Fighter",
+      "idLeague": "9999",
+      "dateEvent": "2026-11-28"
+    },
+    {
+      "idEvent": "",
+      "strEvent": "No Id vs Missing",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28"
+    },
+    {
+      "idEvent": "12345678901",
+      "strEvent": "Long Id vs Over",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28"
+    },
+    {
+      "idEvent": "3006",
+      "strEvent": "Bad Local vs Date",
+      "idLeague": "4445",
+      "dateEvent": "2026-11-28",
+      "dateEventLocal": "2026-13-45",
+      "strPoster": "https://img/badlocal.jpg"
+    },
+    {},
+    {
+      "idEvent": null,
+      "strEvent": null,
+      "idLeague": null,
+      "dateEvent": null
+    }
+  ]
+}

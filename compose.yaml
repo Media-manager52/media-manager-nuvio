@@ -1,0 +1,35 @@
+name: mm
+
+services:
+  mm:
+    image: ghcr.io/media-manager52/media-manager-nuvio:stable
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # Message videos are made here.
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    volumes:
+      # config.toml, the database, the catalogs and the backups.
+      - ./data:/data
+      # The PARENT of AltMount's folder, with rslave: a mount made after this
+      # container started, as after every AltMount restart, then shows up here.
+      # Mounting /mnt/altmount itself would stay dead until this is recreated.
+      # read_only does not reach such a later mount; AltMount's own is read-only.
+      - type: bind
+        source: /mnt
+        target: /mnt
+        read_only: true
+        bind:
+          propagation: rslave
+    ports:
+      # Only this server; the reverse proxy gives it its public address.
+      - "127.0.0.1:${MM_PORT:-7000}:7000"
+    networks: [media]
+
+networks:
+  # The network AltMount is on.
+  media:
+    name: ${MEDIA_NETWORK:-media-manager}
+    external: true

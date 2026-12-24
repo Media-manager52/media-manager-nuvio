@@ -1,0 +1,331 @@
+{
+ "_note": "Nuvio stream badge rules for Media Manager's cinema stream cards and player HUD. imageURL paths are relative to the addon's public base URL; assets.go makes them absolute and appends a cache-busting version query. Semantic groups let NuvioTV's two-phase player matcher combine decoder truth with release-type and language badges.",
+ "filters": [
+  {
+   "id": "mm-anbefalet",
+   "groupId": "status",
+   "name": "Anbefalet",
+   "pattern": "Førstevalg|▶ Afspil",
+   "imageURL": "/assets/badges/anbefalet.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-ready",
+   "groupId": "status",
+   "name": "Klar",
+   "pattern": "Starter med det samme|Ligger klar|⚡ Klar",
+   "imageURL": "/assets/badges/ready.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-dansk-tale",
+   "groupId": "language",
+   "name": "Dansk tale",
+   "pattern": "Dansk tale|^(?:[0-9]+p|HEVC|AVC|AV1|VP9) .*\\b(?:da|dan|Danish|Dansk)$",
+   "imageURL": "/assets/badges/dansk-tale.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-dansk-tekst",
+   "groupId": "subtitles",
+   "name": "Dansk tekst",
+   "pattern": "Danske undertekster",
+   "imageURL": "/assets/badges/dansk-tekst.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-dansk-tekst-maaske",
+   "groupId": "subtitles",
+   "name": "Dansk tekst?",
+   "pattern": "(?:Sandsynligvis|Måske) danske undertekster",
+   "imageURL": "/assets/badges/dansk-tekst-maaske.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-4k",
+   "groupId": "resolution",
+   "name": "4K",
+   "pattern": "^2160p 4K UHD\\b|(?:^|· )4K\\b",
+   "imageURL": "/assets/badges/4k.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-1080p",
+   "groupId": "resolution",
+   "name": "1080p",
+   "pattern": "(?:^|· )1080p\\b",
+   "imageURL": "/assets/badges/1080p.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-720p",
+   "groupId": "resolution",
+   "name": "720p",
+   "pattern": "(?:^|· )720p\\b",
+   "imageURL": "/assets/badges/720p.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-dolby-vision",
+   "groupId": "hdr",
+   "name": "Dolby Vision",
+   "pattern": "Dolby Vision",
+   "imageURL": "/assets/badges/dolby-vision.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-hdr10plus",
+   "groupId": "hdr",
+   "name": "HDR10+",
+   "pattern": "\\bHDR10\\+",
+   "imageURL": "/assets/badges/hdr10plus.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-hdr",
+   "groupId": "hdr",
+   "name": "HDR",
+   "pattern": "(?:4K|1440p|1080p|720p) HDR\\b|\\bHDR (?:HDR10|HLG)\\b(?!.*HDR10\\+)",
+   "imageURL": "/assets/badges/hdr.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-atmos",
+   "groupId": "audio",
+   "name": "Atmos",
+   "pattern": "(?i)\\batmos\\b",
+   "imageURL": "/assets/badges/atmos.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-truehd",
+   "groupId": "audio",
+   "name": "TrueHD",
+   "pattern": "\\bTrueHD\\b",
+   "imageURL": "/assets/badges/truehd.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-ddplus",
+   "groupId": "audio",
+   "name": "DD+",
+   "pattern": "Dolby Digital\\+|\\bDD\\+ DDP EAC3\\b",
+   "imageURL": "/assets/badges/ddplus.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-dts",
+   "groupId": "audio",
+   "name": "DTS-HD",
+   "pattern": "\\bDTS-HD\\b",
+   "imageURL": "/assets/badges/dts.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-remux",
+   "groupId": "source",
+   "name": "Remux",
+   "pattern": "(?i)Blu-ray i fuld kvalitet|\\bremux\\b",
+   "imageURL": "/assets/badges/remux.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-bluray",
+   "groupId": "source",
+   "name": "Blu-ray",
+   "pattern": "\\bBlu-ray(?:$| ·|\\n)",
+   "imageURL": "/assets/badges/bluray.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-webdl",
+   "groupId": "source",
+   "name": "WEB-DL",
+   "pattern": "Streamingtjeneste",
+   "imageURL": "/assets/badges/webdl.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-webrip",
+   "groupId": "source",
+   "name": "WEBRip",
+   "pattern": "Optaget fra streaming",
+   "imageURL": "/assets/badges/webrip.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-engelsk-tale",
+   "groupId": "language",
+   "name": "Engelsk",
+   "pattern": "Engelsk tale|^(?:[0-9]+p|HEVC|AVC|AV1|VP9) .*\\b(?:en|eng|English|Engelsk)$",
+   "imageURL": "/assets/badges/engelsk-tale.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-bibliotek",
+   "groupId": "status",
+   "name": "Bibliotek",
+   "pattern": "I dit bibliotek",
+   "imageURL": "/assets/badges/bibliotek.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-saesonpakke",
+   "groupId": "extra",
+   "name": "Sæsonpakke",
+   "pattern": "Hele (?:sæsonen|sæson [0-9]+|serien) i én pakke|Flere sæsoner i én pakke|[Ss]æsonpakke",
+   "imageURL": "/assets/badges/saesonpakke.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  },
+  {
+   "id": "mm-mindre-fil",
+   "groupId": "extra",
+   "name": "Mindre fil",
+   "pattern": "Mindre fil",
+   "imageURL": "/assets/badges/mindre-fil.png",
+   "isEnabled": true,
+   "tagColor": "",
+   "tagStyle": "",
+   "textColor": "",
+   "borderColor": ""
+  }
+ ],
+ "groups": [
+  {
+   "id": "status",
+   "name": "Status",
+   "color": "#10b981",
+   "isExpanded": true
+  },
+  {
+   "id": "resolution",
+   "name": "Opløsning",
+   "color": "#e2e8f0",
+   "isExpanded": true
+  },
+  {
+   "id": "hdr",
+   "name": "HDR & Dolby Vision",
+   "color": "#818cf8",
+   "isExpanded": true
+  },
+  {
+   "id": "audio",
+   "name": "Lyd",
+   "color": "#38bdf8",
+   "isExpanded": true
+  },
+  {
+   "id": "source",
+   "name": "Kilde",
+   "color": "#f97316",
+   "isExpanded": true
+  },
+  {
+   "id": "language",
+   "name": "Tale",
+   "color": "#fb7185",
+   "isExpanded": true
+  },
+  {
+   "id": "subtitles",
+   "name": "Undertekster",
+   "color": "#34d399",
+   "isExpanded": true
+  },
+  {
+   "id": "extra",
+   "name": "Pakke & Størrelse",
+   "color": "#a78bfa",
+   "isExpanded": true
+  }
+ ]
+}
