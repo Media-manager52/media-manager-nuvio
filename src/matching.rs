@@ -46,17 +46,26 @@ fn is_target(target: &Target, title: &Title, release: &Release, facts: &NameFact
     // "Runner" and "The Runner" are two films of 2026; with more words nobody
     // makes that difference.
     let the = title::article(&release.name).0;
-    let names: Vec<&str> =
-        names.into_iter().filter(|name| id.is_some() || !matches!(title::article(name), (has, true) if has != the)).collect();
-    match target.kind {
-        Kind::Movie => film(title, &names, &release.name, &words, facts, id.is_some()),
+    let same_article = |name: &&str| id.is_some() || !matches!(title::article(name), (has, true) if has != the);
+    let mut names: Vec<&str> = names.into_iter().filter(same_article).collect();
+    let known_as = |names: &[&str], danish: bool| match target.kind {
+        Kind::Movie => film(title, names, &release.name, &words, facts, id.is_some(), danish && facts.audio.iter().any(|a| a == "da")),
         Kind::Series => {
-            let matched = title::longest_prefix(&words, &names, 0);
+            let matched = title::longest_prefix(&words, names, 0);
             matched > 0
-                && (id.is_some() || names_series(title, &names, &words, matched, danish))
+                && (id.is_some() || names_series(title, names, &words, matched, danish))
                 && episode(target, title, &words, release, facts)
         }
+    };
+    if known_as(&names, danish) {
+        return true;
     }
+    // What it is called elsewhere may be the name of something else here.
+    let film = target.kind == Kind::Movie;
+    let telling = |name: &&str| title::begins_like(&words, name) && (id.is_some() || title::telling(name, &names, film));
+    let others: Vec<&str> = title.other_names.iter().map(String::as_str).filter(telling).collect();
+    names.extend(&others);
+    !others.is_empty() && known_as(&names, danish && !film)
 }
 
 /// None when the indexer gave no id we can compare. One wrong id is enough to
@@ -81,7 +90,7 @@ fn same_id(target: &Target, title: &Title, release: &Release) -> Option<bool> {
     same
 }
 
-fn film(title: &Title, names: &[&str], raw: &str, words: &[String], facts: &NameFacts, same_id: bool) -> bool {
+fn film(title: &Title, names: &[&str], raw: &str, words: &[String], facts: &NameFacts, same_id: bool, danish: bool) -> bool {
     // A series can share the film's name and year.
     if !facts.seasons.is_empty() || !facts.episodes.is_empty() || facts.extras {
         return false;
@@ -98,7 +107,7 @@ fn film(title: &Title, names: &[&str], raw: &str, words: &[String], facts: &Name
         return false;
     }
     // Nothing says which file in a box set is the asked film.
-    !box_set(raw, rest) && (same_id || carries_year(title.year, names, words, matched, facts.audio.iter().any(|a| a == "da")))
+    !box_set(raw, rest) && (same_id || carries_year(title.year, names, words, matched, danish))
 }
 
 /// Words that may stand between a film's title and its year. Any other word

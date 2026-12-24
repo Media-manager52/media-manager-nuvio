@@ -70,6 +70,21 @@ pub fn article(name: &str) -> (bool, bool) {
     (the, words(name, false).len() < 2)
 }
 
+/// A quick look at the first letter, before every spelling is compared.
+pub fn begins_like(release: &[String], name: &str) -> bool {
+    let first = |words: &[String]| words.first().and_then(|w| w.chars().next());
+    first(release).is_some() && first(release) == first(&words(name, false))
+}
+
+/// May this other name be enough without an id? One word never is:
+/// "Pinocchio" from 2022 is both Disney's and "Guillermo del Toro's Pinocchio".
+/// A series has seldom a year in its uploads, so there no part of its own name
+/// is either: "Darkness: Those Who Kill" is not "Those Who Kill".
+pub fn telling(name: &str, own: &[&str], film: bool) -> bool {
+    let name = words(name, false);
+    name.len() > 1 && (film || !own.iter().any(|own| words(own, false).windows(name.len()).any(|part| part == name)))
+}
+
 /// How many words of the release the longest matching name takes; 0 when it
 /// does not begin with any of them. With `year` (0: none) the title's own year may stand last:
 /// "WWE SummerSlam 2026: Sunday" is uploaded as WWE.SummerSlam.Sunday.2026.

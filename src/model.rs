@@ -84,6 +84,10 @@ pub struct Title {
     pub original_name: Option<String>,
     pub english_name: Option<String>,
     pub danish_name: Option<String>,
+    /// What TMDB says it is called elsewhere. Only for knowing uploads by, and
+    /// only the search does that, so it is not saved with every choice.
+    #[serde(skip_serializing)]
+    pub other_names: Vec<String>,
     pub year: u16,
     /// ISO 639-1, e.g. `da`.
     pub original_language: Option<String>,
@@ -111,6 +115,10 @@ pub struct Release {
     /// Languages the indexer itself reported (ISO 639-1), not read from the name.
     pub audio: Vec<String>,
     pub subtitles: Vec<String>,
+    /// What the indexer read from the file; the format is written as in `NameFacts`.
+    pub resolution: Resolution,
+    pub audio_format: Option<String>,
+    pub audio_channels: Option<u8>,
     pub imdb: Option<String>,
     pub tmdb: Option<u32>,
     pub tvdb: Option<u32>,
@@ -136,6 +144,7 @@ pub enum Resolution {
 }
 
 /// What a release name says. Everything here is a claim, not a measurement.
+/// The search fills in the picture and the sound from the indexer when the name is silent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NameFacts {

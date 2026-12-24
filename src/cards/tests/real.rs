@@ -61,3 +61,23 @@ fn real_lists_start_with_the_copy_a_family_wants() {
         }
     }
 }
+
+#[test]
+fn sound_that_only_the_indexer_tells() {
+    let told = |name: &str, format: &str, channels: u8| {
+        let mut c = real(name);
+        c.facts.audio_format = c.facts.audio_format.or(Some(format.into()));
+        (c.release.audio_format, c.release.audio_channels) = (Some(format.into()), Some(channels));
+        Facts::read(&adult(), &film(), &english(), &c).sound
+    };
+    for (name, format, channels, want) in [
+        ("Under.Wraps.2021.1080p.WEB.h264-KOGi", "EAC3", 6, "Dolby Digital+ 5.1"),
+        ("PJ.Masks.S02E06.1080p.WEB.h264-SALT", "AAC", 2, "AAC stereo"),
+        ("Titan.A.E.2000.1080p.BluRay.DTS.x264-GRP", "DTS", 6, "DTS 5.1"),
+        ("Titan.A.E.2000.1080p.WEB-DL.DDP5.1.H.264-GRP", "EAC3", 2, "Dolby Digital+ 5.1"),
+        // The first track is not the one in the name.
+        ("Titan.A.E.2000.1080p.BluRay.TrueHD.x264-GRP", "AC3", 2, "Dolby TrueHD"),
+    ] {
+        assert_eq!(told(name, format, channels), want, "{name} {format} {channels}");
+    }
+}

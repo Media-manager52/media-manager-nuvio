@@ -26,6 +26,9 @@ pub fn maybe_sport(name: &str) -> bool {
     sport(name) || MAYBE_SPORT.is_match(name)
 }
 
+/// A long list is mostly the same few names in other alphabets.
+const MOST_NAMES: usize = 100;
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default().trim()
 }
@@ -67,14 +70,27 @@ pub fn from_tmdb(kind: Kind, entry: &Value) -> Title {
     let danish = translations.iter().find(|t| t["iso_639_1"] == "da").map_or("", |t| text(&t["data"][field]));
     let english_name = another(english, &[name]);
     let danish_name = another(danish, &[name, english]);
+    let original_name = another(original, &[name, english, danish]);
+    // Alternative titles first: they are what the title is known by, while a
+    // translation can be one person's guess.
+    let alternative = [&entry["alternative_titles"]["titles"], &entry["alternative_titles"]["results"]];
+    let alternative = alternative.into_iter().filter_map(Value::as_array).flatten().map(|t| text(&t["title"]));
+    let mut other_names: Vec<String> = Vec::new();
+    for other in alternative.chain(translations.iter().map(|t| text(&t["data"][field]))) {
+        let taken: Vec<&str> = [name, english, danish, original].into_iter().chain(other_names.iter().map(String::as_str)).collect();
+        if let Some(other) = another(other, &taken).filter(|_| other_names.len() < MOST_NAMES) {
+            other_names.push(other);
+        }
+    }
     let imdb = [&entry["external_ids"]["imdb_id"], &entry["imdb_id"]].into_iter().map(text).find(|id| id.starts_with("tt"));
     Title {
         imdb: imdb.map(Into::into),
         tmdb: number(&entry["id"]),
         tvdb: number(&entry["external_ids"]["tvdb_id"]),
-        original_name: another(original, &[name, english, danish]),
+        original_name,
         english_name,
         danish_name,
+        other_names,
         name: name.into(),
         year: year(&first_date(kind, entry)),
         original_language: language,
@@ -143,6 +159,9 @@ pub fn fill(title: &mut Title, more: Title) {
     title.original_name = title.original_name.take().or(fits(more.original_name));
     title.english_name = title.english_name.take().or(fits(more.english_name));
     title.danish_name = title.danish_name.take().or(fits(more.danish_name));
+    if title.other_names.is_empty() {
+        title.other_names = more.other_names;
+    }
     title.imdb = title.imdb.take().or(more.imdb);
     title.tmdb = title.tmdb.or(more.tmdb);
     title.tvdb = title.tvdb.or(more.tvdb);
