@@ -2,8 +2,7 @@ name: mm
 
 services:
   mm:
-    build: .
-    image: mm:local
+    image: ghcr.io/media-manager52/media-manager-nuvio:stable
     restart: unless-stopped
     user: "1000:1000"
     read_only: true

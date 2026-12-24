@@ -44,7 +44,7 @@
         "cosmos-auto-update": "true",
         "cosmos-stack": "{ServiceName}",
         "cosmos-stack-main": "{ServiceName}",
-        "cosmos-icon": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/icon.png"
+        "cosmos-icon": "https://raw.githubusercontent.com/Media-manager52/media-manager-nuvio/main/deploy/cosmos/servapps/MediaManagerNuvio/icon.png"
       },
       "volumes": [
         {

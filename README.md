@@ -1,4 +1,4 @@
-# Media Manager
+# Media Manager for Nuvio
 
 Dansk nedenfor · [English](#english)
 
@@ -7,7 +7,9 @@ tale og danske undertekster først. Det er ét program, én databasefil og én f
 med indstillinger. Videoen kommer gennem [AltMount](https://github.com/Media-manager52/altmount).
 
 **Cosmos Cloud** · [Pakken til Nuvio](deploy/cosmos/README.md) indeholder
-AltMount. Pakken er endnu ikke udgivet.
+AltMount. Det er den lette vej: alt udfyldes på en dansk hjemmeside bagefter.
+
+Programmet er i **beta**.
 
 **Forbindelser** · Efter installationen åbner du Media Manager og følger “Kom i
 gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
@@ -34,7 +36,7 @@ en https-adresse, der peger på `127.0.0.1:7000`.
 3. Start programmet:
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
 
 Åbn derefter `https://din-adresse/admin`, og følg “Kom i gang”. Rækkerne bliver
@@ -50,8 +52,8 @@ fil, der hedder `.env`.
 
 ```sh
 docker compose exec mm mm backup
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 ## Backup
@@ -80,7 +82,8 @@ virker. På en ny server: lav `data` som i trin 1, læg backuppen i
 Media Manager gives Nuvio and Stremio films, series and sport from Usenet, with
 Danish speech and subtitles first. It is one program, one database file and one
 settings file. The video comes through [AltMount](https://github.com/Media-manager52/altmount).
-The pages are in Danish.
+The pages are in Danish. This is a beta. The easy way is the
+[Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
 
 You need Docker with Compose, AltMount running with its folder below `/mnt`, and
 an https address that points to `127.0.0.1:7000`.
@@ -100,7 +103,7 @@ an https address that points to `127.0.0.1:7000`.
 3. Start the program:
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
 
 Then open `https://your-address/admin` and follow “Kom i gang”: your own Usenet
@@ -117,8 +120,8 @@ called `.env`.
 
 ```sh
 docker compose exec mm mm backup
-git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 ### Backup
@@ -141,3 +144,9 @@ The time in the name is UTC. What was there before is moved to
 `data/foer-gendannelse-...`; delete that folder once everything works. On a new
 server: make `data` as in step 1, put the backup in `data/backups`, and restore.
 The rows are built by themselves.
+
+## Licens / License
+
+AGPL-3.0-only, se / see [LICENSE](LICENSE) og / and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Brug kun indhold, du har ret til.
+Only use content you have the right to.

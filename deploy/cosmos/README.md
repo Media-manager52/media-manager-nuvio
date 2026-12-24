@@ -1,6 +1,9 @@
 # Media Manager for Nuvio i Cosmos Cloud
 
-Pakken er under udvikling. Docker-imaget og butikspakken er endnu ikke udgivet.
+Pakken er i beta. Den ligger i samme kilde som den gamle Media Manager. Tilføj
+den i Cosmos under **Market → Sources**:
+
+`https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos/index.json`
 
 ## Før installation
 
@@ -12,7 +15,7 @@ Du skal selv have en konto hos en Usenet-udbyder, en gratis
 [TMDB-nøgle](https://www.themoviedb.org/settings/api) og medlemskab af mindst
 én indexer. TVDB og MDBList er valgfri.
 
-## Når pakken er udgivet
+## Installér
 
 1. Vælg **Media Manager for Nuvio** i Cosmos' butik. Tryk **Install**, **Next**
    og **Create**. Du kan ændre de to adresser, men behøver det ikke.
@@ -77,9 +80,8 @@ server med et rigtigt domæne.
 
 ## Udgivelse
 
-Filerne her skal ligge i `deploy/cosmos-nuvio/` i det offentlige projekt
-`Media-manager52/Media-manager`; adresserne i `index.json` og ikonet peger
-derhen. Den gamle Plex-pakke og dens indeks bliver, hvor de er. Til
+En udgivet GitHub-release bygger imaget og flytter `stable`, som Cosmos opdaterer
+fra. Pakken læses direkte herfra på `main`, så udgiv først imaget. Til
 [Cosmos' officielle butik](https://github.com/azukaar/cosmos-servapps-official)
 kopieres `servapps/MediaManagerNuvio`; kør der `npm ci` og
 `node .github/scripts/validate-servapps.js MediaManagerNuvio`. Den butik kræver
