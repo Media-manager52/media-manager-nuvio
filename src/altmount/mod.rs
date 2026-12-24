@@ -1,6 +1,6 @@
 //! Hands an NZB to AltMount and waits until the video can be read.
 mod client;
-mod files;
+pub mod files;
 mod flights;
 mod nzbs;
 pub mod providers;

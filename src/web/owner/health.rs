@@ -107,7 +107,7 @@ pub fn indexers(app: &App) -> Vec<Indexer> {
 /// read on a thread nobody waits for.
 async fn mount_open(mount: &Path) -> bool {
     let (mount, (tell, told)) = (mount.to_owned(), tokio::sync::oneshot::channel());
-    std::thread::spawn(move || tell.send(std::fs::read_dir(mount).is_ok_and(|mut files| files.next().is_some())));
+    std::thread::spawn(move || tell.send(altmount::files::mount_works(&mount)));
     matches!(timeout(Duration::from_secs(3), told).await, Ok(Ok(true)))
 }
 
@@ -136,9 +136,10 @@ fn altmount_check(version: Option<&str>) -> Check {
 fn mount_check(open: bool) -> Check {
     let (level, text) = match open {
         true => (Level::Good, "Kan læses."),
-        false => {
-            (Level::Bad, "Mappen er tom eller kan ikke læses. Så kan ingen film afspilles. Genstart AltMount og derefter Media Manager.")
-        }
+        false => (
+            Level::Bad,
+            "AltMounts mappe er ikke tilsluttet eller kan ikke læses. Så kan ingen film afspilles. Genstart AltMount og derefter Media Manager.",
+        ),
     };
     Check { level, label: "AltMounts filer", text: text.into() }
 }

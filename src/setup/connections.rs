@@ -18,7 +18,7 @@ use crate::{
 pub type Form = HashMap<String, String>;
 
 /// The addresses the old Media Manager was proven to work with.
-pub const KNOWN: [(&str, &str); 9] = [
+pub const KNOWN: [(&str, &str); 10] = [
     ("abNZB", "https://abnzb.com/api"),
     ("altHUB", "https://api.althub.co.za/api"),
     ("DrunkenSlug", "https://drunkenslug.com/api"),
@@ -27,6 +27,7 @@ pub const KNOWN: [(&str, &str); 9] = [
     ("NZBFinder", "https://nzbfinder.ws/api"),
     ("NZBgeek", "https://api.nzbgeek.info/api"),
     ("Nzb.life", "https://api.nzb.life/api"),
+    ("omgwtfnzbs", "https://api.omgwtfnzbs.org/api"),
     ("treasure-maps", "https://treasure-maps.com/api"),
 ];
 pub const OLDBOYS: &str = "OldBoys";

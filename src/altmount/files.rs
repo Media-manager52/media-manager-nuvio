@@ -42,7 +42,21 @@ pub fn size(root: &Path, path: &str) -> Option<u64> {
 
 /// A mount that is gone shows an empty folder or cannot be read.
 pub fn mount_works(root: &Path) -> bool {
-    std::fs::read_dir(root).is_ok_and(|mut entries| matches!(entries.next(), Some(Ok(_))))
+    match std::fs::read_dir(root).map(|mut entries| entries.next()) {
+        Ok(Some(entry)) => entry.is_ok(),
+        // A new AltMount has no files yet.
+        Ok(None) => std::fs::read_to_string("/proc/self/mounts").is_ok_and(|mounts| is_fuse(&mounts, root)),
+        Err(_) => false,
+    }
+}
+
+fn is_fuse(mounts: &str, folder: &Path) -> bool {
+    // The last line for a folder is the one in use.
+    let here = mounts.lines().rev().find_map(|line| {
+        let mut words = line.split(' ').skip(1);
+        (Path::new(words.next()?) == folder).then(|| words.next())?
+    });
+    here.is_some_and(|kind| kind.starts_with("fuse"))
 }
 
 pub fn is_extra_folder(name: &str) -> bool {
@@ -327,5 +341,13 @@ pub mod tests {
         ] {
             assert_eq!(import_folder(&path, "nuvio"), want, "{path}");
         }
+    }
+
+    #[test]
+    fn a_new_altmount_without_files_works() {
+        let mounts = "overlay /mnt overlay ro 0 0\naltmount /mnt/altmount fuse.altmount ro 0 0\n";
+        assert!(is_fuse(mounts, Path::new("/mnt/altmount")) && !is_fuse(mounts, Path::new("/mnt")));
+        assert!(!is_fuse(&format!("{mounts}ext /mnt/altmount ext4 rw 0 0"), Path::new("/mnt/altmount")));
+        assert!(!mount_works(tempfile::tempdir().unwrap().path()), "an empty folder without AltMount");
     }
 }
