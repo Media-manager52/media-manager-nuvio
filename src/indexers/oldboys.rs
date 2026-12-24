@@ -98,7 +98,7 @@ pub async fn search(app: &App, indexer: &Indexer, target: &Target, title: &Title
             !background,
             |q| app.indexers.oldboys.kept(&key(&indexer, q)).is_some(),
             |q| page(&app, &indexer, q, background),
-            |release| matching::matches(&target, &title, release, &names::parse(&release.name)),
+            |release| matching::matches_oldboys(&target, &title, release, &names::parse(&release.name)),
         )
         .await?;
         if let Some(rest) = rest {

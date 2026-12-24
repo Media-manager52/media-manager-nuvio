@@ -68,6 +68,14 @@ fn a_film_is_its_title_and_year() {
         ("The Fantastic Four", 1994, "Fantastic.Four.2015.1080p", false),
         ("The Fantastic Four", 1994, "Fantastic.Four.1994.1080p", true),
         ("A Monster Calls", 2016, "A.Monster.Calls.2017.1080p.AMZN.WEB-DL", false),
+        // Two films of the same year; longer names lose and gain a "The" freely.
+        ("Runner", 2026, "The.Runner.2026.1080p.AMZN.WEB-DL.DDP.5.1.H264-SPWEB", false),
+        ("The Runner", 2026, "Runner.2026.1080p.WEB-DL", false),
+        ("The Runner", 2026, "The.Runner.2026.1080p.WEB-DL", true),
+        ("The Passion of the Christ", 2004, "Passion.of.The.Christ.2004.720p.BluRay.DD.5.1.x264-playHD", true),
+        ("Bride of Frankenstein", 1935, "The.Bride.of.Frankenstein.1935.REMUX.1080p", true),
+        ("Finding \u{2bb}Ohana", 2021, "Finding.Ohana.2021.1080p.NF.WEB-DL.DDP5.1.H.264-GRP", true),
+        ("Spy Kids 3-D: Game Over", 2003, "Spy.Kids.3D.Game.Over.2003.1080p.BluRay.x264-GRP", true),
     ] {
         assert_eq!(is_film(&film_title(title, year), name), want, "{name} for {title} ({year})");
     }
@@ -254,6 +262,38 @@ fn a_series_needs_more_than_its_name() {
 }
 
 #[test]
+fn real_series_uploads_without_an_id() {
+    let named = |name: &str, english: &str, year, language: &str| Title {
+        english_name: Some(english.into()),
+        original_language: Some(language.into()),
+        ..film_title(name, year)
+    };
+    let dna = || named("DNA", "DNA", 2019, "da");
+    let borgen = || named("Borgen", "Borgen (2010)", 2010, "da");
+    let kriger = || named("Kriger", "Warrior", 2018, "da");
+    let mash = || named("M*A*S*H", "M*A*S*H", 1972, "en");
+    let bridgerton = || named("Bridgerton", "Bridgerton", 2020, "en");
+    let broadchurch = || named("Broadchurch", "Broadchurch", 2013, "en");
+    // The last two: anywhere, and at OldBoys, which has only Danish and Nordic uploads.
+    for (title, name, any, oldboys) in [
+        (dna(), "DNA.DK.S01E02.1080p.WEBRip.x264-CBFM", true, true),
+        (named("DNA", "DNA", 2019, "en"), "DNA.DK.S01E02.1080p.WEBRip.x264-CBFM", false, false),
+        (borgen(), "Borgen.(2010).S01.(1080p.NF.WEB-DL.DUAL.DDP5.1.AV1).-.Vialle", true, true),
+        (kriger(), "Warrior.AKA.Kriger.2018.S01.1080p.NF.WEB-DL.DD5.1.x264-TrollHD", true, true),
+        (kriger(), "Warrior.Nun.2018.S01.1080p.NF.WEB-DL.DD5.1.x264-GRP", false, false),
+        (mash(), "MASH.S01.1972.1080p.WEB-DL.H.264-GRP", true, true),
+        (bridgerton(), "Bridgerton.S01.NORDiC.1080p.WEB-DL.DDP5.1.Atmos.H.264-BANDOLEROS", false, true),
+        (bridgerton(), "Bridgerton.Behind.The.Scenes.S01.NORDiC.1080p.WEB-DL.H.264-GRP", false, false),
+        (broadchurch(), "Broadchurch.S01.2013.E02.BluRay.1080p.LPCM2.0.x264-CHD", true, true),
+        (broadchurch(), "Broadchurch.S01.2013.E03.BluRay.1080p.LPCM2.0.x264-CHD", false, false),
+    ] {
+        let facts = crate::names::parse(name);
+        assert_eq!(matches(&part(1, 2), &title, &upload(name), &facts), any, "{name}");
+        assert_eq!(matches_oldboys(&part(1, 2), &title, &upload(name), &facts), oldboys, "{name} at OldBoys");
+    }
+}
+
+#[test]
 fn programmes_by_date() {
     let title = |aired: &str, language: &str| Title {
         aired_at: Some(aired.into()),
@@ -372,6 +412,15 @@ fn wrestling_shows_by_air_date() {
     }
     let numbered = Release { imdb: Some("0386676".into()), ..upload("WWE.Friday.Night.SmackDown.S28E48.1080p.WEB.h264-GRP") };
     assert!(matches(&part(28, 48), &smackdown, &numbered, &numbers(&[28], &[48])));
+    // Season 20 was 2018; the indexer calls 2019 season 20.
+    let undated = Title { aired_at: None, ..smackdown.clone() };
+    let shifted = Release {
+        imdb: Some("0386676".into()),
+        season: Some(20),
+        episode: Some(47),
+        ..upload("WWE.Friday.Night.Smackdown.2019.11.22.HDTV.x264-NWCHD")
+    };
+    assert!(!matches(&part(20, 47), &undated, &shifted, &NameFacts::default()));
     let other = Release { imdb: Some("0000001".into()), ..upload("WWE.SmackDown.2026.11.27.1080p.WEB.h264-HEEL") };
     assert!(!matches(&part(28, 48), &smackdown, &other, &NameFacts::default()));
 }

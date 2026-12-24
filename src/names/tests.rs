@@ -2,6 +2,8 @@
 use super::*;
 use crate::model::Resolution::{self, *};
 
+mod real;
+
 /// Runs a table and shows every row that differs, not only the first.
 fn table<T: PartialEq + std::fmt::Debug>(rows: &[(&str, T)], read: impl Fn(&str) -> T) {
     let wrong: Vec<String> = rows
@@ -77,6 +79,7 @@ fn episodes() {
             ("Show.S01.E01-E03.1080p.WEB-DL", "S1E1,2,3".into()),
             ("Peaky.Blinders.S01.E02.REPACK.2160p.UPSCALE.BluRay.DV.HDR10.DTS-HD.MA.2.0.HEVC-RH", "S1E2".into()),
             ("Show S01 E08 1080p WEB-DL", "S1E8".into()),
+            ("Broadchurch.S01.2013.E08.BluRay.1080p.LPCM2.0.x264-CHD", "S1E8".into()),
             ("Show_S07_E02_BluRay_720p", "S7E2".into()),
             ("show.s04.e30.720p.ws.bluray", "S4E30".into()),
             ("Show.S04.E20-Larrys.Birthday.1080p", "S4E20".into()),
@@ -130,6 +133,8 @@ fn seasons() {
             ("Lucky.2026.Season.1.1080p", "S1 pack".into()),
             ("Show.S04.Part.1.1080p.WEB-DL", "S4 part".into()),
             ("Show.S04.Vol.2.1080p.WEB-DL", "S4 part".into()),
+            ("Pokemon_Staffel_24_Meister_Reisen_Folge_38_(German)_Deutsch_DL_dubbed_2160p_UHD", "S24 part".into()),
+            ("Cyberpunk-Edgerunners [2022]-S01", "S1 pack".into()),
             ("Show.S02.EXTRAS.1080p.BluRay", "S2 extras".into()),
             ("Show-S02.EXTRAS.1080p", "S2 extras".into()),
             ("Show.S02.BONUS.MULTi", "S2 extras".into()),

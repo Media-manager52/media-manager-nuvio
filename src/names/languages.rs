@@ -13,10 +13,10 @@ static TAGS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "multi dual audio dl ml dubbed dub synced subbed sub subs subtitle subtitles subtitled undertekst undertekster
     nordic nordisk norvid nortekst dk nl
     uncut unrated extended directors director cut dc theatrical remastered restored anniversary edition uncensored
-    internal repack proper real rerip read nfo complete custom retail hybrid limited line md ld fs ws
+    internal repack proper real rerip read nfo readnfo preair complete custom retail hybrid limited line md ld fs ws
     2160 1080 720 uhd 4k 3d hsbs sbs imax sdr dv dovi hlg atmos hd ma ma5 plus
-    web webdl webrip hdtv pdtv dsr bluray blu ray bdrip brrip bd remux dvdrip dvd hevc avc xvid divx av1 h
-    amzn nf dsnp hmax max hulu atvp pcok pmtp sksho skst itunes it cr
+    web webdl webrip hdtv pdtv dsr bluray blu ray bdrip brrip bd remux dvdrip dvd vhs dvb mp3 mp4 hevc avc xvid divx av1 h
+    amzn amz nf now dsnp hmax max hulu atvp pcok pmtp sksho skst itunes it cr
     anime doku untouched final ad hc webhd amazonhd netflixhd netflixuhd itunesuhd disneyhd
     en de fr es tr pl ru ita"
         .split_whitespace()
@@ -30,6 +30,8 @@ pub fn is_tag(word: &Word) -> bool {
         || text.len() <= 2 && digits(text)
         || text.strip_prefix(['h', 'x']).unwrap_or(text).strip_prefix("26").is_some_and(|n| matches!(n, "4" | "5" | "6"))
         || quality::lines(text).is_some()
+        || quality::is_source_or_codec(text)
+        || matches!(word.raw, "NO" | "SE" | "SV" | "FI")
         || year_of(word).is_some()
         || ["ac3", "eac3", "dts", "dd", "aac", "truehd", "flac", "opus", "hdr"].iter().any(|codec| text.starts_with(codec))
         || ["sub", "subs", "dub", "dubs", "dubbed"].iter().any(|end| text.ends_with(end))
@@ -42,7 +44,7 @@ pub fn is_tag(word: &Word) -> bool {
 fn language(word: &Word) -> Option<&'static str> {
     // Short forms that are also names and words: only in capitals.
     match word.raw {
-        "DK" | "DAN" => return Some("da"),
+        "DK" | "Dk" | "DAN" => return Some("da"),
         "NOR" => return Some("no"),
         "FIN" => return Some("fi"),
         _ => {}
@@ -82,6 +84,33 @@ fn language(word: &Word) -> Option<&'static str> {
         "chinese" | "mandarin" | "cantonese" => "zh",
         _ => return None,
     })
+}
+
+/// `GP-TV-Eng` and `H.264-DANiSH` end in a language; DK and NLD are groups.
+pub fn ends_name(word: &Word) -> bool {
+    language(word).is_some() && !matches!(word.text, "dk" | "nld")
+}
+
+/// `1080p.NOR.Blu-ray`: the country the disc was sold in, not its speech.
+/// `ITA.ENG.BluRay` does list the speech.
+fn is_disc_region(words: &[Word], i: usize) -> bool {
+    let disc = |i: usize| words.get(i).is_some_and(|w| w.text == "bluray" || w.text == "blu");
+    words[i].raw.len() == 3
+        && words[i].text != "eng"
+        && !(i > 0 && language(&words[i - 1]).is_some())
+        && words[i].raw.bytes().all(|b| b.is_ascii_uppercase())
+        && (disc(i + 1) || disc(i + 2) && words[i + 1].text == "uhd")
+}
+
+/// `DK.ENsubs` and `DANiSH.SWEDiSH.SUBS` are subtitles, both of them, while
+/// `DANiSH.SWESUB` and `DANiSH.ENG.SUBS` are Danish programmes for others.
+fn begins_subtitle_list(words: &[Word], i: usize) -> bool {
+    let is_short = matches!(words[i].raw, "DK" | "Dk");
+    let others = words[i + 1..].iter().take_while(|w| language(w).is_some() || matches!(w.raw, "NO" | "SE" | "SV" | "FI" | "EN")).count();
+    let Some(end) = words.get(i + 1 + others) else { return false };
+    let nordic_next = matches!(language(&words[i + 1]), Some("sv" | "no" | "fi"));
+    language(&words[i]) == Some("da")
+        && (is_short && (end.text.ends_with("subs") || end.text.ends_with("sub")) || nordic_next && is_subtitle_word(end.text))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -150,7 +179,8 @@ impl Tags {
         for i in (1..end).rev().take_while(|&i| is_tag(&words[i])) {
             let word = &words[i];
             let certain = is_nordic(word.text) || word.text == "dansk" || scene_case(word.raw) || quality_end && !article_only(i);
-            if certain && (is_nordic(word.text) || language(word).is_some() || glued(word.text).is_some()) {
+            let multi = word.raw == "MULTi";
+            if certain && (is_nordic(word.text) || multi || language(word).is_some() || glued(word.text).is_some()) {
                 tags.title_end = i;
             }
         }
@@ -172,7 +202,9 @@ impl Tags {
             let states =
                 is_nordic(word.text) || language(word).is_some() || is_subtitle_word(word.text) || matches!(word.text, "multi" | "dual");
             let pair = danish_pair(words, i).is_some();
-            if !pair && glued(word.text).is_none() && !(states && words.get(i + 1).is_none_or(is_tag)) {
+            // Nobody writes a title as "DANiSH".
+            let scene_spelling = matches!(word.raw, "DANiSH" | "NORDiC");
+            if !pair && glued(word.text).is_none() && !scene_spelling && !(states && words.get(i + 1).is_none_or(is_tag)) {
                 i += 1;
                 continue;
             }
@@ -213,7 +245,10 @@ pub fn read(words: &[Word], tags: &Tags, facts: &mut NameFacts) {
             } else if let Some((what, code)) = glued(word.text) {
                 add(what, code);
                 speech_named |= what == What::Speech;
+            } else if is_disc_region(words, i) {
+                named = false;
             } else if let Some(code) = language(word) {
+                subtitle_list |= begins_subtitle_list(words, i);
                 let subtitles = subtitle_list || is_subtitle_word(text(i + 1));
                 add(if subtitles { What::Subtitles } else { What::Speech }, code);
                 speech_named |= !subtitles;

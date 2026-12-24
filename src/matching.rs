@@ -17,6 +17,18 @@ use crate::model::{Kind, NameFacts, Release, Target, Title};
 
 /// True only when the upload is, or contains, exactly the asked target.
 pub fn matches(target: &Target, title: &Title, release: &Release, facts: &NameFacts) -> bool {
+    let danish = facts.audio.iter().chain(&facts.subtitles).any(|language| language == "da");
+    is_target(target, title, release, facts, danish)
+}
+
+/// OldBoys gives no ids and is all Danish and Nordic, so there a series may
+/// also be known by its exact name and NORDiC.
+pub fn matches_oldboys(target: &Target, title: &Title, release: &Release, facts: &NameFacts) -> bool {
+    is_target(target, title, release, facts, true)
+}
+
+/// `danish`: the exact name is enough to know a series by.
+fn is_target(target: &Target, title: &Title, release: &Release, facts: &NameFacts, danish: bool) -> bool {
     let id = same_id(target, title, release);
     if id == Some(false) {
         return false;
@@ -31,9 +43,19 @@ pub fn matches(target: &Target, title: &Title, release: &Release, facts: &NameFa
     if let Some(answer) = sports::matches(target, title, &names, &words, facts) {
         return answer;
     }
+    // "Runner" and "The Runner" are two films of 2026; with more words nobody
+    // makes that difference.
+    let the = title::article(&release.name).0;
+    let names: Vec<&str> =
+        names.into_iter().filter(|name| id.is_some() || !matches!(title::article(name), (has, true) if has != the)).collect();
     match target.kind {
         Kind::Movie => film(title, &names, &release.name, &words, facts, id.is_some()),
-        Kind::Series => episode(target, title, &names, &words, release, facts, id.is_some()),
+        Kind::Series => {
+            let matched = title::longest_prefix(&words, &names, 0);
+            matched > 0
+                && (id.is_some() || names_series(title, &names, &words, matched, danish))
+                && episode(target, title, &words, release, facts)
+        }
     }
 }
 
@@ -167,10 +189,8 @@ fn box_set(raw: &str, rest: &[String]) -> bool {
     false
 }
 
-fn episode(target: &Target, title: &Title, names: &[&str], words: &[String], release: &Release, facts: &NameFacts, same_id: bool) -> bool {
-    let matched = title::longest_prefix(words, names, 0);
-    let danish = facts.audio.iter().chain(&facts.subtitles).any(|language| language == "da");
-    if matched == 0 || facts.extras || !(same_id || names_series(title, &words[matched..], danish)) {
+fn episode(target: &Target, title: &Title, words: &[String], release: &Release, facts: &NameFacts) -> bool {
+    if facts.extras {
         return false;
     }
     if let Some(answer) = by_calendar(target, title, words, facts) {
@@ -196,16 +216,32 @@ fn episode(target: &Target, title: &Title, names: &[&str], words: &[String], rel
 }
 
 /// Without an id a series is known by its first year, or by its exact name
-/// with a Danish tag. A word before the season is a spin-off or a namesake.
-fn names_series(title: &Title, rest: &[String], danish: bool) -> bool {
+/// with a Danish tag; a Danish series also by `DK`. Any other word before the
+/// season is a spin-off or a namesake.
+fn names_series(title: &Title, names: &[&str], words: &[String], matched: usize, danish: bool) -> bool {
     static SCOPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:s\d{1,4}(?:e\d{1,4})*|\d{1,2}x\d{2,3}|season|saeson)$").unwrap());
+    let rest = &words[matched..];
     let dates = title::dates(rest);
     let Some(scope) = (0..rest.len()).find(|i| SCOPE.is_match(&rest[*i]) || dates.iter().any(|(at, _)| at == i)) else {
         return false;
     };
     let year = title.year.to_string();
-    let known = |w: &String| title.year > 0 && *w == year || listed(" complete us uk au nz ca dk ", w);
-    scope == 0 && danish || title.year > 0 && rest.contains(&year) && rest[..scope].iter().all(known)
+    let known = |w: &String| title.year > 0 && *w == year || listed(" complete us uk au nz ca dk bbc aka ", w);
+    let from_denmark = title.original_language.as_deref() == Some("da") && scope == 1 && listed(" dk danmark denmark ", &rest[0]);
+    // `Warrior.AKA.Kriger.2018.S01` carries two of its names.
+    let only_known = || {
+        let mut between = &rest[..scope];
+        while let Some(word) = between.first() {
+            let skip = if known(word) { 1 } else { title::longest_prefix(between, names, 0) };
+            if skip == 0 {
+                return false;
+            }
+            between = &between[skip..];
+        }
+        true
+    };
+    // The year may be in the name we know it by: "Borgen (2010)".
+    scope == 0 && danish || from_denmark || title.year > 0 && words.contains(&year) && only_known()
 }
 
 /// Danish programmes are also uploaded by date (`2026.06.10`) or by year and
