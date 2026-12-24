@@ -54,6 +54,9 @@ fn reads_a_whole_answer() {
         tvdb: Some(42),
         season: Some(1),
         episode: Some(9),
+        audio_format: Some("EAC3".into()),
+        audio_channels: Some(6),
+        ..Default::default()
     };
     assert_eq!(releases, [want]);
     assert_eq!(searches.map(|s| (s.used, s.max)), Some((Some(120), 1000)));
@@ -76,6 +79,33 @@ fn languages_are_read_where_the_indexer_means_them() {
     ] {
         let release = with(attributes);
         assert_eq!((release.audio.join(" "), release.subtitles.join(" ")), (audio.into(), subtitles.into()), "{attributes}");
+    }
+}
+
+#[test]
+fn picture_and_sound_as_indexers_write_them() {
+    use Resolution::*;
+    for (attributes, resolution, format, channels) in [
+        (r#"<n:attr name="resolution" value="1920x804 2.39:1"/><n:attr name="audio" value="MLP FBA 8"/>"#, P1080, "TrueHD", 8),
+        (r#"<n:attr name="resolution" value="1280x720 1.78:1"/><n:attr name="audio" value="AAC 2"/>"#, P720, "AAC", 2),
+        (r#"<n:attr name="resolution" value="3840x1600"/><n:attr name="audiochannels" value="5.1"/>"#, P2160, "", 6),
+        (r#"<n:attr name="resolution" value="1440x1080"/><n:attr name="audiocodec" value="DTS-HD MA"/>"#, P1080, "DTS-HD MA", 0),
+        (r#"<n:attr name="resolution" value="720x576 1.33:1"/><n:attr name="channels" value="6 channels"/>"#, Sd, "", 6),
+        (r#"<n:attr name="resolution" value="720p"/><n:attr name="audio" value="Filipino, English"/>"#, P720, "", 0),
+        (
+            r#"<n:attr name="resolution" value="x"/><n:attr name="audio" value="27"/><n:attr name="channels" value="255.9"/>"#,
+            Unknown,
+            "",
+            0,
+        ),
+        (r#"<n:attr name="resolution" value="2560x1440"/><n:attr name="audio" value="guo 2026"/>"#, Unknown, "", 0),
+    ] {
+        let r = with(attributes);
+        assert_eq!(
+            (r.resolution, r.audio_format.as_deref().unwrap_or(""), r.audio_channels.unwrap_or(0)),
+            (resolution, format, channels),
+            "{attributes}"
+        );
     }
 }
 

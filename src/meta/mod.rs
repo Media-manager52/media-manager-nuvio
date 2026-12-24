@@ -73,6 +73,10 @@ async fn gather(app: &App, target: &Target, item: Option<Item>) -> Result<Title>
         bail!("no name and year found for {}", target.id);
     }
     title.imdb = imdb.or(title.imdb);
+    if facts::maybe_sport(&title.name) {
+        // "WWF Raw" and the like are other shows and years; the date decides.
+        title.other_names.clear();
+    }
     Ok(title)
 }
 
@@ -143,8 +147,8 @@ async fn from_tmdb(app: &App, target: &Target, hint: Option<u32>) -> Result<Titl
 async fn by_id(app: &App, target: &Target, id: u32) -> Result<Title> {
     const DAY: i64 = 86400;
     let (kind, section, more) = match target.kind {
-        Kind::Movie => (Kind::Movie, "movie", "external_ids,release_dates,translations"),
-        Kind::Series => (Kind::Series, "tv", "external_ids,translations"),
+        Kind::Movie => (Kind::Movie, "movie", "external_ids,release_dates,translations,alternative_titles"),
+        Kind::Series => (Kind::Series, "tv", "external_ids,translations,alternative_titles"),
     };
     let path = format!("/{section}/{id}");
     let details = async { soon(tmdb::get(app, &path, &[("append_to_response", more)], DAY)).await };

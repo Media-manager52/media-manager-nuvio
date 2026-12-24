@@ -146,6 +146,9 @@ async fn personal_addresses_are_never_logged() {
     // off for everybody.
     let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let _kept = tracing::subscriber::set_default(subscriber);
+    // With only one, a line that another test reaches first is switched off for
+    // everybody: `tracing` then asks that test's thread, which has none.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let home = home_with(ResponseTemplate::new(500)).await;
     let adult = people::all(&home.app).unwrap().into_iter().find(|p| p.name == "Far").unwrap().token;
     for path in [

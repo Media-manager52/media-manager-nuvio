@@ -7,7 +7,12 @@ use quick_xml::{
 };
 
 use super::{fetch::holds, query::Modes, upload_id};
-use crate::{config::Indexer, db::now, indexers::budget::Stated, model::Release};
+use crate::{
+    config::Indexer,
+    db::now,
+    indexers::budget::Stated,
+    model::{Release, Resolution},
+};
 
 pub enum Feed {
     Releases { releases: Vec<Release>, searches: Option<Stated>, grabs: Option<Stated> },
@@ -164,6 +169,13 @@ impl Item {
             "language" | "audiolanguage" | "audiolanguages" | "audio_languages" => add(&mut facts.audio, languages(value)),
             // Speech at some indexers, the codec ("E-AC-3 6") at others.
             "audio" if only_languages(value) => add(&mut facts.audio, languages(value)),
+            "audio" | "audiocodec" | "audio_codec" => {
+                let (format, channels) = sound(value);
+                facts.audio_format = facts.audio_format.take().or(format.map(Into::into));
+                facts.audio_channels = facts.audio_channels.or(channels);
+            }
+            "audiochannels" | "audio_channels" | "channels" => facts.audio_channels = facts.audio_channels.or(channels(value)),
+            "resolution" if facts.resolution == Resolution::Unknown => facts.resolution = resolution(value),
             "subs" | "subtitle" | "subtitles" | "subtitlelanguage" | "subtitlelanguages" | "subtitle_language" => {
                 add(&mut facts.subtitles, languages(value));
             }
@@ -208,6 +220,58 @@ fn add(known: &mut Vec<String>, found: Vec<String>) {
         if !known.contains(&language) {
             known.push(language);
         }
+    }
+}
+
+/// `E-AC-3 6` is the format and the number of channels.
+fn sound(value: &str) -> (Option<&'static str>, Option<u8>) {
+    let (format, count) = match value.trim().rsplit_once(' ') {
+        Some((format, count)) if channels(count).is_some() => (format, channels(count)),
+        _ => (value, None),
+    };
+    let format = match format.to_lowercase().replace(['-', '.', ' ', '_', ':'], "").as_str() {
+        "truehd" | "mlpfba" => "TrueHD",
+        "dtsx" => "DTS:X",
+        "dtshdma" | "dtshdmasteraudio" => "DTS-HD MA",
+        "dtshd" => "DTS-HD",
+        "dts" => "DTS",
+        "eac3" | "ddp" | "dd+" => "EAC3",
+        "ac3" => "AC3",
+        "flac" => "FLAC",
+        "pcm" | "lpcm" => "PCM",
+        "aac" | "aaclc" | "heaac" => "AAC",
+        "opus" => "Opus",
+        "mp3" => "MP3",
+        _ => return (None, count),
+    };
+    (Some(format), count)
+}
+
+/// `6`, `6 channels` or `5.1`.
+fn channels(value: &str) -> Option<u8> {
+    let number = value.trim().trim_end_matches("channels").trim_end();
+    let count = number.split('.').map(|part| part.parse::<u8>().ok()).try_fold(0u8, |sum, part| sum.checked_add(part?))?;
+    (1..=16).contains(&count).then_some(count)
+}
+
+/// `1080p` or `1920x804 2.39:1`. A wide film is cut in height, an old one in width.
+fn resolution(value: &str) -> Resolution {
+    let value = value.trim().to_lowercase();
+    let size = value.split(' ').next().and_then(|size| size.split_once(['x', '×']));
+    let size = size.and_then(|(width, height)| Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?)));
+    match (value.as_str(), size) {
+        ("2160p" | "2160" | "4k" | "uhd", _) => Resolution::P2160,
+        ("1080p" | "1080", _) => Resolution::P1080,
+        ("720p" | "720", _) => Resolution::P720,
+        ("576p" | "576" | "480p" | "480", _) => Resolution::Sd,
+        (_, Some((3200.., _) | (_, 2000..))) => Resolution::P2160,
+        // 1440p: neither of the two beside it.
+        (_, Some((2200.., _) | (_, 1300..))) => Resolution::Unknown,
+        (_, Some((1700.., _) | (_, 1000..))) => Resolution::P1080,
+        (_, Some((1100.., _) | (_, 700..))) => Resolution::P720,
+        // Smaller ones stay unknown, as when nobody told: a tiny copy is no better.
+        (_, Some((640.., 480 | 576))) => Resolution::Sd,
+        _ => Resolution::Unknown,
     }
 }
 

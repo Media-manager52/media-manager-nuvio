@@ -2,6 +2,8 @@
 //! part, so the facts are written by hand.
 use super::*;
 
+mod other_names;
+
 fn film_title(name: &str, year: u16) -> Title {
     Title { name: name.into(), year, ..Default::default() }
 }

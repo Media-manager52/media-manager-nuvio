@@ -417,18 +417,25 @@ fn sound(c: &Candidate) -> (String, u8) {
         true => ("Dolby Atmos", if rank == 7 { 8 } else { rank.max(6) }),
         false => (codec, rank),
     };
-    let channels = match measured.and_then(|m| m.audio_channels) {
+    let layout = |channels: Option<u8>| match channels {
         Some(1) => "1.0",
         Some(2) => "2.0",
         Some(6) => "5.1",
         Some(8) => "7.1",
-        Some(_) => "",
+        _ => "",
+    };
+    let channels = match measured.and_then(|m| m.audio_channels) {
+        Some(read) => layout(Some(read)),
         None if name.contains("7.1.4") => "7.1.4",
         None => {
             let layouts: Vec<&str> = CHANNELS.captures_iter(&name).filter_map(|m| m.get(1)).map(|m| m.as_str()).collect();
+            // The indexer may count another track than the one the name is about.
+            let told = plain(c.release.audio_format.as_deref());
+            let same_track = told.is_empty() || named == "atmos" || told.get(..3) == named.get(..3);
             match () {
                 _ if layouts.contains(&"7") => "7.1",
                 _ if layouts.contains(&"5") => "5.1",
+                _ if same_track => layout(c.release.audio_channels),
                 _ => "",
             }
         }

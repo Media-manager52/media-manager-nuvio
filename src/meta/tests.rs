@@ -79,7 +79,9 @@ async fn the_whole_page_adds_the_danish_name_and_the_episode() {
     answers(&server, "/find/tt1", json!({"tv_results": [{"id": 7, "name": "Moana", "first_air_date": "2016-11-23"}]})).await;
     let page = json!({"id": 7, "name": "Moana", "original_name": "Moana", "original_language": "en", "first_air_date": "2016-11-23",
         "episode_run_time": [30], "poster_path": "/m.jpg", "external_ids": {"imdb_id": "tt1", "tvdb_id": 99},
-        "translations": {"translations": [{"iso_639_1": "sv", "data": {"name": "Vajana"}}, {"iso_639_1": "da", "data": {"name": "Vaiana"}}]}});
+        "translations": {"translations": [{"iso_639_1": "sv", "data": {"name": "Vajana"}}, {"iso_639_1": "da", "data": {"name": "Vaiana"}},
+            {"iso_639_1": "nl", "data": {"name": ""}}]},
+        "alternative_titles": {"results": [{"iso_3166_1": "US", "title": "Moana: The Series", "type": ""}, {"iso_3166_1": "FR", "title": "moana"}]}});
     answers(&server, "/tv/7", page).await;
     let season = json!({"episodes": [{"episode_number": 1, "name": "Afsnit 1", "air_date": "2016-11-23"},
         {"episode_number": 2, "name": "Den lange rejse", "air_date": "2016-11-30", "runtime": 41}]});
@@ -95,6 +97,7 @@ async fn the_whole_page_adds_the_danish_name_and_the_episode() {
         tvdb: Some(99),
         name: "Moana".into(),
         danish_name: Some("Vaiana".into()),
+        other_names: vec!["Moana: The Series".into(), "Vajana".into()],
         year: 2016,
         original_language: Some("en".into()),
         runtime_minutes: Some(41),
@@ -268,6 +271,23 @@ fn reads_names_and_years() {
     let got = facts::from_tmdb(Kind::Movie, &film);
     assert_eq!((got.name.as_str(), got.danish_name.as_deref()), ("Män som hatar kvinnor", Some("Mænd der hader kvinder")));
     assert_eq!(facts::from_tmdb(Kind::Movie, &json!({"title": "A", "original_language": "xx"})).original_language, None);
+}
+
+#[tokio::test]
+async fn an_answer_without_the_other_names_is_asked_for_again() {
+    let (server, app, _folder) = world().await;
+    let film = json!({"id": 9, "title": "Cop & ½", "original_language": "en", "release_date": "1993-04-02",
+        "alternative_titles": {"titles": [{"iso_3166_1": "US", "title": "Cop and a Half"}]}});
+    answers(&server, "/movie/9", film).await;
+    // As versions before the other names asked.
+    tmdb::get(&app, "/movie/9", &[("append_to_response", "external_ids,release_dates,translations")], 60).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(gather(&app, &target("movie", "tmdb:9"), None).await.unwrap().other_names, ["Cop and a Half"]);
+        assert_eq!(asked(&server, "/movie/9").await, 2);
+    }
+    let many: Vec<Value> = (0..300).map(|n| json!({"title": format!("Name {n}")})).collect();
+    let film = json!({"title": "A", "alternative_titles": {"titles": many}});
+    assert_eq!(facts::from_tmdb(Kind::Movie, &film).other_names.len(), 100);
 }
 
 #[tokio::test]

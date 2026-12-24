@@ -110,10 +110,22 @@ fn one(copies: Vec<Upload>, resting: &impl Fn(&str) -> bool) -> Option<Candidate
         sources: copies.iter().map(|u| u.release.indexer.as_str()).collect::<HashSet<_>>().len() as u32,
         ..Default::default()
     };
-    for copy in &copies {
-        add(&mut candidate.release.audio, &copy.release.audio);
-        add(&mut candidate.release.subtitles, &copy.release.subtitles);
+    let release = &mut candidate.release;
+    for Upload { release: copy, .. } in &copies {
+        add(&mut release.audio, &copy.audio);
+        add(&mut release.subtitles, &copy.subtitles);
+        if release.resolution == Resolution::Unknown {
+            release.resolution = copy.resolution;
+        }
+        release.audio_format = release.audio_format.take().or_else(|| copy.audio_format.clone());
+        release.audio_channels = release.audio_channels.or(copy.audio_channels);
     }
+    // When they disagree the name counts: indexers mix up uploads.
+    let facts = &mut candidate.facts;
+    if facts.resolution == Resolution::Unknown {
+        facts.resolution = release.resolution;
+    }
+    facts.audio_format = facts.audio_format.take().or_else(|| release.audio_format.clone());
     Some(candidate)
 }
 
@@ -140,17 +152,29 @@ fn word(pattern: &str) -> Regex {
 
 /// An untouched Blu-ray or DVD: a folder of streams or an ISO, never one file
 /// that plays. Encodes and remuxes made from a disc are not.
-pub fn full_disc(name: &str) -> bool {
+pub fn full_disc(release: &Release) -> bool {
+    let name = release.name.as_str();
     static CERTAIN: LazyLock<Regex> =
         LazyLock::new(|| word(r"bdmv|video_ts|bd25|bd50|bd66|bd100|dvd5|dvd9|iso|complete[ ._-]+(?:uhd[ ._-]+)?blu-?ray"));
-    static ENCODED: LazyLock<Regex> = LazyLock::new(|| word(r"x26[45]|h[ .]?26[45]|remux[a-z0-9]*|[a-z]*rip|encode|av1|mkv|mp4|xvid|divx"));
+    static ENCODED: LazyLock<Regex> =
+        LazyLock::new(|| word(r"x26[45]|h[ .]?26[45]|remux[a-z0-9]*|(?:[a-z]*[a-su-z])?rip|encode|av1|mkv|mp4|xvid|divx"));
     // Discs are written "Blu-ray", encodes "BluRay".
-    static LIKELY: LazyLock<Regex> = LazyLock::new(|| word(r"untouched|dvdr|dvd-r|blu-ray"));
+    static LIKELY: LazyLock<Regex> = LazyLock::new(|| word(r"untouched|blu-ray"));
+    static DVD: LazyLock<Regex> = LazyLock::new(|| word("dvdr|dvd-r"));
     static BLURAY: LazyLock<Regex> = LazyLock::new(|| word("blu-?ray"));
     // HEVC alone is common in encodes; on a UHD disc it is the disc's own.
     static DISC_VIDEO: LazyLock<Regex> = LazyLock::new(|| word(r"avc|mpeg-?2|mvc|uhd[^a-z0-9](?:.*[^a-z0-9])?hevc"));
-    CERTAIN.is_match(name)
-        || !ENCODED.is_match(&name.replace('_', ".")) && (LIKELY.is_match(name) || BLURAY.is_match(name) && DISC_VIDEO.is_match(name))
+    // A Blu-ray holds several episodes and fills at least 17 GB, so one episode
+    // in less is a file: `Better.Call.Saul.S02E09.BluRay.1080p.DTS.AVC-PiR8`.
+    static EPISODE: LazyLock<Regex> = LazyLock::new(|| word(r"s\d{1,2}[ ._-]?e\d{1,3}"));
+    if CERTAIN.is_match(name) {
+        return true;
+    }
+    if ENCODED.is_match(&name.replace('_', ".")) {
+        return false;
+    }
+    let one_file = || (1..15_000_000_000).contains(&release.size) && EPISODE.is_match(name);
+    DVD.is_match(name) || (LIKELY.is_match(name) || BLURAY.is_match(name) && DISC_VIDEO.is_match(name)) && !one_file()
 }
 
 /// Wrestling, UFC or boxing, which OldBoys must never be asked for.

@@ -280,6 +280,21 @@ fn copies_become_one_choice_from_the_best_source() {
 }
 
 #[test]
+fn an_indexer_fills_in_what_the_name_does_not_say() {
+    let told = |u: &mut Upload| {
+        (u.release.resolution, u.release.audio_format, u.release.audio_channels) = (Resolution::P1080, Some("AC3".into()), Some(6));
+    };
+    let one = |uploads| {
+        let c = merge(uploads, |_| false).remove(0);
+        (c.facts.resolution, c.facts.audio_format.unwrap_or_default(), c.release.audio_channels)
+    };
+    let silent = || upload("a", "film", |u| u.release.size = 1);
+    assert_eq!(one(vec![silent(), upload("b", "film", told)]), (Resolution::P1080, "AC3".into(), Some(6)));
+    let named = upload("a", "film", |u| (u.facts.resolution, u.facts.audio_format) = (Resolution::P720, Some("DTS".into())));
+    assert_eq!(one(vec![named, upload("b", "film", told)]), (Resolution::P720, "DTS".into(), Some(6)));
+}
+
+#[test]
 fn a_very_long_list_keeps_danish_and_sharp() {
     let mut many: Vec<Upload> = (0..MOST + 50).map(|n| upload("a", &format!("{n:04}"), |_| {})).collect();
     many.push(upload("a", "x-sharp", |u| u.facts.resolution = Resolution::P2160));
@@ -338,9 +353,24 @@ fn full_discs() {
         1080p.BluRay.HDR10.HEVC.10bit.DTS-HD.MA-GRP|German.DL.1080p.BluRay.VC1-GRP|1080p.Bluray.Half-SBS.DTSHD-MA.5.1-GRP|\
         DANiSH.720p.DVDr.H.264.DD2.0-GRP|DVDRip.XviD-GRP|1080p.BDRip.x264-GRP|1080p.WEB-DL.AVC.DDP5.1-GRP|\
         2160p.UHD.BluRay.x265.HDR-GRP|Isolation.2005.1080p.BluRay.x264-GRP|1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP";
+    // One episode is a file, unless it is as big as a disc or the size is unknown.
+    let episode = |name: &str, size| full_disc(&Release { size, ..release("one", "1", name) });
+    for (name, size, want) in [
+        ("Better.Call.Saul.S02E09.Nailed.BluRay.1080pDts-HDMa5.1.AVC-PiR8", 6_300_000_000, false),
+        ("The.Sopranos.S04E04.1080p.Blu-ray.10Bit.Dts-HDMa5.1.HEVC-d3g", 7_500_000_000, false),
+        ("Reacher.S01E08.Pie.2160p.UHD.BluRay.HDR10.10bit.Dts-HDMa5.1.HEVC-d3g", 11_200_000_000, false),
+        ("Better.Call.Saul.S02E09.Nailed.BluRay.1080pDts-HDMa5.1.AVC-PiR8", 0, true),
+        ("Better.Call.Saul.S02E09.Nailed.BluRay.1080pDts-HDMa5.1.AVC-PiR8", 23_000_000_000, true),
+        ("Better.Call.Saul.S02.D1.1080p.BluRay.AVC.DTS-HD.MA.5.1-GRP", 6_300_000_000, true),
+        ("American.Horror.Story.S02E04.GERMAN.WS.DL.DVDR", 500_000_000, true),
+        ("Show.S01E01.COMPLETE.BLURAY-GRP", 6_300_000_000, true),
+        ("College.Road.Trip.2008.1080p.BluRay.AVC.DTS-HD.MA.5.1-GRP", 6_300_000_000, true),
+    ] {
+        assert_eq!(episode(name, size), want, "{name} {size}");
+    }
     for (list, want) in [(discs, true), (files, false)] {
         for name in list.split('|') {
-            assert_eq!(full_disc(&format!("Some.Movie.2001.{name}")), want, "{name}");
+            assert_eq!(full_disc(&release("one", "1", &format!("Some.Movie.2001.{name}"))), want, "{name}");
         }
     }
 }

@@ -338,10 +338,5 @@ where
 
 fn read_all(releases: &[Release], read: &impl Fn(&Release) -> Option<Upload>) -> Vec<Upload> {
     let mut seen = HashSet::new();
-    releases
-        .iter()
-        .filter(|r| !r.password && !merge::full_disc(&r.name) && seen.insert(r.guid.as_str()))
-        .filter_map(read)
-        .take(MOST)
-        .collect()
+    releases.iter().filter(|r| !r.password && !merge::full_disc(r) && seen.insert(r.guid.as_str())).filter_map(read).take(MOST).collect()
 }
