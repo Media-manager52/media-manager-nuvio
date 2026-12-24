@@ -17,6 +17,27 @@ fn due(time: &str, last: i64, now: chrono::DateTime<Utc>) -> bool {
     at.is_some_and(|at| at <= here && last < at.timestamp())
 }
 
+/// When the job should run now: notes that it starts. An error means that this
+/// could not be read or saved; then it would run again every half minute.
+fn start(app: &App, key: &str, time: &str, now: chrono::DateTime<Utc>) -> anyhow::Result<Option<i64>> {
+    let saved = app.db.setting::<serde_json::Value>(key)?.unwrap_or_default();
+    // The owner pressed "Kør nu"; starting the job clears the mark.
+    let asked = saved["asked"] == true;
+    let started_at = now.timestamp();
+    match saved["started_at"].as_i64() {
+        Some(last) if !asked && !due(time, last, now) => return Ok(None),
+        // A new install waits for its first night instead of starting at once.
+        None if !asked => {
+            app.db.set_setting(key, &serde_json::json!({ "started_at": started_at }))?;
+            return Ok(None);
+        }
+        _ => {}
+    }
+    // Saved first, so a job that ends the program is not repeated at once.
+    app.db.set_setting(key, &serde_json::json!({ "started_at": started_at, "running": true }))?;
+    Ok(Some(started_at))
+}
+
 async fn run(app: &App, name: &str) -> anyhow::Result<serde_json::Value> {
     Ok(match name {
         "backup" => serde_json::json!(backup::run(app).await?.file_name().map(|n| n.to_string_lossy().into_owned())),
@@ -30,22 +51,14 @@ pub async fn forever(app: App) {
         let config = &app.config;
         for (name, time) in [("backup", &config.backup_time), ("catalog", &config.catalog_time), ("measure", &config.measure_time)] {
             let key = format!("job:{name}");
-            let saved = app.db.setting::<serde_json::Value>(&key).ok().flatten().unwrap_or_default();
-            // The owner pressed "Kør nu"; starting the job clears the mark.
-            let asked = saved["asked"] == true;
-            let last = saved["started_at"].as_i64();
-            // A new install waits for its first night instead of starting at once.
-            let last = last.unwrap_or_else(|| {
-                let now = crate::db::now();
-                let _ = app.db.set_setting(&key, &serde_json::json!({ "started_at": now }));
-                now
-            });
-            if !asked && !due(time, last, Utc::now()) {
-                continue;
-            }
-            let started_at = crate::db::now();
-            // Saved first, so a job that ends the program is not repeated at once.
-            let _ = app.db.set_setting(&key, &serde_json::json!({ "started_at": started_at, "running": true }));
+            let started_at = match start(&app, &key, time, Utc::now()) {
+                Ok(Some(at)) => at,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::error!(job = name, "the job waits, its start could not be saved: {error:#}");
+                    continue;
+                }
+            };
             let (worker, job) = (app.clone(), name.to_string());
             let outcome = match tokio::spawn(async move { run(&worker, &job).await }).await {
                 Ok(Ok(report)) => serde_json::json!({ "ok": true, "report": report }),
@@ -56,7 +69,9 @@ pub async fn forever(app: App) {
             let mut saved = outcome;
             saved["started_at"] = started_at.into();
             saved["finished_at"] = crate::db::now().into();
-            let _ = app.db.set_setting(&key, &saved);
+            if let Err(error) = app.db.set_setting(&key, &saved) {
+                tracing::error!(job = name, "the result could not be saved: {error:#}");
+            }
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     }
@@ -76,5 +91,21 @@ mod tests {
         assert!(!due("", last, at("2026-12-23T09:00:00Z")));
         // 02:30 does not exist on 28 March 2027.
         assert!(due("02:30", at("2027-03-27T03:00:00Z").timestamp(), at("2027-03-28T01:31:00Z")));
+    }
+
+    #[test]
+    fn a_full_disk_does_not_repeat_a_job_all_night() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        let at = |s: &str| s.parse::<chrono::DateTime<Utc>>().unwrap();
+        let writable = |on: bool| app.db.with(|c| c.execute_batch(&format!("PRAGMA query_only={}", !on))).unwrap();
+        let start = |now: &str| matches!(start(&app, "job:x", "03:45", at(now)), Ok(Some(_)));
+        assert!(!start("2026-12-22T09:00:00Z"), "a new install waits");
+        writable(false);
+        assert!(!start("2026-12-23T03:00:00Z"));
+        writable(true);
+        assert!(start("2026-12-23T03:01:00Z") && !start("2026-12-23T03:02:00Z"));
+        app.db.set_setting("job:x", &serde_json::json!({ "started_at": at("2026-12-23T03:01:00Z").timestamp(), "asked": true })).unwrap();
+        assert!(start("2026-12-23T03:03:00Z") && !start("2026-12-23T03:04:00Z"));
     }
 }
