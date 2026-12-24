@@ -224,7 +224,9 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
 }
 
 /// Ranked choices without cards, for the preparations: `ready` and `measured`
-/// are filled in and avoided uploads left out. They are not saved. An error means the search failed and nothing is ready either.
+/// are filled in and avoided uploads left out. They are not saved. In the
+/// background the last whole search answer will do: a person sees the same one.
+/// An error means the search failed and nothing is ready either.
 pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: bool) -> Result<Vec<Choice>> {
     if !people::may_open(app, viewer.person.profile, target) {
         return Ok(Vec::new());
@@ -239,6 +241,11 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
             _ => Err(anyhow::anyhow!("the search failed")),
         },
         None => timeout(BACKGROUND_LIMIT, async {
+            let (worker, wanted) = (app.clone(), target.clone());
+            let saved = tokio::task::spawn_blocking(move || search::saved(&worker, &wanted)).await?;
+            if let Some(search::Saved { title, candidates, .. }) = saved.filter(|s| s.whole) {
+                return Ok((title, Arc::new(search::Found { candidates, loading: false, complete: true })));
+            }
             let title = meta::title(app, target).await?;
             let found = search::find(app, target, &title, true).await?;
             Ok((title, Arc::new(found)))

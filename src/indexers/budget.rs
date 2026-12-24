@@ -26,6 +26,11 @@ const DAY: i64 = 24 * HOUR;
 const PERSON_WAIT: Duration = Duration::from_secs(25);
 const BACKGROUND_WAIT: Duration = Duration::from_secs(300);
 const LONGEST_BACK_OFF: i64 = 1800;
+/// Kept free of a day's searches. A household needs no more than this, however
+/// much the indexer allows.
+const SEARCHES_FOR_PEOPLE: u32 = 1000;
+/// Kept free by searching ahead, on top of that.
+const SEARCHES_FOR_THE_NIGHT: u32 = 500;
 
 #[derive(Default)]
 pub struct State {
@@ -227,11 +232,11 @@ fn used_up(use_: Use, own_limit: u32, used: u32, since: u32, stated: Option<Stat
         limit = match (use_, limit) {
             (Use::Search, 0) => 600,
             (Use::Grab, 0) => 75,
-            (Use::Search, n) => (u64::from(n) * 3 / 5).max(1) as u32,
+            (Use::Search, n) => n - (n / 5 * 2).min(SEARCHES_FOR_PEOPLE),
             (Use::Grab, n) => (u64::from(n) * 3 / 4).max(1) as u32,
         };
         if for_ == For::Ahead {
-            limit = (limit * 2 / 3).max(1);
+            limit = (limit - (limit / 3).min(SEARCHES_FOR_THE_NIGHT)).max(1);
         }
     }
     limit > 0 && used >= limit

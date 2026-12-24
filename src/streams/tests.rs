@@ -571,6 +571,8 @@ async fn the_last_answer_is_shown_while_the_search_runs() {
     search::tests::save(&app, &movie(), &title, &["Film.1999.1080p.WEB-DL-A", "Film.1999.2160p.WEB-DL-B", "Film.1999.1080p-Dead"]);
     avoid(&app, "A|Film.1999.1080p-Dead", "tt0133093", "Film.1999.1080p-Dead", now() + 60);
     let started = Instant::now();
+    let prepare_from = ranked(&app, &viewer(Profile::Main, None), &movie(), true).await.unwrap();
+    assert_eq!(prepare_from.len(), 2, "the night asks nobody again");
     let cards = list(&app, &viewer(Profile::Main, None), &movie()).await;
     assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
     assert_eq!(cards.len(), 2, "{cards:?}");
