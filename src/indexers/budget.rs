@@ -330,6 +330,9 @@ pub struct Usage {
     pub cooling_down_until: Option<i64>,
     /// Nothing can be fetched from it now, also for a person.
     pub no_grabs: bool,
+    /// What is left today is for people, not for the night's work.
+    pub searches_kept: bool,
+    pub grabs_kept: bool,
 }
 
 pub fn usage(app: &App) -> Vec<Usage> {
@@ -346,12 +349,16 @@ pub fn usage(app: &App) -> Vec<Usage> {
             let saved = saved(app, indexer);
             let until = saved.until.max(saved.searches_until).max(saved.grabs_until);
             let (grabs, since) = count(indexer, Use::Grab, saved.grabs);
+            let (searches, searches_since) = count(indexer, Use::Search, saved.searches);
+            let no_grabs = |background| used_up(Use::Grab, indexer.grabs_per_day, grabs, since, saved.grabs, background, now);
             Usage {
                 indexer: indexer.name.clone(),
-                searches_today: count(indexer, Use::Search, None).0,
+                searches_today: searches,
                 grabs_today: grabs,
                 cooling_down_until: (until > now).then_some(until),
-                no_grabs: saved.grabs_until > now || used_up(Use::Grab, indexer.grabs_per_day, grabs, since, saved.grabs, false, now),
+                no_grabs: saved.grabs_until > now || no_grabs(false),
+                searches_kept: used_up(Use::Search, indexer.searches_per_day, searches, searches_since, saved.searches, true, now),
+                grabs_kept: no_grabs(true),
             }
         })
         .collect()

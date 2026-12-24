@@ -22,8 +22,8 @@ use crate::{
 const TOGETHER: usize = 4;
 const LONGEST: Duration = Duration::from_secs(300);
 
-/// How many titles got a new answer. Stops at `end`, and when a quarter of an
-/// indexer's searches for the day is left: those are for people.
+/// How many titles got a new answer. Stops at `end`, and when an
+/// indexer only has the searches left that are for people.
 pub async fn searches(app: &App, end: i64) -> u32 {
     let may_go_on = || now() < end && plan::searches_used(&app.config.indexers, &budget::usage(app)).is_none();
     let answers = stream::iter(titles(app).await)

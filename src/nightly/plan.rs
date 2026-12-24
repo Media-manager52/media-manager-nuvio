@@ -120,11 +120,6 @@ pub fn end_time(start: DateTime<Utc>) -> i64 {
         .timestamp()
 }
 
-/// A quarter of each daily limit is for people. 0: no limit known.
-fn share_used(used: u32, limit: u32) -> bool {
-    limit > 0 && u64::from(limit.saturating_sub(used)) * 4 <= u64::from(limit)
-}
-
 fn in_use<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> impl Iterator<Item = (&'a Indexer, &'a Usage)> {
     indexers.iter().filter(|i| !i.disabled).filter_map(|i| usage.iter().find(|u| u.indexer == i.name).map(|u| (i, u)))
 }
@@ -136,19 +131,19 @@ pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
         return Some(format!("Resten af dagens søgninger hos {name} er gemt til seerne"));
     }
     let active = indexers.iter().filter(|i| !i.disabled).count();
-    let empty = in_use(indexers, usage).filter(|(i, u)| share_used(u.grabs_today, i.grabs_per_day)).count();
+    let empty = in_use(indexers, usage).filter(|(_, u)| u.grabs_kept).count();
     (active > 0 && empty == active).then(|| "Resten af dagens hentninger er gemt til seerne".into())
 }
 
 /// An indexer with only the searches left that are for people.
 pub fn searches_used<'a>(indexers: &'a [Indexer], usage: &'a [Usage]) -> Option<&'a str> {
-    in_use(indexers, usage).find(|(i, u)| share_used(u.searches_today, i.searches_per_day)).map(|(i, _)| i.name.as_str())
+    in_use(indexers, usage).find(|(_, u)| u.searches_kept).map(|(i, _)| i.name.as_str())
 }
 
 /// Indexers nothing may be fetched from right now.
 pub fn held_back(indexers: &[Indexer], usage: &[Usage], now: i64) -> HashSet<String> {
     in_use(indexers, usage)
-        .filter(|(i, u)| share_used(u.grabs_today, i.grabs_per_day) || u.cooling_down_until.is_some_and(|at| at > now))
+        .filter(|(_, u)| u.grabs_kept || u.cooling_down_until.is_some_and(|at| at > now))
         .map(|(i, _)| i.name.clone())
         .collect()
 }
@@ -260,29 +255,16 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_of_each_limit_is_for_people() {
-        let indexer = |name: &str, searches, grabs| Indexer {
-            name: name.into(),
-            searches_per_day: searches,
-            grabs_per_day: grabs,
-            ..Default::default()
-        };
-        let used = |name: &str, searches, grabs| Usage {
-            indexer: name.into(),
-            searches_today: searches,
-            grabs_today: grabs,
-            ..Default::default()
-        };
-        let mut indexers = vec![indexer("A", 100, 20), indexer("B", 0, 10)];
-        assert_eq!(budget_used(&indexers, &[used("A", 74, 0), used("B", 9000, 0)]), None);
-        assert!(budget_used(&indexers, &[used("A", 75, 0)]).unwrap().contains("hos A"));
-        let usage = [used("A", 0, 15), used("B", 0, 7)];
-        assert_eq!(budget_used(&indexers, &usage), None);
-        assert_eq!(held_back(&indexers, &usage, 0), HashSet::from(["A".to_string()]));
-        assert!(budget_used(&indexers, &[used("A", 0, 15), used("B", 0, 8)]).is_some());
+    fn what_is_kept_for_people() {
+        let mut indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
+        let used = |name: &str, searches_kept, grabs_kept| Usage { indexer: name.into(), searches_kept, grabs_kept, ..Default::default() };
+        assert_eq!(budget_used(&indexers, &[used("A", false, false), used("B", false, true)]), None);
+        assert!(budget_used(&indexers, &[used("A", true, false)]).unwrap().contains("hos A"));
+        assert_eq!(held_back(&indexers, &[used("A", false, true), used("B", false, false)], 0), HashSet::from(["A".to_string()]));
+        assert!(budget_used(&indexers, &[used("A", false, true), used("B", false, true)]).is_some());
         indexers[0].disabled = true;
-        assert_eq!(budget_used(&indexers, &[used("A", 100, 20)]), None);
-        let pausing = Usage { cooling_down_until: Some(50), ..used("B", 0, 0) };
+        assert_eq!(budget_used(&indexers, &[used("A", true, true)]), None);
+        let pausing = Usage { cooling_down_until: Some(50), ..used("B", false, false) };
         assert_eq!(held_back(&indexers, std::slice::from_ref(&pausing), 49).len(), 1);
         assert!(held_back(&indexers, &[pausing], 50).is_empty());
         assert_eq!(budget_used(&[], &[]), None);
