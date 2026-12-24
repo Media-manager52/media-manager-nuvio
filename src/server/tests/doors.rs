@@ -142,6 +142,9 @@ async fn personal_addresses_are_never_logged() {
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(move || writer.clone()).finish();
+    // With only one, `tracing` lets a test on another thread switch a log line
+    // off for everybody.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let _kept = tracing::subscriber::set_default(subscriber);
     let home = home_with(ResponseTemplate::new(500)).await;
     let adult = people::all(&home.app).unwrap().into_iter().find(|p| p.name == "Far").unwrap().token;
