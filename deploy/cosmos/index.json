@@ -25,5 +25,31 @@
       ],
       "compose": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/cosmos-compose.json"
     }
+  ],
+  "all": [
+    {
+      "name": "Media Manager for Nuvio",
+      "description": "A personal Usenet addon for Nuvio with Danish audio and subtitles first. Includes AltMount.",
+      "longDescription": "<p>Use your own Usenet account, TMDB key and Newznab indexer or OldBoys account. The setup page and controls are in Danish. Give each viewer a personal Nuvio link.</p><p>Requires a Linux amd64 server with /dev/fuse, shared mount propagation, Cosmos and HTTPS subdomains. The included AltMount service needs FUSE and SYS_ADMIN. Keep your data volumes private, including backups containing credentials.</p>",
+      "repository": "https://github.com/Media-manager52/Media-manager",
+      "image": "ghcr.io/media-manager52/media-manager-nuvio:stable",
+      "tags": [
+        "media",
+        "nuvio",
+        "usenet",
+        "altmount",
+        "danish"
+      ],
+      "supported_architectures": [
+        "amd64"
+      ],
+      "id": "MediaManagerNuvio",
+      "url": "https://github.com/Media-manager52/Media-manager",
+      "icon": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/icon.png",
+      "screenshots": [
+        "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/screenshots/1.png"
+      ],
+      "compose": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/cosmos-compose.json"
+    }
   ]
 }
