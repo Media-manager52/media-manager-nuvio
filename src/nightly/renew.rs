@@ -26,11 +26,12 @@ use crate::{
 
 /// Titles at a time. Each indexer still gets one request at a time with its
 /// own pause, and people always go first.
-const TOGETHER: usize = 4;
+const TOGETHER: usize = 8;
 /// Then the order is made again: people have watched something meanwhile.
 const ROUND: usize = 60;
 const LONGEST: Duration = Duration::from_secs(300);
-const PAUSE: Duration = Duration::from_secs(10 * 60);
+/// Nothing to do, or an indexer that is pausing or has done enough today.
+const PAUSE: Duration = Duration::from_secs(2 * 60);
 /// A title that gave no answer is left alone this long.
 const TRY_AGAIN: i64 = 20 * 3600;
 
