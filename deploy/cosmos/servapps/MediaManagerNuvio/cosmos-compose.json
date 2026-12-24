@@ -12,7 +12,7 @@
       {
         "type": "success",
         "name": "setup",
-        "label": "Åbn Media Manager fra Cosmos som administrator. Udfyld forbindelserne, åbn Hjem under Personer, og kopiér adressen til Nuvio. Del ikke personlige links."
+        "label": "Åbn Media Manager fra Cosmos' forside, og følg “Kom i gang”: Usenet-server, TMDB og mindst én indexer. Åbn derefter Hjem under Personer, og kopiér adressen til Nuvio. Den er som en nøgle: del den ikke."
       }
     ]
   },
@@ -42,7 +42,6 @@
       "labels": {
         "cosmos-force-network-secured": "true",
         "cosmos-auto-update": "true",
-        "cosmos-persistent-env": "MM_COSMOS_TOKEN",
         "cosmos-stack": "{ServiceName}",
         "cosmos-stack-main": "{ServiceName}",
         "cosmos-icon": "https://raw.githubusercontent.com/Media-manager52/Media-manager/main/deploy/cosmos-nuvio/servapps/MediaManagerNuvio/icon.png"
