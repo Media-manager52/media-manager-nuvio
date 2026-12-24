@@ -50,28 +50,16 @@ pub async fn run(app: &App) -> Result<Report> {
     build(app, &Tmdb::live(app), &PROFILES, today).await
 }
 
-/// For the start of the program: builds the catalogs that are missing or whose
-/// settings changed, and tries again every hour while one is missing.
-pub async fn first_start(app: App) {
-    if let Err(error) = install_settings(&app) {
-        tracing::error!("catalog settings: {error:#}");
-    }
-    loop {
-        let missing = |p: &Profile| previous(&app, *p).is_none();
-        let wanted: Vec<Profile> = PROFILES.into_iter().filter(|p| missing(p) || settings_changed(&app, *p)).collect();
-        if wanted.is_empty() {
-            return;
-        }
-        let today = Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).date_naive();
-        match build(&app, &Tmdb::live(&app), &wanted, today).await {
-            Ok(report) => tracing::info!(rows = report.rows, titles = report.titles, "catalogs built"),
-            Err(error) => tracing::error!("catalogs: {error:#}"),
-        }
-        if !PROFILES.iter().any(missing) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_secs(3600)).await;
-    }
+/// At the start of the program: should the catalogs be built before tonight?
+pub fn wanted(app: &App) -> Result<bool> {
+    install_settings(app)?;
+    Ok(missing(app) || PROFILES.iter().any(|profile| settings_changed(app, *profile)))
+}
+
+/// A profile still has no titles at all, and there is a key to get some with.
+pub fn missing(app: &App) -> bool {
+    let empty = |profile: &Profile| super::data::current(app, *profile).catalogs.values().all(Vec::is_empty);
+    !app.config.keys.tmdb.is_empty() && PROFILES.iter().any(empty)
 }
 
 fn label(profile: Profile) -> &'static str {
@@ -172,9 +160,15 @@ async fn build(app: &App, tmdb: &Tmdb, profiles: &[Profile], today: NaiveDate) -
     // Shared: many titles are in both catalogs.
     let mut titles = Titles::new();
     let (mut report, mut failed) = (Report::default(), Vec::new());
+    // A new install gets its front page in minutes; all rows take much longer.
+    for profile in profiles.iter().filter(|p| previous(app, **p).is_none()) {
+        if let Err(error) = build_one(app, tmdb, *profile, true, today, &mut titles, &mut available).await {
+            tracing::warn!("catalog: the first rows for {}: {error:#}", label(*profile));
+        }
+    }
     for profile in profiles {
         let name = label(*profile);
-        match build_one(app, tmdb, *profile, today, &mut titles, &mut available).await {
+        match build_one(app, tmdb, *profile, false, today, &mut titles, &mut available).await {
             Ok(one) => {
                 report.rows += one.rows;
                 report.titles += one.titles;
@@ -299,6 +293,7 @@ async fn build_one(
     app: &App,
     tmdb: &Tmdb,
     profile: Profile,
+    front_page_only: bool,
     today: NaiveDate,
     titles: &mut Titles,
     available: &mut Availability,
@@ -310,6 +305,9 @@ async fn build_one(
     let raw = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
     let mut settings = settings::load(&path)?;
     rows::fill_ids(&mut settings);
+    if front_page_only {
+        settings.libraries.iter_mut().for_each(|library| library.rows.retain(|row| row.home));
+    }
     let before = previous(app, profile);
     let old = before.clone().unwrap_or_default();
     let mut problems = Vec::new();

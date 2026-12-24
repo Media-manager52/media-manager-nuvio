@@ -151,11 +151,7 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
     let usage = indexers::budget::usage(app);
     // Without a download left, an upload cannot be fetched: another indexer's
     // copy must be chosen. (Prepared files do not come from here.)
-    let used_up: HashSet<&str> = indexers
-        .iter()
-        .filter(|i| i.grabs_per_day > 0 && usage.iter().any(|u| u.indexer == i.name && u.grabs_today >= i.grabs_per_day))
-        .map(|i| i.name.as_str())
-        .collect();
+    let used_up: HashSet<&str> = usage.iter().filter(|u| u.no_grabs).map(|u| u.indexer.as_str()).collect();
     let now = crate::db::now();
     let resting: HashSet<&str> =
         usage.iter().filter(|u| u.cooling_down_until.is_some_and(|until| until > now)).map(|u| u.indexer.as_str()).collect();

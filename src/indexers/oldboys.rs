@@ -110,6 +110,13 @@ pub async fn search(app: &App, indexer: &Indexer, target: &Target, title: &Title
     .context("OldBoys search stopped")?
 }
 
+/// The owner's test of the token. The pass key is first used by a download.
+pub async fn check(app: &App, indexer: &Indexer) -> Result<()> {
+    let query = Query { text: "danish".into(), category: 1, page: 1 };
+    let body = request(app, indexer, query.address(&indexer.url)?, Use::Search, false, SEARCH_LIMIT).await?;
+    answer::read(&body, indexer, query.category).map(drop)
+}
+
 /// True while pages of this film are still to be read: the list lacks uploads
 /// and should be kept only briefly.
 pub fn unfinished(app: &App, indexer: &Indexer, target: &Target, title: &Title) -> bool {

@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// AltMount's folder is a network mount: a hanging one must not hold the TV.
-const LOCAL_LIMIT: Duration = Duration::from_secs(2);
+const LOCAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(2) };
 /// A ready file waits this long for its proper title; usually it is saved.
 const TITLE_LIMIT: Duration = Duration::from_secs(2);
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(180);
@@ -79,7 +79,7 @@ pub async fn list(app: &App, viewer: &Viewer, target: &Target) -> Vec<Card> {
         return Vec::new();
     }
     if let Some(text) = live::refusal(app, viewer, target) {
-        return vec![refusal_card(viewer, text)];
+        return vec![message_card(viewer, text)];
     }
     let started = Instant::now();
     let search = start(app, target);
@@ -102,7 +102,7 @@ fn render(viewer: &Viewer, target: &Target, list: &List) -> Vec<Card> {
 }
 
 /// Players show no errors, so the reason is a card that plays a short video.
-fn refusal_card(viewer: &Viewer, text: String) -> Card {
+pub fn message_card(viewer: &Viewer, text: String) -> Card {
     Card {
         name: "Media Manager".into(),
         title: text,
@@ -201,17 +201,17 @@ fn named_after(files: &[Candidate]) -> Title {
 
 /// What can start at once, with its measurements.
 async fn local_files(app: &App, target: &Target) -> Vec<Candidate> {
-    let (app, target) = (app.clone(), target.clone());
-    let work = tokio::task::spawn_blocking(move || {
-        let mut files = altmount::ready_for(&app, &target);
-        files.extend(library::find(&app, &target));
-        let avoid = choices::avoided(&app, &target);
+    let target = target.clone();
+    let work = altmount::aside(app, move |app| {
+        let mut files = altmount::ready_for(app, &target);
+        files.extend(library::find(app, &target));
+        let avoid = choices::avoided(app, &target);
         files.retain(|c| !avoid.holds(c, names::same_upload_key));
-        measure::apply(&app, &target, &mut files);
+        measure::apply(app, &target, &mut files);
         files
     });
     match timeout(LOCAL_LIMIT, work).await {
-        Ok(Ok(files)) => files,
+        Ok(Some(files)) => files,
         _ => {
             tracing::warn!("prepared files could not be read in time");
             Vec::new()

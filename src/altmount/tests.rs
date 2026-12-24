@@ -148,7 +148,7 @@ async fn a_person_does_not_inherit_the_night_jobs_refusal() {
 async fn an_indexer_that_is_out_is_not_the_uploads_fault() {
     for (answer, want, avoided) in [
         (ResponseTemplate::new(200).set_body_bytes(NZB), Ok(7), 0),
-        (ResponseTemplate::new(503), Err(Failure::Unavailable), 0),
+        (ResponseTemplate::new(503), Err(Failure::NotDelivered), 0),
         (ResponseTemplate::new(200).set_body_string("<nzb><file>"), Err(Failure::Failed), 1),
     ] {
         let mut place = Place::new().await;
@@ -176,7 +176,7 @@ async fn an_indexer_that_is_out_is_not_the_uploads_fault() {
     let place = Place::new().await;
     let mut upload = place.upload("Film");
     upload.release.indexer = "Removed".into();
-    assert_eq!(prepare(&place.app, &film(), &upload, false).await, Err(Failure::Unavailable));
+    assert_eq!(prepare(&place.app, &film(), &upload, false).await, Err(Failure::NotDelivered));
 }
 
 #[tokio::test]

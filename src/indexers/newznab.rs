@@ -17,7 +17,7 @@ use crate::{
     app::App,
     config::Indexer,
     matching,
-    model::{Release, Target, Title},
+    model::{Kind, Release, Target, Title},
     names,
 };
 
@@ -121,14 +121,19 @@ fn known_modes(app: &App, indexer: &Indexer) -> Option<Modes> {
 
 async fn request_modes(app: &App, indexer: &Indexer) -> Result<Modes> {
     let body = fetch::get(app, indexer, fetch::api(indexer, &[("t", "caps")])?, Use::Search, true).await?;
+    if let Some(code) = parse::error_code(&body) {
+        return Err(fetch::refused(app, indexer, Use::Search, code));
+    }
     parse::modes(&body).ok_or_else(|| anyhow!("{} did not say which searches it knows", indexer.name))
 }
 
-/// First-run check. Keep the same request limits and cache as normal searches.
-pub async fn check_setup(app: &App, indexer: &Indexer) -> Result<()> {
-    let modes = request_modes(app, indexer).await?;
-    app.db.cache(&modes_key(indexer), &serde_json::to_vec(&modes)?, MODES_SECONDS)?;
-    Ok(())
+/// The owner's test of an address and a key. Most indexers tell everybody what
+/// they can search for, so only a search proves the key.
+pub async fn check(app: &App, indexer: &Indexer) -> Result<()> {
+    request_modes(app, indexer).await?;
+    let nothing = Target { kind: Kind::Movie, id: String::new(), season: 0, episode: 0 };
+    let request = Request { mode: "search", params: vec![("q", "test".into())], whole_season: None };
+    answer(app, indexer, &nothing, &request, false).await.map(drop)
 }
 
 /// Asks the indexer which searches it knows (`t=caps`), once a month.

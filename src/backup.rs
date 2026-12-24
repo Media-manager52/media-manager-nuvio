@@ -466,7 +466,6 @@ mod tests {
         let text = fs::read_to_string(example).unwrap();
         fs::write(&path, text.replacen("admin_password = \"\"", &format!("admin_password = \"{}\"", "x".repeat(32)), 1)).unwrap();
         let config = Config::load(&path).unwrap();
-        assert!(config.indexers.iter().all(|i| i.disabled));
-        assert_eq!(config.indexers.len(), 2);
+        assert!(config.indexers.is_empty());
     }
 }

@@ -140,7 +140,7 @@ fn an_upload_keeps_its_id_within_a_list() {
 #[test]
 fn a_refused_person_gets_the_reason_as_the_only_card() {
     let viewer = Viewer { base_url: "https://addon.test/token".into(), ..Default::default() };
-    let card = serde_json::to_value(refusal_card(&viewer, "Der ses allerede på 2 skærme".into())).unwrap();
+    let card = serde_json::to_value(message_card(&viewer, "Der ses allerede på 2 skærme".into())).unwrap();
     let want = serde_json::json!({
         "name": "Media Manager", "title": "Der ses allerede på 2 skærme",
         "url": "https://addon.test/token/besked", "behaviorHints": { "notWebReady": false },
@@ -227,7 +227,7 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
     for (n, (answer, seconds)) in [
         (Some(found(true, 1)), 300),
         (Some(found(false, 1)), 90),
-        (Some(Found { loading: true, ..found(false, 1) }), 30),
+        (Some(Found { loading: true, ..found(false, 1) }), 3),
         (Some(found(true, 0)), 30),
         (None, 0),
     ]
@@ -528,4 +528,30 @@ async fn the_search_adds_other_uploads_behind_the_prepared_one() {
     assert_eq!(next, ["The.Matrix.1999.720p.BluRay.x264-S"]);
     let grabs = server.received_requests().await.unwrap().iter().filter(|r| r.url.query().is_some_and(|q| q.contains("t=get"))).count();
     assert_eq!(grabs, 0, "nothing is fetched when something is ready");
+}
+
+/// The folder hangs: every open list must not leave one more stuck thread.
+#[tokio::test]
+async fn a_hanging_mount_has_a_limited_number_of_threads() {
+    let (_folder, app) = app(|_| {});
+    prepared(&app, "The.Matrix.1999.1080p-R");
+    assert_eq!(local_files(&app, &movie()).await.len(), 1);
+    let (release, hang) = std::sync::mpsc::channel::<()>();
+    let hang = Arc::new(std::sync::Mutex::new(hang));
+    let (tell, mut stuck) = tokio::sync::mpsc::unbounded_channel();
+    for _ in 0..16 {
+        let (app, hang, tell) = (app.clone(), hang.clone(), tell.clone());
+        tokio::spawn(async move {
+            altmount::aside(&app, move |_| {
+                tell.send(()).unwrap();
+                let _ = hang.lock().unwrap().recv();
+            })
+            .await
+        });
+    }
+    for _ in 0..16 {
+        stuck.recv().await.unwrap();
+    }
+    assert!(local_files(&app, &movie()).await.is_empty(), "no thread is free");
+    drop(release);
 }

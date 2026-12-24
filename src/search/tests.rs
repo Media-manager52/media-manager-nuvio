@@ -389,3 +389,24 @@ async fn an_indexer_that_used_its_day_is_not_waited_for() {
         assert_eq!((found.loading, found.complete), (false, complete), "used up: {used}");
     }
 }
+
+#[tokio::test]
+async fn no_card_from_an_indexer_without_downloads() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+    let server = MockServer::start().await;
+    let item = r#"<item><title>Film.1999.1080p.BluRay.x264-R</title><guid>a</guid></item>"#;
+    let feed = format!("<rss><channel>{item}</channel></rss>");
+    Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_string(feed)).mount(&server).await;
+    let title = Title { name: "Film".into(), year: 1999, ..Default::default() };
+    for (stopped, cards) in [(false, 1), (true, 0)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (url, api_key) = (format!("{}/api", server.uri()), "key".into());
+        let one = Indexer { name: "one".into(), kind: "newznab".into(), url, api_key, ..Default::default() };
+        let app = App::test(folder.path(), |c, _| c.indexers.push(one.clone()));
+        if stopped {
+            // Newznab error 501: today's downloads are used.
+            indexers::budget::stop(&app, &one, indexers::budget::Use::Grab, 3600);
+        }
+        assert_eq!(find(&app, &movie(), &title, false).await.unwrap().candidates.len(), cards, "stopped: {stopped}");
+    }
+}

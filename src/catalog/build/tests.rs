@@ -334,3 +334,16 @@ fn only_one_build_at_a_time() {
     drop(first);
     assert!(Busy::new(&app).is_ok());
 }
+
+#[tokio::test]
+async fn a_new_install_gets_the_front_page_before_the_rest() {
+    let folder = tempfile::tempdir().unwrap();
+    let rows = json!([{"id": "all", "name": "Alle"}, {"id": "pop", "name": "Populære", "home": true}]);
+    let app = app(&folder, None, "", json!({"libraries": [{"id": "film", "name": "Film", "type": "movie", "rows": rows}]}));
+    let (tmdb, today) = (tmdb(&world(&[1, 2])), today());
+    let (mut titles, mut available) = (Titles::new(), Availability::load(&folder.path().join("a.json"), today));
+    build_one(&app, &tmdb, Profile::Main, true, today, &mut titles, &mut available).await.unwrap();
+    assert_eq!((ids(&app, Profile::Main, "pop").len(), ids(&app, Profile::Main, "all").len()), (2, 0));
+    build(&app, &tmdb, &[Profile::Main], today).await.unwrap();
+    assert_eq!((ids(&app, Profile::Main, "pop").len(), ids(&app, Profile::Main, "all").len()), (2, 2));
+}

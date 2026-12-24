@@ -7,13 +7,17 @@ tale og danske undertekster først. Det er ét program, én databasefil og én f
 med indstillinger. Videoen kommer gennem [AltMount](https://github.com/Media-manager52/altmount).
 
 **Cosmos Cloud** · [Pakken til Nuvio](deploy/cosmos/README.md) indeholder
-AltMount og en dansk opsætningsguide. Pakken er endnu ikke udgivet.
+AltMount. Pakken er endnu ikke udgivet.
+
+**Forbindelser** · Efter installationen åbner du Media Manager og følger “Kom i
+gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
+Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
+prøvet, før den gemmes, og virker med det samme uden genstart.
 
 ## Manuel installation
 
-Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`,
-mindst én indexer, en TMDB-nøgle og en https-adresse, der peger på
-`127.0.0.1:7000`.
+Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`, og
+en https-adresse, der peger på `127.0.0.1:7000`.
 
 ## Installér
 
@@ -24,16 +28,19 @@ mindst én indexer, en TMDB-nøgle og en https-adresse, der peger på
    sudo chown -R 1000:1000 data
    ```
 
-2. Udfyld `data/config.toml`. Hver linje er forklaret i filen.
-3. Start programmet, og byg rækkerne første gang:
+2. Skriv `public_url` og `admin_password` i `data/config.toml`. Resten kan du
+   udfylde på siden Forbindelser. Når siden gemmer, forsvinder kommentarerne i
+   filen, men alle indstillinger bliver.
+3. Start programmet:
 
    ```sh
    docker compose up -d --build
-   docker compose exec mm mm build-catalog
    ```
 
-Åbn derefter `https://din-adresse/admin`, og opret en person. Hver person får sin
-egen adresse til Nuvio.
+Åbn derefter `https://din-adresse/admin`, og følg “Kom i gang”. Rækkerne bliver
+bygget af sig selv, og hver person får sin egen adresse til Nuvio. Har din
+AltMount sit eget login, skal Usenet-serverne rettes i AltMount og dens nøgle
+skrives i filen.
 
 AltMount skal være på Docker-netværket `media-manager`. Hedder dit noget andet,
 eller er port 7000 optaget, så skriv `MEDIA_NETWORK=...` eller `MM_PORT=...` i en
@@ -66,7 +73,7 @@ docker compose up -d
 Tiden i navnet er UTC (dansk tid minus 1 time om vinteren, 2 om sommeren). Det,
 der var før, bliver lagt i `data/foer-gendannelse-...`; slet mappen, når alt
 virker. På en ny server: lav `data` som i trin 1, læg backuppen i
-`data/backups`, gendan, og kør `build-catalog` til sidst.
+`data/backups`, og gendan. Rækkerne bliver bygget af sig selv.
 
 ## English
 
@@ -75,9 +82,8 @@ Danish speech and subtitles first. It is one program, one database file and one
 settings file. The video comes through [AltMount](https://github.com/Media-manager52/altmount).
 The pages are in Danish.
 
-You need Docker with Compose, AltMount running with its folder below `/mnt`, at
-least one indexer, a TMDB key and an https address that points to
-`127.0.0.1:7000`.
+You need Docker with Compose, AltMount running with its folder below `/mnt`, and
+an https address that points to `127.0.0.1:7000`.
 
 ### Install
 
@@ -88,16 +94,20 @@ least one indexer, a TMDB key and an https address that points to
    sudo chown -R 1000:1000 data
    ```
 
-2. Fill in `data/config.toml`. Each line is explained in the file.
-3. Start the program and build the rows the first time:
+2. Write `public_url` and `admin_password` in `data/config.toml`. The rest can be
+   filled in on the page Forbindelser. Saving there removes the comments from
+   the file but keeps every setting.
+3. Start the program:
 
    ```sh
    docker compose up -d --build
-   docker compose exec mm mm build-catalog
    ```
 
-Then open `https://your-address/admin` and add a person. Each person gets their
-own address for Nuvio.
+Then open `https://your-address/admin` and follow “Kom i gang”: your own Usenet
+server, TMDB key and indexers. Each is tested before it is saved and works at
+once. The rows are built by themselves, and each person gets their own address
+for Nuvio. If your AltMount has its own login, change its Usenet servers there
+and write its key in the file.
 
 AltMount must be on the Docker network `media-manager`. If yours has another
 name, or port 7000 is taken, put `MEDIA_NETWORK=...` or `MM_PORT=...` in a file
@@ -129,5 +139,5 @@ docker compose up -d
 
 The time in the name is UTC. What was there before is moved to
 `data/foer-gendannelse-...`; delete that folder once everything works. On a new
-server: make `data` as in step 1, put the backup in `data/backups`, restore, and
-run `build-catalog` at the end.
+server: make `data` as in step 1, put the backup in `data/backups`, and restore.
+The rows are built by themselves.

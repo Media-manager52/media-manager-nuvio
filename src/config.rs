@@ -1,5 +1,5 @@
 //! One settings file, `config.toml`, holds everything including keys. It must
-//! be readable by the owner only. See setup.rs for Cosmos first-run settings.
+//! be readable by the owner only. The page Forbindelser changes it (`setup.rs`).
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// The file these settings came from.
+    #[serde(skip)]
+    pub path: PathBuf,
     /// Where the addon and the owner's page listen, e.g. `0.0.0.0:7000`.
     pub listen: String,
     /// The addon's public address, without a trailing slash.
@@ -91,6 +94,7 @@ impl Config {
         if config.data_dir.as_os_str().is_empty() || config.listen.is_empty() || config.public_url.is_empty() {
             bail!("listen, public_url and data_dir must be set");
         }
+        config.path = path.into();
         Ok(config)
     }
 }

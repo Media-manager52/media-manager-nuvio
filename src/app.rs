@@ -1,13 +1,23 @@
-use std::{ops::Deref, sync::Arc};
+use std::{
+    ops::Deref,
+    sync::{Arc, Mutex, PoisonError, RwLock},
+};
 
 use crate::{altmount, catalog, config::Config, db::Db, indexers, measure, nightly, people, playback, search, sports, streams};
 
 /// Cheap to clone; every part gets it. Each part keeps its own state type.
 #[derive(Clone)]
-pub struct App(Arc<Inner>);
+pub struct App {
+    /// The settings when this work began. A request or a playing film keeps
+    /// them to its end; what goes on for ever takes `current` each round.
+    pub config: Arc<Config>,
+    shared: Arc<Inner>,
+}
 
 pub struct Inner {
-    pub config: Config,
+    newest: RwLock<Arc<Config>>,
+    /// Held while the settings file is read, changed and written.
+    pub saving: Mutex<()>,
     pub db: Db,
     /// No redirects to another host with a key: use `http_no_redirect` for those.
     pub http: reqwest::Client,
@@ -52,7 +62,7 @@ impl Default for Hosts {
 impl Deref for App {
     type Target = Inner;
     fn deref(&self) -> &Inner {
-        &self.0
+        &self.shared
     }
 }
 
@@ -61,7 +71,7 @@ impl App {
         Self::with_hosts(config, db, Hosts::default())
     }
 
-    pub fn with_hosts(config: Config, db: Db, hosts: Hosts) -> App {
+    pub fn with_hosts(config: impl Into<Arc<Config>>, db: Db, hosts: Hosts) -> App {
         let client = || {
             reqwest::Client::builder()
                 .user_agent("media-manager/1")
@@ -69,10 +79,12 @@ impl App {
                 .timeout(std::time::Duration::from_secs(60))
                 .local_address(std::net::IpAddr::from([0, 0, 0, 0]))
         };
-        App(Arc::new(Inner {
+        let config = config.into();
+        let shared = Arc::new(Inner {
             http: client().build().expect("HTTP client"),
             http_no_redirect: client().redirect(reqwest::redirect::Policy::none()).build().expect("HTTP client"),
-            config,
+            newest: RwLock::new(config.clone()),
+            saving: Mutex::default(),
             db,
             hosts,
             search: Default::default(),
@@ -85,7 +97,18 @@ impl App {
             catalog: Default::default(),
             sports: Default::default(),
             nightly: Default::default(),
-        }))
+        });
+        App { config, shared }
+    }
+
+    /// The same app with the settings as they are now.
+    pub fn current(&self) -> App {
+        let config = self.shared.newest.read().unwrap_or_else(PoisonError::into_inner).clone();
+        App { config, shared: self.shared.clone() }
+    }
+
+    pub fn use_config(&self, config: Config) {
+        *self.shared.newest.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(config);
     }
 
     /// An app with an empty database and `folder` for its files.

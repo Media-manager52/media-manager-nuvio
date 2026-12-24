@@ -28,30 +28,24 @@ tmdb = ""
 tvdb = ""
 mdblist = ""
 
-# En blok pr. indexer. Slet linjen "disabled", når den er udfyldt.
-# One block per indexer. Remove the "disabled" line once it is filled in.
-[[indexers]]
-name = "Min indexer"
-kind = "newznab"
-url = "https://api.example.com"
-api_key = ""
-# Mindste pause mellem to kald, i millisekunder. / Shortest pause between requests.
-pause_ms = 1000
-# 0 = ingen kendt grænse pr. døgn. / 0 = no known daily limit.
-searches_per_day = 0
-grabs_per_day = 0
-disabled = true
-
-# OldBoys: api_key = dit API-token, password = din pass key (PID). username
-# bruges ikke. Tom url = den normale adresse.
-# OldBoys: api_key = your API token, password = your pass key (PID). username is
-# not used. Empty url = the default address.
-[[indexers]]
-name = "OldBoys"
-kind = "oldboys"
-url = ""
-api_key = ""
-password = ""
-pause_ms = 2000
-no_sport = true
-disabled = true
+# Nøgler og indexere kan også udfyldes på siden Forbindelser (/admin).
+# Keys and indexers can also be filled in on the page Forbindelser (/admin).
+#
+# En blok pr. indexer. / One block per indexer.
+# [[indexers]]
+# name = "Min indexer"
+# kind = "newznab"
+# url = "https://api.example.com"
+# api_key = ""
+# # 0 = ingen kendt grænse pr. døgn. / 0 = no known daily limit.
+# searches_per_day = 0
+# grabs_per_day = 0
+#
+# OldBoys: api_key = dit API-token, password = din pass key (PID).
+# OldBoys: api_key = your API token, password = your pass key (PID).
+# [[indexers]]
+# name = "OldBoys"
+# kind = "oldboys"
+# api_key = ""
+# password = ""
+# no_sport = true

@@ -191,3 +191,9 @@ fn usage_names_the_indexer_as_the_settings_do() {
     assert_eq!(usage[0].indexer, "NZB Finder (Æ)");
     assert!((usage[0].cooling_down_until.unwrap() - chrono::Utc::now().timestamp() - 60).abs() <= 1);
 }
+
+#[test]
+fn a_download_outlasts_the_slow_search_before_it() {
+    // `newznab::fetch` gives a search 20 seconds.
+    assert!(PERSON_WAIT > Duration::from_secs(20) + pause("newznab", 0));
+}

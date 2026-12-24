@@ -20,8 +20,10 @@ const LIMIT: Duration = Duration::from_secs(45);
 const KEEP: Duration = Duration::from_secs(5 * 60);
 /// An indexer that failed is left alone for about this long anyway.
 const KEEP_INCOMPLETE: Duration = Duration::from_secs(90);
-/// The slow indexer has most often answered at the next look.
-const KEEP_LOADING: Duration = Duration::from_secs(30);
+/// The slow indexer has most often answered at the next look, and what the
+/// others said is kept by `search`: looking again costs no request.
+const KEEP_LOADING: Duration = Duration::from_secs(3);
+const KEEP_EMPTY: Duration = Duration::from_secs(30);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -139,7 +141,8 @@ impl Searches {
             let end = match outcome {
                 Ok(found) => {
                     let keep = match () {
-                        _ if found.loading || found.candidates.is_empty() => KEEP_LOADING,
+                        _ if found.loading => KEEP_LOADING,
+                        _ if found.candidates.is_empty() => KEEP_EMPTY,
                         _ if !found.complete => KEEP_INCOMPLETE,
                         _ => KEEP,
                     };

@@ -45,29 +45,32 @@ pub struct State {
 struct Trouble {
     status: StatusCode,
     text: &'static str,
-    /// Something is wrong with this very upload, so another is worth a grab.
-    /// A slow or silent AltMount says nothing about it.
+    /// Something is wrong with this very upload or its indexer, so another is
+    /// worth a grab. A slow or silent AltMount says nothing about it.
     upload: bool,
+    /// Nothing can be fetched from the same indexer now.
+    indexer: bool,
     /// The mount does not answer: no other file will either.
     hangs: bool,
 }
 
 impl From<Failure> for Trouble {
     fn from(failure: Failure) -> Self {
-        let (text, upload) = match failure {
+        let (text, upload) = match &failure {
             Failure::Dead => ("Udgivelsen kan ikke afspilles: dele af filen mangler på Usenet. Vælg en anden kilde.", true),
             Failure::Failed => ("Udgivelsen kunne ikke hentes eller åbnes. Vælg en anden kilde.", true),
             Failure::EpisodeMissing => ("Udgivelsen indeholder ikke afsnittet. Vælg en anden kilde.", true),
+            Failure::NotDelivered => ("Indexeren kan ikke levere udgivelsen lige nu. Vælg en anden kilde.", true),
             Failure::Unavailable => ("Media Manager kan ikke klargøre lige nu. Prøv igen om lidt.", false),
         };
-        Trouble { status: StatusCode::SERVICE_UNAVAILABLE, text, upload, hangs: false }
+        Trouble { status: StatusCode::SERVICE_UNAVAILABLE, text, upload, indexer: failure == Failure::NotDelivered, hangs: false }
     }
 }
 
 impl From<ReadError> for Trouble {
     fn from(error: ReadError) -> Self {
         let (status, text) = error.answer();
-        Trouble { status, text, upload: error == ReadError::Broken, hangs: error == ReadError::Hangs }
+        Trouble { status, text, upload: error == ReadError::Broken, indexer: false, hangs: error == ReadError::Hangs }
     }
 }
 
@@ -127,6 +130,8 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
 /// HEAD: everything about a file that is there, else only that it can be
 /// asked for. Never prepares anything.
 async fn about(app: &App, choice: &Choice, headers: &HeaderMap) -> Response {
+    let other = replacement(app, choice);
+    let choice = other.as_ref().unwrap_or(choice);
     if let Some(path) = &choice.candidate.ready
         && let Ok(video) = open_path(app, path, false).await
     {
@@ -198,21 +203,23 @@ fn unreadable(app: &App, choice: &Choice, error: ReadError) -> Trouble {
 }
 
 fn avoid(app: &App, choice: &Choice, reason: &str, title_id: &str, seconds: i64) {
-    let release = &choice.candidate.release;
-    if choice.candidate.library {
-        return;
+    if !choice.candidate.library {
+        altmount::avoid(app, &choice.candidate.release, title_id, reason, seconds);
     }
-    let row = params![release.upload_key(), title_id, release.name, reason, now() + seconds];
-    let sql = "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT(upload, title_id) \
-               DO UPDATE SET reason=excluded.reason, until=excluded.until WHERE excluded.until>until";
-    if let Err(error) = app.db.with(|db| db.execute(sql, row)) {
-        tracing::warn!("a bad upload could not be noted: {error:#}");
-    }
+}
+
+/// A measurement found no video in it: hides the upload, and its card gives way
+/// to the next one.
+pub(crate) fn note_unplayable(app: &App, choice: &Choice) {
+    // Other episodes of a pack may be fine.
+    let facts = &choice.candidate.facts;
+    let several = facts.season_pack || facts.complete_series || facts.episodes.len() > 1 || facts.seasons.len() > 1;
+    avoid(app, choice, "unplayable", &choice.target.id, if several { UNREADABLE } else { UNPLAYABLE });
 }
 
 /// Did a measurement find no video in it? A player that tries again gets the
 /// next choice. Not asked during a film: the file must not change then.
-fn unplayable(app: &App, choice: &Choice) -> bool {
+pub(crate) fn unplayable(app: &App, choice: &Choice) -> bool {
     let sql = "SELECT EXISTS(SELECT 1 FROM avoid WHERE upload=?1 AND title_id IN ('',?2) AND reason='unplayable' AND until>?3)";
     let row = params![choice.candidate.release.upload_key(), choice.target.id, now()];
     !choice.candidate.library && app.db.with(|db| db.query_row(sql, row, |r| r.get(0))).unwrap_or(false)
@@ -241,6 +248,9 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
             |c: &&crate::model::Candidate| !c.release.guid.is_empty() && c.release.upload_key() == other.candidate.release.upload_key();
         other.candidate.ready = ready.iter().find(same).and_then(|c| c.ready.clone());
     }
+    others.retain(|other| {
+        !trouble.indexer || other.candidate.ready.is_some() || other.candidate.release.indexer != choice.candidate.release.indexer
+    });
     let (ready, next) = in_order(choice, others);
     for other in ready {
         let path = other.candidate.ready.as_deref().unwrap_or_default();
@@ -334,11 +344,7 @@ fn measure_later(app: &App, choice: &Choice, path: &str) {
         if let Err(error) = measure::measure(&app, &choice.target, &choice.candidate, &path).await {
             tracing::info!(upload = %choice.candidate.release.name, "not measured: {error:#}");
             if error.downcast_ref::<measure::Unplayable>().is_some() {
-                // Other episodes of a pack may be fine.
-                let facts = &choice.candidate.facts;
-                let several = facts.season_pack || facts.complete_series || facts.episodes.len() > 1 || facts.seasons.len() > 1;
-                let seconds = if several { UNREADABLE } else { UNPLAYABLE };
-                avoid(&app, &choice, "unplayable", &choice.target.id, seconds);
+                note_unplayable(&app, &choice);
             }
         }
     });

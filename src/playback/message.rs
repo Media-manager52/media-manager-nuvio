@@ -21,7 +21,10 @@ pub async fn video(app: &App, text: &str) -> Response {
 /// The same for a player that asks for a range.
 pub async fn answer(app: &App, text: &str, headers: &HeaderMap) -> Response {
     let reads = &app.playback.play.reads;
-    let opened = match clip(app, text).await {
+    // On its own task: a player that leaves meanwhile leaves no half folder.
+    let (worker, words) = (app.clone(), text.to_string());
+    let drawn = tokio::spawn(async move { clip(&worker, &words).await }).await;
+    let opened = match drawn.unwrap_or_else(|error| Err(error.into())) {
         Ok(path) => send::open(reads, true, move || Some(path)).await.map_err(|error| anyhow::anyhow!("{error:?}")),
         Err(error) => Err(error),
     };
@@ -138,5 +141,30 @@ mod tests {
         assert_eq!(&axum::body::to_bytes(answer.into_body(), 99).await.unwrap()[..], b"ftyp");
         assert_eq!(kept.metadata().unwrap().modified().unwrap(), drawn);
         assert_eq!(std::fs::read_dir(folder.path().join("messages")).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_player_that_leaves_while_it_is_drawn_leaves_nothing_behind() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg is not here; not tested");
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        let messages = folder.path().join("messages");
+        let names = || std::fs::read_dir(&messages).map(|all| all.flatten().map(|f| f.path()).collect::<Vec<_>>()).unwrap_or_default();
+        let asked = tokio::spawn(async move { video(&app, "Der ses allerede på 1 skærm").await });
+        while names().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        asked.abort();
+        let done = || matches!(&names()[..], [only] if only.extension().is_some_and(|e| e == "mp4"));
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("left behind: {:?}", names());
     }
 }
