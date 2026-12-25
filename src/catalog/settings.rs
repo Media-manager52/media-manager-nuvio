@@ -76,6 +76,8 @@ pub struct Row {
     pub sort: String,
     pub limit: u32,
     pub home: bool,
+    /// Wide cards with the title in the picture.
+    pub wide: bool,
     /// Months (1-12) the row may be on the front page; empty: all year.
     pub home_months: Vec<u32>,
     pub mdblist: Option<Value>,
@@ -105,6 +107,7 @@ impl Default for Row {
             sort: String::new(),
             limit: 100,
             home: false,
+            wide: false,
             home_months: Vec::new(),
             mdblist: None,
             tmdb: Map::new(),

@@ -34,6 +34,12 @@ pub struct Item {
     /// The title as a picture; the TV shows it on top of the background.
     #[serde(deserialize_with = "or_empty", skip_serializing_if = "String::is_empty")]
     pub logo: String,
+    /// A wide picture with the title in it, for a row of wide cards.
+    #[serde(deserialize_with = "or_empty", skip_serializing_if = "String::is_empty")]
+    pub wide: String,
+    /// Minutes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<u32>,
     #[serde(rename = "releaseInfo", deserialize_with = "or_empty")]
     pub release_info: String,
     #[serde(rename = "imdbRating")]

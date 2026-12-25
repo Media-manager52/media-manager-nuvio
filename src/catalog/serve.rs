@@ -288,6 +288,10 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
             page(items.iter().filter(|item| kind.is_none_or(|kind| item.is(kind)) && extra.has_genre(item)), kind, extra.skip)
         }
         Source::LibrarySearch(..) if extra.search.is_empty() => Vec::new(),
+        Source::Nightly(kind, rows) if view.plan.row(id).is_some_and(|row| row.wide) => {
+            let items = titles(&view, profile, kind, &rows, &extra).filter(|item| !item.wide.is_empty());
+            items.skip(extra.skip).take(PAGE).map(|item| wide_card(item, kind)).collect()
+        }
         Source::Nightly(kind, rows) | Source::LibrarySearch(kind, rows) => {
             page(titles(&view, profile, kind, &rows, &extra), Some(kind), extra.skip)
         }
@@ -364,6 +368,9 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     if item.poster.is_empty() && item.id.starts_with("tt") {
         set("poster", &format!("https://images.metahub.space/poster/medium/{}/img", item.id));
     }
+    if let Some(minutes) = item.runtime {
+        set("runtime", &format!("{minutes} min"));
+    }
     if let Some(rating) = item.imdb_rating {
         set("imdbRating", &format!("{rating:.1}"));
     }
@@ -375,6 +382,13 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     if !genres.is_empty() {
         meta["genres"] = genres.into();
     }
+    meta
+}
+
+fn wide_card(item: &Item, kind: Kind) -> Value {
+    let mut meta = card(item, Some(kind));
+    meta["poster"] = item.wide.as_str().into();
+    meta["posterShape"] = "landscape".into();
     meta
 }
 

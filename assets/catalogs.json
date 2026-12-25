@@ -832,7 +832,8 @@
             "US"
           ],
           "limit": 100,
-          "note": "Kendte film, senest kommet hjem først."
+          "note": "Kendte film, senest kommet hjem først.",
+          "wide": true
         },
         {
           "id": "english-movies-populre-film-lige-nu",
@@ -2459,7 +2460,8 @@
           "sort": "list",
           "limit": 50,
           "note": "Ejerens MDBList-liste populære-serier-lige-nu.",
-          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu"
+          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu",
+          "wide": true
         },
         {
           "id": "english-series-nye-serier-fra-2026",

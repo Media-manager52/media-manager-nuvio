@@ -307,3 +307,11 @@ fn the_front_page_has_its_own_order() {
     // One it does not name comes after; then the rows only in Discover.
     assert_eq!(rows, ["dk-all", "ready-movies", "dk-new", "upcoming-episodes", "dks-new"]);
 }
+
+#[test]
+fn a_wide_card_has_its_own_picture() {
+    let item = Item { id: "tt1".into(), poster: "p".into(), wide: "w".into(), logo: "l".into(), runtime: Some(98), ..Default::default() };
+    let picked = |meta: Value| (meta["poster"].clone(), meta["posterShape"].clone(), meta["logo"].clone(), meta["runtime"].clone());
+    assert_eq!(picked(wide_card(&item, Kind::Movie)), ("w".into(), "landscape".into(), "l".into(), "98 min".into()));
+    assert_eq!(picked(card(&item, Some(Kind::Movie))), ("p".into(), Value::Null, "l".into(), "98 min".into()));
+}

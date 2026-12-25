@@ -23,6 +23,7 @@ pub struct Row {
     pub library: String,
     pub teen: bool,
     pub filled: Filled,
+    pub wide: bool,
     home: bool,
     home_months: Vec<u32>,
 }
@@ -103,6 +104,7 @@ impl Plan {
                     library: key.into(),
                     teen: library.teen,
                     filled,
+                    wide: row.wide,
                     home: row.home,
                     home_months: row.home_months.clone(),
                 });
