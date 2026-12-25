@@ -84,7 +84,12 @@ pub fn select(
             // Not out yet, unless picked by hand: this year's julekalender is
             // listed before it starts.
             let out = t.released <= today || t.curated;
-            let ok = t.year != 0 && out && matches(&every, &t) && (trusted || matches(&library.filter, &t)) && matches(&row.filter, &t);
+            let ok = t.year != 0
+                && out
+                && !(row.wide && t.wide.is_empty())
+                && matches(&every, &t)
+                && (trusted || matches(&library.filter, &t))
+                && matches(&row.filter, &t);
             (ok && seen.insert(t.imdb.clone())).then_some(t)
         })
         .collect();
@@ -105,17 +110,23 @@ const SEEN: usize = 12;
 
 /// The biggest films would be first in half the rows of the front page. Each
 /// title is among the first of one row only; further on it is in all of them.
-pub fn vary(settings: &Settings, rows: &mut Rows) {
-    let sorts: HashMap<&str, &str> = settings.libraries.iter().flat_map(|l| &l.rows).map(|r| (r.id.as_str(), r.sort.as_str())).collect();
+/// `cinema` is the films that cannot be watched at home yet; they stay last.
+pub fn vary(settings: &Settings, rows: &mut Rows, cinema: &HashSet<String>, month: u32) {
+    let known: HashMap<&str, &Row> = settings.libraries.iter().flat_map(|l| &l.rows).map(|r| (r.id.as_str(), r)).collect();
     let mut seen = HashSet::new();
     for id in &settings.front_page {
+        let row = known.get(id.as_str());
+        // Christmas films are not on the front page in March.
+        if row.is_some_and(|row| !row.home_months.is_empty() && !row.home_months.contains(&month)) {
+            continue;
+        }
         let Some(items) = rows.get_mut(id) else { continue };
-        let other = items.iter().filter(|item| !seen.contains(&item.id)).count();
+        let other = items.iter().filter(|item| !seen.contains(&item.id) && !cinema.contains(&item.id)).count();
         // A row of new films keeps its order.
-        if other >= SEEN && sorts.get(id.as_str()) != Some(&"available_desc") {
+        if other >= SEEN && row.is_none_or(|row| row.sort != "available_desc") {
             let mut first = 0;
             let (mut front, rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(|item| {
-                let new = first < SEEN && !seen.contains(&item.id);
+                let new = first < SEEN && !seen.contains(&item.id) && !cinema.contains(&item.id);
                 first += usize::from(new);
                 new
             });
@@ -132,7 +143,7 @@ pub fn limit(row: &Row) -> usize {
 
 /// A row with `extend_from_snapshot` also takes titles of its language and
 /// genre that other rows found.
-pub fn extend(settings: &Settings, rows: &mut Rows) {
+pub fn extend(settings: &Settings, rows: &mut Rows, cinema: &HashSet<String>) {
     let languages = &settings.filter.original_language_any;
     let mut all: BTreeMap<(String, String), Item> = BTreeMap::new();
     for item in rows.values().flatten().filter(|i| languages.is_empty() || languages.contains(&i.language)) {
@@ -155,6 +166,7 @@ pub fn extend(settings: &Settings, rows: &mut Rows) {
                 rating(b).total_cmp(&rating(a)).then_with(|| norm(&a.name).cmp(&norm(&b.name))).then_with(|| a.id.cmp(&b.id))
             });
             items.extend(more.into_iter().cloned());
+            items.sort_by_key(|item| cinema.contains(&item.id));
             items.truncate(limit(row));
             put(rows, &row.id, items);
         }

@@ -1,4 +1,6 @@
 //! What a title is, and which rows it may be in.
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
 use super::{
@@ -248,8 +250,8 @@ fn a_genre_row_takes_what_other_rows_found() {
         ),
     ]
     .into();
-    rows::extend(&settings("catalogs.json"), &mut rows);
-    assert_eq!(ids(&rows, "english-movies-action"), ["seed", "extra"]);
+    rows::extend(&settings("catalogs.json"), &mut rows, &HashSet::from(["seed".to_string()]));
+    assert_eq!(ids(&rows, "english-movies-action"), ["extra", "seed"], "the one in the cinemas is last");
     assert_eq!(ids(&rows, "english-series-action-og-eventyr"), ["series"]);
     assert_eq!(rows["other"].len(), 7);
 }
@@ -338,16 +340,24 @@ fn sorting_a_row() {
 
 #[test]
 fn a_title_is_among_the_first_of_one_front_page_row_only() {
-    let settings: Settings = serde_json::from_value(json!({ "front_page": ["new", "a", "b", "short"], "libraries": [
-        { "id": "l", "type": "movie", "rows": [{ "id": "new", "sort": "available_desc" }, { "id": "a" }, { "id": "b" }, { "id": "short" }] }] }))
+    let settings: Settings = serde_json::from_value(json!({ "front_page": ["new", "jul", "a", "b", "short"], "libraries": [
+        { "id": "l", "type": "movie", "rows": [{ "id": "new", "sort": "available_desc" }, { "id": "jul", "home_months": [12] }, { "id": "a" }, { "id": "b" }, { "id": "short" }] }] }))
     .unwrap();
     let films = |ids: std::ops::Range<usize>| ids.map(|n| item(&n.to_string(), "en", "Drama", "movie", 5.0)).collect::<Vec<_>>();
     let ids = |rows: &rows::Rows, id: &str| rows[id].iter().map(|i| i.id.parse::<usize>().unwrap()).collect::<Vec<_>>();
-    let mut all =
-        rows::Rows::from([("new", 0..20), ("a", 0..40), ("b", 0..60), ("short", 0..15)].map(|(id, r)| (id.to_string(), films(r))));
-    rows::vary(&settings, &mut all);
+    let before = rows::Rows::from(
+        [("new", 0..20), ("jul", 12..36), ("a", 0..40), ("b", 0..60), ("short", 0..15)].map(|(id, r)| (id.to_string(), films(r))),
+    );
+    let mut all = before.clone();
+    rows::vary(&settings, &mut all, &HashSet::new(), 3);
     assert_eq!(ids(&all, "new"), (0..20).collect::<Vec<_>>());
     assert_eq!(ids(&all, "a"), (12..24).chain(0..12).chain(24..40).collect::<Vec<_>>());
     assert_eq!(ids(&all, "b"), (24..36).chain(0..24).chain(36..60).collect::<Vec<_>>());
     assert_eq!(ids(&all, "short"), (0..15).collect::<Vec<_>>(), "too few others");
+    let mut all = before.clone();
+    rows::vary(&settings, &mut all, &HashSet::new(), 12);
+    assert_eq!(ids(&all, "a")[..12], (24..36).collect::<Vec<_>>(), "after the Christmas row");
+    let mut all = before;
+    rows::vary(&settings, &mut all, &(12..20).map(|n| n.to_string()).collect(), 3);
+    assert_eq!(ids(&all, "a")[..12], (20..32).collect::<Vec<_>>(), "none from the cinemas");
 }

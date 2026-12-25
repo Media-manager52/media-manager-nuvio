@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use futures::StreamExt;
 use sha2::{Digest, Sha256};
 
@@ -365,9 +365,10 @@ async fn build_one(
         }
         rows::put(&mut new, &w.row.id, items);
     }
-    rows::extend(&settings, &mut new);
+    let cinema = titles.values().flatten().filter(|title| !available.at_home(title)).map(|title| title.imdb.clone()).collect();
+    rows::extend(&settings, &mut new, &cinema);
     rows::unions(&settings, &mut new);
-    rows::vary(&settings, &mut new);
+    rows::vary(&settings, &mut new, &cinema, today.month());
 
     if new.is_empty() {
         bail!("Der kom ingen titler");

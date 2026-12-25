@@ -314,4 +314,6 @@ fn a_wide_card_has_its_own_picture() {
     let picked = |meta: Value| (meta["poster"].clone(), meta["posterShape"].clone(), meta["logo"].clone(), meta["runtime"].clone());
     assert_eq!(picked(wide_card(&item, Kind::Movie)), ("w".into(), "landscape".into(), "l".into(), "98 min".into()));
     assert_eq!(picked(card(&item, Some(Kind::Movie))), ("p".into(), Value::Null, "l".into(), "98 min".into()));
+    let old = Item { wide: String::new(), ..item };
+    assert_eq!(picked(wide_card(&old, Kind::Movie)), ("p".into(), Value::Null, "l".into(), "98 min".into()));
 }

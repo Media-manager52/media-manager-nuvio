@@ -289,8 +289,7 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
         }
         Source::LibrarySearch(..) if extra.search.is_empty() => Vec::new(),
         Source::Nightly(kind, rows) if view.plan.row(id).is_some_and(|row| row.wide) => {
-            let items = titles(&view, profile, kind, &rows, &extra).filter(|item| !item.wide.is_empty());
-            items.skip(extra.skip).take(PAGE).map(|item| wide_card(item, kind)).collect()
+            titles(&view, profile, kind, &rows, &extra).skip(extra.skip).take(PAGE).map(|item| wide_card(item, kind)).collect()
         }
         Source::Nightly(kind, rows) | Source::LibrarySearch(kind, rows) => {
             page(titles(&view, profile, kind, &rows, &extra), Some(kind), extra.skip)
@@ -385,10 +384,13 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     meta
 }
 
+/// Titles from before the row became wide have no such picture yet.
 fn wide_card(item: &Item, kind: Kind) -> Value {
     let mut meta = card(item, Some(kind));
-    meta["poster"] = item.wide.as_str().into();
-    meta["posterShape"] = "landscape".into();
+    if !item.wide.is_empty() {
+        meta["poster"] = item.wide.as_str().into();
+        meta["posterShape"] = "landscape".into();
+    }
     meta
 }
 
