@@ -163,6 +163,15 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
     for (shelf, id, name, _) in SPORTS.iter().filter(|(_, id, ..)| sport_shown(id, profile, tmdb)) {
         out.push(entry(shelf, id, name, false, &[&skip]));
     }
+    // The TV shows the front page in this order until somebody changes it there.
+    let front = &view.plan.front_page;
+    if !front.is_empty() {
+        out.sort_by_key(|row| match row["id"].as_str() {
+            Some(WATCHLIST) => 0,
+            Some(id) if row["showInHome"] == true => front.iter().position(|front| front == id).unwrap_or(front.len()) + 1,
+            _ => usize::MAX,
+        });
+    }
     out
 }
 
@@ -349,6 +358,7 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     };
     set("poster", &item.poster);
     set("background", &item.background);
+    set("logo", &item.logo);
     set("releaseInfo", &item.release_info);
     set("description", &item.description);
     if item.poster.is_empty() && item.id.starts_with("tt") {

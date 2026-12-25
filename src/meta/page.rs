@@ -3,7 +3,7 @@
 //! A title with an IMDb id is Cinemeta's page (its episode numbers are the
 //! ones the apps know) with Danish text and sharper pictures from TMDB, and
 //! the newest episodes from TVDB. Everything else is built from TMDB alone.
-mod danish;
+pub mod danish;
 mod episodes;
 mod find;
 mod tmdb_only;

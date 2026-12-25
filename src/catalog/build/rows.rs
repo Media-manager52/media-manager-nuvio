@@ -93,7 +93,37 @@ pub fn select(
         "available_desc" => chosen.sort_by(|a, b| available.compare(a, b, &row.available_in)),
         sort => chosen.sort_by(|a, b| compare(sort, a, b)),
     }
+    if row.sort != "available_desc" {
+        // The most talked about films are often still in the cinemas only.
+        chosen.sort_by_key(|title| !available.at_home(title));
+    }
     chosen.iter().take(limit(row)).map(Title::item).collect()
+}
+
+/// Titles of a row seen without scrolling.
+const SEEN: usize = 12;
+
+/// The biggest films would be first in half the rows of the front page. Each
+/// title is among the first of one row only; further on it is in all of them.
+pub fn vary(settings: &Settings, rows: &mut Rows) {
+    let sorts: HashMap<&str, &str> = settings.libraries.iter().flat_map(|l| &l.rows).map(|r| (r.id.as_str(), r.sort.as_str())).collect();
+    let mut seen = HashSet::new();
+    for id in &settings.front_page {
+        let Some(items) = rows.get_mut(id) else { continue };
+        let other = items.iter().filter(|item| !seen.contains(&item.id)).count();
+        // A row of new films keeps its order.
+        if other >= SEEN && sorts.get(id.as_str()) != Some(&"available_desc") {
+            let mut first = 0;
+            let (mut front, rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(|item| {
+                let new = first < SEEN && !seen.contains(&item.id);
+                first += usize::from(new);
+                new
+            });
+            front.extend(rest);
+            *items = front;
+        }
+        seen.extend(items.iter().take(SEEN).map(|item| item.id.clone()));
+    }
 }
 
 pub fn limit(row: &Row) -> usize {

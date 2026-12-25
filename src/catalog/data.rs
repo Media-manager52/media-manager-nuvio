@@ -31,6 +31,9 @@ pub struct Item {
     pub poster: String,
     #[serde(deserialize_with = "or_empty")]
     pub background: String,
+    /// The title as a picture; the TV shows it on top of the background.
+    #[serde(deserialize_with = "or_empty", skip_serializing_if = "String::is_empty")]
+    pub logo: String,
     #[serde(rename = "releaseInfo", deserialize_with = "or_empty")]
     pub release_info: String,
     #[serde(rename = "imdbRating")]

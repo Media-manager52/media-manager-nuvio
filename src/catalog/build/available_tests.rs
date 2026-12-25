@@ -157,3 +157,16 @@ fn odd_dates_a_broken_file_and_forgotten_films() {
     state.save(&path).unwrap();
     assert_eq!(Availability::load(&path, on(TODAY)).titles.keys().collect::<Vec<_>>(), ["tt1"]);
 }
+
+#[test]
+fn films_only_in_cinemas_are_last_in_their_row() {
+    let mut state = empty(TODAY);
+    let films = [
+        film("cinema", "2026-12-01", &[(3, "2026-12-01")], Some(&[])),
+        film("streamed", "2026-09-24", &[(3, "2026-09-24")], Some(&["flatrate"])),
+        film("old", "1999-03-31", &[], Some(&[])),
+    ];
+    state.observe(films.iter());
+    assert_eq!(films.each_ref().map(|f| state.at_home(f)), [false, true, true]);
+    assert!(state.at_home(&Title::default()), "a series");
+}

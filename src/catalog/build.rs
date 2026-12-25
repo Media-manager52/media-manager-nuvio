@@ -367,6 +367,7 @@ async fn build_one(
     }
     rows::extend(&settings, &mut new);
     rows::unions(&settings, &mut new);
+    rows::vary(&settings, &mut new);
 
     if new.is_empty() {
         bail!("Der kom ingen titler");

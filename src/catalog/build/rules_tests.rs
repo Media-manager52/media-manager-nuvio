@@ -335,3 +335,19 @@ fn sorting_a_row() {
     let row = Row { limit: 2, ..Default::default() };
     assert_eq!(rows::select(&settings, &library, &row, titles.iter().cloned(), &available, today).len(), 2);
 }
+
+#[test]
+fn a_title_is_among_the_first_of_one_front_page_row_only() {
+    let settings: Settings = serde_json::from_value(json!({ "front_page": ["new", "a", "b", "short"], "libraries": [
+        { "id": "l", "type": "movie", "rows": [{ "id": "new", "sort": "available_desc" }, { "id": "a" }, { "id": "b" }, { "id": "short" }] }] }))
+    .unwrap();
+    let films = |ids: std::ops::Range<usize>| ids.map(|n| item(&n.to_string(), "en", "Drama", "movie", 5.0)).collect::<Vec<_>>();
+    let ids = |rows: &rows::Rows, id: &str| rows[id].iter().map(|i| i.id.parse::<usize>().unwrap()).collect::<Vec<_>>();
+    let mut all =
+        rows::Rows::from([("new", 0..20), ("a", 0..40), ("b", 0..60), ("short", 0..15)].map(|(id, r)| (id.to_string(), films(r))));
+    rows::vary(&settings, &mut all);
+    assert_eq!(ids(&all, "new"), (0..20).collect::<Vec<_>>());
+    assert_eq!(ids(&all, "a"), (12..24).chain(0..12).chain(24..40).collect::<Vec<_>>());
+    assert_eq!(ids(&all, "b"), (24..36).chain(0..24).chain(36..60).collect::<Vec<_>>());
+    assert_eq!(ids(&all, "short"), (0..15).collect::<Vec<_>>(), "too few others");
+}

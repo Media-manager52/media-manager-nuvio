@@ -31,6 +31,7 @@ pub struct Title {
     /// TMDB says so; MDBList may later name another language.
     pub danish: bool,
     pub background: String,
+    pub logo: String,
     pub year: i32,
     pub released: String,
     pub genres: Vec<String>,
@@ -110,6 +111,7 @@ impl Title {
             danish_poster: danish_poster(d),
             danish: language == "da",
             background: text(&d["backdrop_path"]),
+            logo: crate::meta::page::danish::logo(&d["images"]["logos"]),
             year: released.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0),
             released,
             genres: names(&d["genres"]),
@@ -203,6 +205,7 @@ impl Title {
             name: self.name.clone(),
             poster: self.poster.clone(),
             background: if self.background.is_empty() { String::new() } else { format!("{IMAGE}/w1280{}", self.background) },
+            logo: self.logo.clone(),
             release_info: self.year.to_string(),
             imdb_rating: Some((self.best_rating() * 10.0).round() / 10.0).filter(|r| *r > 0.0),
             genres: self.genres.iter().take(4).cloned().collect(),
