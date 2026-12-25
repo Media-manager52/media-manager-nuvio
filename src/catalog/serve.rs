@@ -339,7 +339,7 @@ async fn personal_row(app: &App, viewer: &Viewer, view: &View, id: &str) -> Vec<
 fn put_together(view: &View, id: &str) -> Vec<Item> {
     let rows: Vec<&[Item]> = made_of(id).iter().map(|row| view.row(row)).collect();
     if id == TOP {
-        let ten: Vec<Item> = rows.concat().into_iter().filter(|item| !item.cinema && !item.poster.is_empty()).take(10).collect();
+        let ten: Vec<Item> = rows.concat().into_iter().filter(|item| !item.cinema && picture::has_poster(item)).take(10).collect();
         return if ten.len() == 10 { ten } else { Vec::new() };
     }
     let longest = rows.iter().map(|row| row.len()).max().unwrap_or(0);

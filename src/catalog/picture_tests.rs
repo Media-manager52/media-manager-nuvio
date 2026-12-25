@@ -91,6 +91,14 @@ async fn draws_once_and_falls_back_to_the_plain_picture() {
     tidy(&app);
     assert_eq!(std::fs::read_dir(folder.path().join("cards")).unwrap().count(), 2, "new ones stay");
 
+    // A title that did not come this time is not a film without one.
+    Mock::given(path("/w780/back2.jpg")).respond_with(ResponseTemplate::new(200).set_body_bytes(photo)).mount(&server).await;
+    Mock::given(path("/w300/slow.png")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+    for (logo, status) in [("slow", StatusCode::TEMPORARY_REDIRECT), ("none", StatusCode::OK)] {
+        let item = Item { background: format!("{TMDB}w1280/back2.jpg"), logo: format!("{TMDB}w500/{logo}.png"), ..item() };
+        assert_eq!(ask(&parts(&wide(BASE, &item, "").unwrap())).await.status(), status, "{logo}");
+    }
+
     let gone = Item { background: format!("{TMDB}w1280/gone.jpg"), logo: String::new(), ..item() };
     let answer = ask(&parts(&wide(BASE, &gone, "").unwrap())).await;
     assert_eq!(answer.headers()[header::LOCATION], "https://image.tmdb.org/t/p/w780/gone.jpg");

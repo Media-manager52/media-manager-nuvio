@@ -24,6 +24,8 @@ const LOOK: &str = "1";
 const LONGEST_TEXT: usize = 80;
 const LARGEST: usize = 8 << 20;
 const KEPT_DAYS: u64 = 30;
+/// About 200 MB. With more, pictures are drawn but not kept.
+const MOST_KEPT: usize = 5000;
 
 #[derive(Debug, PartialEq)]
 enum Drawing<'a> {
@@ -50,6 +52,10 @@ pub fn wide(base: &str, item: &Item, badge: &str) -> Option<String> {
     };
     let logo = file(&item.logo).unwrap_or("-");
     address(base, &["wide", file(&item.background)?, logo, &text(&item.name), &format!("{}.jpg", text(badge))])
+}
+
+pub fn has_poster(item: &Item) -> bool {
+    file(&item.poster).is_some()
 }
 
 pub fn numbered(base: &str, item: &Item, number: usize) -> Option<String> {
@@ -118,7 +124,11 @@ async fn kept(app: &App, parts: &[String]) -> Result<Vec<u8>> {
     let drawn = async {
         draw(app, &work, &parse(&parts).context("not a picture")?).await?;
         let bytes = tokio::fs::read(work.join("out.jpg")).await?;
-        tokio::fs::rename(work.join("out.jpg"), &path).await?;
+        let place = folder.clone();
+        let kept = tokio::task::spawn_blocking(move || std::fs::read_dir(place).map_or(0, Iterator::count)).await?;
+        if kept < MOST_KEPT {
+            tokio::fs::rename(work.join("out.jpg"), &path).await?;
+        }
         Ok(bytes)
     };
     let drawn = drawn.await;
@@ -139,13 +149,19 @@ pub fn tidy(app: &App) {
     }
 }
 
-async fn fetch(app: &App, size: &str, name: &str, to: PathBuf) -> Result<()> {
+/// False when TMDB does not have it.
+async fn fetch(app: &App, size: &str, name: &str, to: PathBuf) -> Result<bool> {
     let ask = app.http.get(format!("{}/{size}/{name}", app.hosts.images)).timeout(Duration::from_secs(8));
-    let answer = ask.send().await?.error_for_status()?;
+    let answer = ask.send().await?;
+    if answer.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    let answer = answer.error_for_status()?;
     ensure!(answer.content_length().is_none_or(|length| length <= LARGEST as u64), "the picture is too large");
     let bytes = answer.bytes().await?;
     ensure!(!bytes.is_empty() && bytes.len() <= LARGEST, "the picture is empty or too large");
-    Ok(tokio::fs::write(to, bytes).await?)
+    tokio::fs::write(to, bytes).await?;
+    Ok(true)
 }
 
 async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
@@ -154,12 +170,14 @@ async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
         Drawing::Wide { back, logo, name, badge } => {
             let logo_ready = async {
                 match logo {
-                    Some(logo) => fetch(app, "w300", logo, work.join("logo")).await.is_ok(),
-                    None => false,
+                    Some(logo) => fetch(app, "w300", logo, work.join("logo")).await,
+                    None => Ok(false),
                 }
             };
             let (picture, has_logo) = tokio::join!(fetch(app, "w780", back, work.join("back")), logo_ready);
-            picture?;
+            // No answer is not "no title": then nothing is kept, and the next time it is asked for again.
+            let has_logo = has_logo?;
+            ensure!(picture?, "TMDB no longer has the picture");
             // Dark at the bottom, so any title can be read.
             let mut graph = String::from(
                 "[0:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1[b];\
@@ -189,7 +207,7 @@ async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
             ffmpeg(work, &inputs, &graph).await?;
         }
         Drawing::Numbered { number, poster } => {
-            fetch(app, "w342", poster, work.join("poster")).await?;
+            ensure!(fetch(app, "w342", poster, work.join("poster")).await?, "TMDB no longer has the poster");
             let (size, gap) = if *number == 10 { (250, 24) } else { (400, 30) };
             let graph = format!(
                 "[1:v]drawtext=fontfile=font.ttf:text={number}:fontcolor=0x10281b:borderw=9:bordercolor=0x4fdc90:fontsize={size}:\

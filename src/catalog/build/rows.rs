@@ -86,7 +86,7 @@ pub fn select(
             let out = t.released <= today || t.curated;
             let ok = t.year != 0
                 && out
-                && !(row.wide && t.wide.is_empty())
+                && !(row.wide && t.wide.is_empty() && t.background.is_empty())
                 && matches(&every, &t)
                 && (trusted || matches(&library.filter, &t))
                 && matches(&row.filter, &t);
