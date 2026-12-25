@@ -16,6 +16,9 @@ gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
 Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
 prøvet, før den gemmes, og virker med det samme uden genstart.
 
+Forsiden blander danske og engelske film og serier. Rækken “Til dig” foreslår
+film ud fra det, hver person har set.
+
 **Lister klar på forhånd** · Programmet slår titlerne i dine rækker op i
 baggrunden, så listerne åbner med det samme. De første dage er det kun nogle af
 dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
@@ -89,6 +92,9 @@ Danish speech and subtitles first. It is one program, one database file and one
 settings file. The video comes through [AltMount](https://github.com/Media-manager52/altmount).
 The pages are in Danish. This is a beta. The easy way is the
 [Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
+
+The front page mixes Danish and English films and series. The row “Til dig”
+suggests films from what each person has watched.
 
 The titles in your rows are looked up in the background, so their lists open at
 once. In the first days that is only some of them. It never uses all of an

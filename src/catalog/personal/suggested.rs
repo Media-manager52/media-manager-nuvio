@@ -18,6 +18,7 @@ const LEAST: usize = 5;
 const PERCENT: u8 = 10;
 const RATING: f64 = 6.0;
 const WEEK: i64 = 7 * 86400;
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Asks TMDB about the newest films this person watched, once a week each.
 pub async fn row(app: &App, person: &Person) -> Vec<Item> {
@@ -32,15 +33,19 @@ pub async fn row(app: &App, person: &Person) -> Vec<Item> {
         }
     }
     let ask = |number: u32| async move {
-        let answer = tmdb::get(app, &format!("/movie/{number}/recommendations"), &[], WEEK).await.unwrap_or_default();
+        let path = format!("/movie/{number}/recommendations");
+        // The front page waits for this row: go on without a slow answer.
+        let answer = tokio::time::timeout(PATIENCE, tmdb::get(app, &path, &[], WEEK)).await;
+        let answer = answer.ok().and_then(Result::ok).unwrap_or_default();
         answer["results"].as_array().into_iter().flatten().filter_map(|film| film["id"].as_u64()).collect::<Vec<_>>()
     };
-    let answers = stream::iter(watched).map(ask).buffered(WATCHED).collect::<Vec<_>>();
-    // The front page waits for this row.
-    let Ok(answers) = tokio::time::timeout(Duration::from_secs(4), answers).await else { return Vec::new() };
-    let films = answers.iter().map(|ids| ids.iter().map(|id| find(&format!("tmdb:{id}"))).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let answers = stream::iter(watched).map(ask).buffered(WATCHED).collect::<Vec<_>>().await;
+    let new = |id: &u64| {
+        let item = find(&format!("tmdb:{id}"))?;
+        (!item.cinema && !history.iter().any(|seen| seen.title_id == item.id)).then_some(item)
+    };
+    let films = answers.iter().map(|ids| ids.iter().map(new).collect()).collect::<Vec<Vec<_>>>();
     let mut items = order(&films);
-    items.retain(|item| !item.cinema && !history.iter().any(|seen| seen.title_id == item.id));
     items.truncate(LIMIT);
     if items.len() < LEAST { Vec::new() } else { items.into_iter().cloned().collect() }
 }
@@ -143,6 +148,10 @@ mod tests {
         watch("tt0000001", 80);
         let names = row(&app, &person).await.into_iter().map(|item| item.name).collect::<Vec<_>>();
         assert_eq!(names, ["F3", "F5", "F6", "F7", "F8", "F9"]);
-        row(&app, &person).await;
+        // One slow answer does not empty the row.
+        let slow = wiremock::ResponseTemplate::new(200).set_delay(Duration::from_secs(9));
+        wiremock::Mock::given(wiremock::matchers::path("/movie/9/recommendations")).respond_with(slow).mount(&server).await;
+        watch("tt0000009", 90);
+        assert_eq!(row(&app, &person).await.len(), 5);
     }
 }
