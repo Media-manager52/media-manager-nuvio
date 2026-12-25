@@ -40,6 +40,9 @@ pub struct Item {
     /// Minutes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<u32>,
+    /// It cannot be watched at home yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cinema: bool,
     #[serde(rename = "releaseInfo", deserialize_with = "or_empty")]
     pub release_info: String,
     #[serde(rename = "imdbRating")]

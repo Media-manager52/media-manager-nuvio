@@ -210,6 +210,7 @@ impl Title {
             logo: self.logo.clone(),
             wide: if self.wide.is_empty() { String::new() } else { format!("{IMAGE}/w780{}", self.wide) },
             runtime: Some(self.runtime).filter(|minutes| *minutes > 0 && !self.series),
+            cinema: false,
             release_info: self.year.to_string(),
             imdb_rating: Some((self.best_rating() * 10.0).round() / 10.0).filter(|r| *r > 0.0),
             genres: self.genres.iter().take(4).cloned().collect(),

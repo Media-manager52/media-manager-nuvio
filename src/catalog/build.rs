@@ -365,10 +365,9 @@ async fn build_one(
         }
         rows::put(&mut new, &w.row.id, items);
     }
-    let cinema = titles.values().flatten().filter(|title| !available.at_home(title)).map(|title| title.imdb.clone()).collect();
-    rows::extend(&settings, &mut new, &cinema);
+    rows::extend(&settings, &mut new);
     rows::unions(&settings, &mut new);
-    rows::vary(&settings, &mut new, &cinema, today.month());
+    rows::vary(&settings, &mut new, today.month());
 
     if new.is_empty() {
         bail!("Der kom ingen titler");

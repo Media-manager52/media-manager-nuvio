@@ -182,7 +182,7 @@ mod tests {
             assert_eq!(plan.rows.iter().any(|r| r.teen), teen, "{file}");
             assert!(plan.rows.iter().any(|r| r.on_home(6)), "{file}");
             // A typing mistake would quietly leave the row out.
-            let personal = ["new-episodes", "upcoming-episodes", "ready-movies", "ready-series"];
+            let personal = ["mm-til-dig", "new-episodes", "upcoming-episodes", "ready-movies", "ready-series"];
             let known = |id: &String| personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12));
             assert_eq!(plan.front_page.iter().find(|id| !known(id)), None, "{file}");
         }

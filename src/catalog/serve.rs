@@ -25,6 +25,7 @@ const VERSION: &str = "3.14.0";
 const PAGE: usize = 100;
 
 pub const WATCHLIST: &str = "mm-min-liste";
+const FOR_YOU: &str = "mm-til-dig";
 const READY_FOR_YOU: &str = "mm-klar-til-dig";
 const READY_FILMS: &str = "ready-movies";
 const READY_SERIES: &str = "ready-series";
@@ -55,7 +56,7 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
     let view = data::view(app, viewer.person.profile);
     let family = view.plan.rows.iter().filter(|row| row.filled == Filled::Playback).map(|row| row.id.as_str());
     let mut filled = HashMap::new();
-    for id in [WATCHLIST, READY_FOR_YOU, READY_FILMS, READY_SERIES].into_iter().chain(family) {
+    for id in [WATCHLIST, FOR_YOU, READY_FOR_YOU, READY_FILMS, READY_SERIES].into_iter().chain(family) {
         filled.insert(id, personal_row(app, viewer, &view, id).await);
     }
     let month = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).month();
@@ -149,8 +150,12 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
         out.push(entry("series", NEW_EPISODES, "Nye afsnit", true, &[&skip]));
         out.push(entry("series", COMING_EPISODES, "Kommende afsnit", true, &[&skip]));
     }
-    for (kind, id, name) in [("movie", READY_FILMS, "Klar med det samme · Film"), ("series", READY_SERIES, "Klar med det samme · Serier")]
-    {
+    let personal = [
+        ("movie", FOR_YOU, "Til dig"),
+        ("movie", READY_FILMS, "Klar med det samme · Film"),
+        ("series", READY_SERIES, "Klar med det samme · Serier"),
+    ];
+    for (kind, id, name) in personal {
         if !titles(id).is_empty() {
             out.push(entry(kind, id, name, true, &[&skip, &genre]));
         }
@@ -208,7 +213,7 @@ fn source<'a>(view: &'a View, profile: Profile, tmdb: bool, kind: &str, id: &'a 
     let only = |wanted: Kind| (media == Some(wanted)).then_some(wanted);
     match id {
         WATCHLIST | READY_FOR_YOU => return Some(Source::Personal(Some(media?))),
-        READY_FILMS => return Some(Source::Personal(Some(only(Kind::Movie)?))),
+        READY_FILMS | FOR_YOU => return Some(Source::Personal(Some(only(Kind::Movie)?))),
         READY_SERIES | NEW_EPISODES | COMING_EPISODES => return Some(Source::Personal(Some(only(Kind::Series)?))),
         SEARCH_FILMS | SEARCH_SERIES => {
             let kind = only(if id == SEARCH_FILMS { Kind::Movie } else { Kind::Series })?;

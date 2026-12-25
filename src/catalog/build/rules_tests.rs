@@ -1,6 +1,4 @@
 //! What a title is, and which rows it may be in.
-use std::collections::HashSet;
-
 use serde_json::{Value, json};
 
 use super::{
@@ -235,7 +233,7 @@ fn ids(rows: &Rows, row: &str) -> Vec<String> {
 #[test]
 fn a_genre_row_takes_what_other_rows_found() {
     let mut rows: Rows = [
-        ("english-movies-action".to_string(), vec![item("seed", "en", "Action", "movie", 5.0)]),
+        ("english-movies-action".to_string(), vec![Item { cinema: true, ..item("seed", "en", "Action", "movie", 5.0) }]),
         (
             "other".into(),
             vec![
@@ -250,7 +248,7 @@ fn a_genre_row_takes_what_other_rows_found() {
         ),
     ]
     .into();
-    rows::extend(&settings("catalogs.json"), &mut rows, &HashSet::from(["seed".to_string()]));
+    rows::extend(&settings("catalogs.json"), &mut rows);
     assert_eq!(ids(&rows, "english-movies-action"), ["extra", "seed"], "the one in the cinemas is last");
     assert_eq!(ids(&rows, "english-series-action-og-eventyr"), ["series"]);
     assert_eq!(rows["other"].len(), 7);
@@ -349,15 +347,18 @@ fn a_title_is_among_the_first_of_one_front_page_row_only() {
         [("new", 0..20), ("jul", 12..36), ("a", 0..40), ("b", 0..60), ("short", 0..15)].map(|(id, r)| (id.to_string(), films(r))),
     );
     let mut all = before.clone();
-    rows::vary(&settings, &mut all, &HashSet::new(), 3);
+    rows::vary(&settings, &mut all, 3);
     assert_eq!(ids(&all, "new"), (0..20).collect::<Vec<_>>());
     assert_eq!(ids(&all, "a"), (12..24).chain(0..12).chain(24..40).collect::<Vec<_>>());
     assert_eq!(ids(&all, "b"), (24..36).chain(0..24).chain(36..60).collect::<Vec<_>>());
     assert_eq!(ids(&all, "short"), (0..15).collect::<Vec<_>>(), "too few others");
     let mut all = before.clone();
-    rows::vary(&settings, &mut all, &HashSet::new(), 12);
+    rows::vary(&settings, &mut all, 12);
     assert_eq!(ids(&all, "a")[..12], (24..36).collect::<Vec<_>>(), "after the Christmas row");
     let mut all = before;
-    rows::vary(&settings, &mut all, &(12..20).map(|n| n.to_string()).collect(), 3);
+    for film in &mut all.get_mut("a").unwrap()[12..20] {
+        film.cinema = true;
+    }
+    rows::vary(&settings, &mut all, 3);
     assert_eq!(ids(&all, "a")[..12], (20..32).collect::<Vec<_>>(), "none from the cinemas");
 }
