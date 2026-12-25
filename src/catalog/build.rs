@@ -390,6 +390,7 @@ async fn build_one(
     let snapshot = Snapshot { generated_at: Utc::now().to_rfc3339(), source: "tmdb+mdblist".into(), catalogs: new };
     write(&snapshot_path(app, profile), &serde_json::to_vec(&snapshot)?)?;
     app.db.set_setting(&built_with(profile), &hash(&raw))?;
+    super::picture::tidy(app);
     Ok(report)
 }
 

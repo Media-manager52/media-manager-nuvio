@@ -3,6 +3,21 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// The ten films most people watch now, with numbers.
+pub const TOP: &str = "mm-top-10";
+/// New Danish films and series in turn.
+pub const DANISH: &str = "mm-dansk";
+
+/// The rows a row of the front page is put together from. They need not be on
+/// it themselves.
+pub fn made_of(id: &str) -> &'static [&'static str] {
+    match id {
+        TOP => &["english-movies-populre-film-lige-nu"],
+        DANISH => &["danish-movies-nye-danske-film", "danish-series-nyeste-danske-serier"],
+        _ => &[],
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -161,11 +176,11 @@ pub struct Filter {
 }
 
 impl Settings {
-    /// `front_page` decides alone which rows are on it.
+    /// `front_page` decides alone which rows are on it, or are part of one that is.
     fn with_front_page(mut self) -> Settings {
         if !self.front_page.is_empty() {
             let rows = self.libraries.iter_mut().flat_map(|library| &mut library.rows);
-            rows.for_each(|row| row.home = self.front_page.contains(&row.id));
+            rows.for_each(|row| row.home = self.front_page.iter().any(|id| *id == row.id || made_of(id).contains(&row.id.as_str())));
         }
         self
     }

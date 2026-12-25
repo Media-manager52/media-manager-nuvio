@@ -303,17 +303,68 @@ fn the_front_page_has_its_own_order() {
     let got = lines(&listed(&view, Profile::Main, true, 6, &filled));
     let want = ["movie/mm-min-liste/Min liste", "series/mm-min-liste/Min liste", "series/new-episodes/Nye afsnit/home"];
     assert_eq!(got[..3], want);
-    let rows: Vec<_> = got[3..8].iter().map(|line| line.split('/').nth(1).unwrap()).collect();
-    // One it does not name comes after; then the rows only in Discover.
-    assert_eq!(rows, ["dk-all", "ready-movies", "dk-new", "upcoming-episodes", "dks-new"]);
+    let home: Vec<_> = got.iter().filter(|line| line.ends_with("/home")).map(|line| line.split('/').nth(1).unwrap()).collect();
+    assert_eq!(home, ["new-episodes", "dk-all", "ready-movies", "dk-new"], "only the ones it names");
 }
 
 #[test]
 fn a_wide_card_has_its_own_picture() {
-    let item = Item { id: "tt1".into(), poster: "p".into(), wide: "w".into(), logo: "l".into(), runtime: Some(98), ..Default::default() };
-    let picked = |meta: Value| (meta["poster"].clone(), meta["posterShape"].clone(), meta["logo"].clone(), meta["runtime"].clone());
-    assert_eq!(picked(wide_card(&item, Kind::Movie)), ("w".into(), "landscape".into(), "l".into(), "98 min".into()));
-    assert_eq!(picked(card(&item, Some(Kind::Movie))), ("p".into(), Value::Null, "l".into(), "98 min".into()));
-    let old = Item { wide: String::new(), ..item };
-    assert_eq!(picked(wide_card(&old, Kind::Movie)), ("p".into(), Value::Null, "l".into(), "98 min".into()));
+    let at = |file: &str| format!("https://image.tmdb.org/t/p/w500/{file}");
+    let item = Item {
+        id: "tt1".into(),
+        name: "N".into(),
+        poster: at("p.jpg"),
+        wide: at("w.jpg"),
+        background: at("b.jpg"),
+        logo: at("l.png"),
+        ..Default::default()
+    };
+    let picked = |item: &Item, badge: &str| {
+        let meta = wide_card(item, Kind::Movie, "https://addon.test/t", badge);
+        (meta["poster"].as_str().unwrap().replace("https://addon.test/t/card/", "card:"), meta["posterShape"] == "landscape")
+    };
+    assert_eq!(picked(&item, ""), ("card:wide/b.jpg/l.png/N/-.jpg".into(), true));
+    assert_eq!(picked(&item, "I dag"), ("card:wide/b.jpg/l.png/N/I%20dag.jpg".into(), true));
+    let item = Item { logo: String::new(), ..item };
+    assert_eq!(picked(&item, ""), (at("w.jpg"), true), "TMDB's own has the title in it");
+    assert_eq!(picked(&item, "I dag"), ("card:wide/b.jpg/-/N/I%20dag.jpg".into(), true));
+    let item = Item { wide: String::new(), background: String::new(), ..item };
+    assert_eq!(picked(&item, "I dag"), (at("p.jpg"), false));
+}
+
+#[tokio::test]
+async fn rows_put_together_from_others() {
+    let films = |id: &str, count: usize| {
+        (0..count)
+            .map(|n| json!({ "id": format!("tt{id}{n}"), "type": "movie", "name": "F", "poster": format!("https://image.tmdb.org/t/p/w500/{n}.jpg"), "cinema": n == 1 }))
+            .collect::<Vec<_>>()
+    };
+    let shows = [json!({ "id": "tt90", "type": "series", "name": "S" })];
+    let settings = json!({ "front_page": [DANISH, TOP], "libraries": [
+        { "id": "e", "name": "Engelske film", "type": "movie", "rows": [{ "id": "english-movies-populre-film-lige-nu", "name": "Populære" }] },
+        { "id": "d", "name": "Danske film", "type": "movie", "rows": [{ "id": "danish-movies-nye-danske-film", "name": "Nye" }] },
+        { "id": "s", "name": "Danske serier", "type": "series", "rows": [{ "id": "danish-series-nyeste-danske-serier", "name": "Nye" }] }] });
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    let viewer = Viewer { base_url: "https://addon.test/t".into(), ..Default::default() };
+    std::fs::write(settings::path(&app, Profile::Main), settings.to_string()).unwrap();
+    let catalogs = json!({ "catalogs": {
+        "english-movies-populre-film-lige-nu": films("1", 14), "danish-movies-nye-danske-film": films("2", 3), "danish-series-nyeste-danske-serier": shows } });
+    std::fs::write(data::path(&app, Profile::Main), catalogs.to_string()).unwrap();
+
+    let home: Vec<String> =
+        lines(manifest(&app, &viewer).await["catalogs"].as_array().unwrap()).into_iter().filter(|l| l.ends_with("/home")).collect();
+    assert_eq!(home, ["Danske film/mm-dansk/Dansk lige nu/home", "movie/mm-top-10/Top 10 lige nu/home"], "not the rows they are made of");
+    let metas = async |kind: &str, id: &str, extra: &str| {
+        catalog(&app, &viewer, kind, id, extra).await.unwrap().unwrap()["metas"].as_array().unwrap().clone()
+    };
+    let top = metas("movie", TOP, "").await;
+    assert_eq!((top.len(), &top[1]["id"], &top[1]["posterShape"]), (10, &json!("tt12"), &json!("square")), "none from the cinemas");
+    assert_eq!(top[9]["poster"], "https://addon.test/t/card/top/10/10.jpg.jpg");
+    let danish = metas(DANISH_SHELF, DANISH, "").await;
+    assert_eq!(
+        danish.iter().map(|m| (m["id"].as_str().unwrap(), m["type"].as_str().unwrap())).collect::<Vec<_>>(),
+        [("tt20", "movie"), ("tt90", "series"), ("tt21", "movie"), ("tt22", "movie")]
+    );
+    assert!(metas(DANISH_SHELF, DANISH, "skip=100").await.is_empty());
 }

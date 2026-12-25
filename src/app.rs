@@ -44,6 +44,7 @@ pub struct Hosts {
     pub mdblist: String,
     pub wikipedia: String,
     pub sportsdb: String,
+    pub images: String,
 }
 
 impl Default for Hosts {
@@ -55,6 +56,7 @@ impl Default for Hosts {
             mdblist: "https://api.mdblist.com".into(),
             wikipedia: "https://en.wikipedia.org".into(),
             sportsdb: "https://www.thesportsdb.com/api/v1/json/123".into(),
+            images: "https://image.tmdb.org/t/p".into(),
         }
     }
 }
@@ -116,8 +118,15 @@ impl App {
     pub fn test(folder: &std::path::Path, change: impl FnOnce(&mut Config, &mut Hosts)) -> App {
         // Nothing in a test may reach the internet by accident.
         let nowhere = || "http://127.0.0.1:9".to_string();
-        let mut hosts =
-            Hosts { tmdb: nowhere(), tvdb: nowhere(), cinemeta: nowhere(), mdblist: nowhere(), wikipedia: nowhere(), sportsdb: nowhere() };
+        let mut hosts = Hosts {
+            tmdb: nowhere(),
+            tvdb: nowhere(),
+            cinemeta: nowhere(),
+            mdblist: nowhere(),
+            wikipedia: nowhere(),
+            sportsdb: nowhere(),
+            images: nowhere(),
+        };
         let mut config = Config {
             listen: "127.0.0.1:0".into(),
             public_url: "https://addon.test".into(),

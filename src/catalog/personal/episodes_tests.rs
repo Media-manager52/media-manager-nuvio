@@ -73,8 +73,9 @@ fn an_american_evening_gets_the_danish_day() {
         [(None, Some(episode(1, 5, "", "2026-12-01"))), (Some(episode(1, 5, "", "2026-12-01")), Some(episode(1, 6, "", "2026-12-08")))]
     {
         let saved = Shows::from([("tt1".into(), Show { last, next, ..Default::default() })]);
-        let line =
-            |mode, today: &str| cards(&[&item], &saved, mode, 30, day(today)).pop().map(|card| card.release_info).unwrap_or_default();
+        let line = |mode, today: &str| {
+            cards(&[&item], &saved, mode, 30, day(today), |_, _| false).pop().map(|card| card.release_info).unwrap_or_default()
+        };
         assert_eq!((&*line(Mode::New, "2026-12-01"), &*line(Mode::Upcoming, "2026-12-01")), ("", "I morgen · S1 E5"));
         assert_eq!(line(Mode::New, "2026-12-02"), "I dag · S1 E5");
         assert_eq!(line(Mode::New, "2026-12-03"), "I går · S1 E5");
@@ -106,7 +107,7 @@ fn rows_show_new_newest_first_and_upcoming_soonest_first() {
         ),
     ]);
     let shows = [&borgen, &matador, &other, &gone];
-    let row = |mode, days, today| cards(&shows, &saved, mode, days, today);
+    let row = |mode, days, today| cards(&shows, &saved, mode, days, today, |_, _| false);
     let lines = |items: &[Item]| items.iter().map(|i| format!("{} {}", i.id, i.release_info)).collect::<Vec<_>>();
 
     let new = row(Mode::New, 30, today);
@@ -122,6 +123,10 @@ fn rows_show_new_newest_first_and_upcoming_soonest_first() {
     // The announced episode moves to the other row without asking TMDB again.
     let later = day("2026-12-04");
     assert_eq!(lines(&row(Mode::New, 30, later)), ["tt1 I går · S4 E5", "tt3 Ons. 2. dec. · S2 E2"]);
+    // This week's episodes of a series somebody follows come first.
+    let followed = |today: &str| lines(&cards(&shows, &saved, Mode::New, 30, day(today), |id, _| id == "tt3")).remove(0);
+    assert_eq!(followed("2026-12-04"), "tt3 Ons. 2. dec. · S2 E2");
+    assert_eq!(followed("2026-12-15"), "tt1 Tor. 3. dec. · S4 E5");
     assert_eq!(lines(&row(Mode::Upcoming, 365, later)), [""; 0]);
 }
 

@@ -156,18 +156,28 @@ pub fn saved(app: &App) -> Shows {
     app.db.setting(SAVED).inspect_err(|error| tracing::warn!("saved episodes: {error:#}")).ok().flatten().unwrap_or_default()
 }
 
-pub fn row(app: &App, profile: Profile, settings: &Settings, library: Option<&str>, mode: Mode, days: u32) -> Vec<Item> {
+/// `first`: the series this person follows.
+pub fn row(
+    app: &App,
+    profile: Profile,
+    settings: &Settings,
+    library: Option<&str>,
+    mode: Mode,
+    days: u32,
+    first: impl Fn(&str, &Episode) -> bool,
+) -> Vec<Item> {
     let snapshot = data::current(app, profile);
     let shows = shows(settings, &snapshot, profile, library);
-    let mut items = cards(&shows, &saved(app), mode, days, today(Utc::now()));
+    let mut items = cards(&shows, &saved(app), mode, days, today(Utc::now()), first);
     items.retain(|item| may_open(app, profile, Kind::Series, &item.id));
     items
 }
 
 /// New: aired in the last `days`, newest first. Upcoming: in the coming `days`,
 /// soonest first. The same day keeps library order: Danish series before English.
-fn cards(shows: &[&Item], saved: &Shows, mode: Mode, days: u32, today: NaiveDate) -> Vec<Item> {
-    let mut found: Vec<(i64, Item)> = Vec::new();
+/// This week's episodes of the series in `first` come before all others.
+fn cards(shows: &[&Item], saved: &Shows, mode: Mode, days: u32, today: NaiveDate, first: impl Fn(&str, &Episode) -> bool) -> Vec<Item> {
+    let mut found: Vec<((bool, i64), Item)> = Vec::new();
     for item in shows {
         let Some(show) = saved.get(&item.id) else { continue };
         let episode = match mode {
@@ -178,10 +188,11 @@ fn cards(shows: &[&Item], saved: &Shows, mode: Mode, days: u32, today: NaiveDate
         let distance = (out_on(episode.air_date, item) - today).num_days().abs();
         if days == 0 || distance <= i64::from(days) {
             // Each row looks one way only, so the distance orders both.
-            found.push((distance, episode_card(item, show, episode, mode, today)));
+            let later = distance > 7 || !first(&item.id, episode);
+            found.push(((later, distance), episode_card(item, show, episode, mode, today)));
         }
     }
-    found.sort_by_key(|(distance, _)| *distance);
+    found.sort_by_key(|(order, _)| *order);
     found.into_iter().map(|(_, item)| item).collect()
 }
 

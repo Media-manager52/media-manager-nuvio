@@ -69,12 +69,19 @@ pub struct Snapshot {
     pub catalogs: HashMap<String, Vec<Item>>,
 }
 
-#[derive(Default)]
 pub struct State {
     main: RwLock<Held>,
     kids: RwLock<Held>,
+    /// How many pictures are drawn at a time.
+    pub drawing: tokio::sync::Semaphore,
     /// One title page is fetched ahead at a time.
     pub warming: tokio::sync::Mutex<()>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State { main: RwLock::default(), kids: RwLock::default(), drawing: tokio::sync::Semaphore::new(4), warming: Default::default() }
+    }
 }
 
 /// Time and size; None when the file is not there.

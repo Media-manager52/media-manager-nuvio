@@ -105,7 +105,7 @@ impl Plan {
                     teen: library.teen,
                     filled,
                     wide: row.wide,
-                    home: row.home,
+                    home: row.home && (settings.front_page.is_empty() || settings.front_page.iter().any(|front| front == id)),
                     home_months: row.home_months.clone(),
                 });
             }
@@ -183,7 +183,11 @@ mod tests {
             assert!(plan.rows.iter().any(|r| r.on_home(6)), "{file}");
             // A typing mistake would quietly leave the row out.
             let personal = ["mm-til-dig", "new-episodes", "upcoming-episodes", "ready-movies", "ready-series"];
-            let known = |id: &String| personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12));
+            let known = |id: &String| {
+                let parts = crate::catalog::settings::made_of(id);
+                let made = !parts.is_empty() && parts.iter().all(|part| plan.row(part).is_some_and(|row| !row.on_home(12)));
+                made || personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12))
+            };
             assert_eq!(plan.front_page.iter().find(|id| !known(id)), None, "{file}");
         }
     }

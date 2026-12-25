@@ -22,24 +22,11 @@
   "front_page": [
     "new-episodes",
     "mm-til-dig",
+    "mm-top-10",
     "english-movies-nye-engelske-film",
+    "mm-dansk",
     "christmas-movies-familiejulefilm",
-    "danish-movies-nye-danske-film",
-    "ready-movies",
-    "english-movies-populre-film-lige-nu",
-    "english-series-populre-serier-lige-nu",
-    "danish-series-nyeste-danske-serier",
-    "english-movies-action",
-    "family-popular",
-    "english-movies-komedie",
-    "classic-danish-movies-komedieklassikere",
-    "english-movies-science-fiction",
-    "ready-series",
-    "english-movies-thriller",
-    "kids-movies-nye-brnefilm",
-    "english-movies-publikumsfavoritter",
-    "danish-series-dr",
-    "upcoming-episodes"
+    "ready-movies"
   ],
   "libraries": [
     {
@@ -457,6 +444,7 @@
           "name": "Familiejulefilm",
           "prefix": false,
           "enabled": true,
+          "wide": true,
           "match": {
             "genres_any": [
               "Family",

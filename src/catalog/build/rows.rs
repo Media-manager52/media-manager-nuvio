@@ -13,7 +13,7 @@ use super::{
 };
 use crate::catalog::{
     data::Item,
-    settings::{Filter, Library, Row, Settings},
+    settings::{self, Filter, Library, Row, Settings},
 };
 
 pub type Rows = HashMap<String, Vec<Item>>;
@@ -115,6 +115,9 @@ pub fn vary(settings: &Settings, rows: &mut Rows, month: u32) {
     let known: HashMap<&str, &Row> = settings.libraries.iter().flat_map(|l| &l.rows).map(|r| (r.id.as_str(), r)).collect();
     let mut seen = HashSet::new();
     for id in &settings.front_page {
+        for part in settings::made_of(id) {
+            seen.extend(rows.get(*part).into_iter().flat_map(|items| items.iter().take(SEEN)).map(|item| item.id.clone()));
+        }
         let row = known.get(id.as_str());
         // Christmas films are not on the front page in March.
         if row.is_some_and(|row| !row.home_months.is_empty() && !row.home_months.contains(&month)) {
