@@ -291,3 +291,29 @@ async fn a_row_from_the_files() {
     assert_eq!(ids("series", "unge-pop", "").await.unwrap(), [""; 0]);
     assert_eq!(ids("movie", "mm-movies", "").await, None);
 }
+
+#[test]
+fn the_front_page_has_its_own_order() {
+    let settings = LIBRARIES.replacen('{', r#"{"front_page":["new-episodes","dk-all","ready-movies","dk-new"],"#, 1);
+    let path = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(&path, settings).unwrap();
+    let mut view = danish();
+    view.plan = crate::catalog::data::plan::Plan::new(&crate::catalog::settings::load(path.path()).unwrap()).into();
+    let filled = HashMap::from([(WATCHLIST, films(1)), (READY_FILMS, films(1))]);
+    let got = lines(&listed(&view, Profile::Main, true, 6, &filled));
+    let want = ["movie/mm-min-liste/Min liste", "series/mm-min-liste/Min liste", "series/new-episodes/Nye afsnit/home"];
+    assert_eq!(got[..3], want);
+    let rows: Vec<_> = got[3..8].iter().map(|line| line.split('/').nth(1).unwrap()).collect();
+    // One it does not name comes after; then the rows only in Discover.
+    assert_eq!(rows, ["dk-all", "ready-movies", "dk-new", "upcoming-episodes", "dks-new"]);
+}
+
+#[test]
+fn a_wide_card_has_its_own_picture() {
+    let item = Item { id: "tt1".into(), poster: "p".into(), wide: "w".into(), logo: "l".into(), runtime: Some(98), ..Default::default() };
+    let picked = |meta: Value| (meta["poster"].clone(), meta["posterShape"].clone(), meta["logo"].clone(), meta["runtime"].clone());
+    assert_eq!(picked(wide_card(&item, Kind::Movie)), ("w".into(), "landscape".into(), "l".into(), "98 min".into()));
+    assert_eq!(picked(card(&item, Some(Kind::Movie))), ("p".into(), Value::Null, "l".into(), "98 min".into()));
+    let old = Item { wide: String::new(), ..item };
+    assert_eq!(picked(wide_card(&old, Kind::Movie)), ("p".into(), Value::Null, "l".into(), "98 min".into()));
+}

@@ -1,5 +1,15 @@
 {
-  "match": {"original_language_any": ["da", "en", "sv", "no", "nb", "nn", "xx"]},
+  "match": {
+    "original_language_any": [
+      "da",
+      "en",
+      "sv",
+      "no",
+      "nb",
+      "nn",
+      "xx"
+    ]
+  },
   "episodes_exclude_note": "Svengoolie, Good Mythical Morning, Critical Role, TNA iMPACT!, AEW Dynamite, Strictly Come Dancing: It Takes Two — kept out of Nye afsnit/Kommende afsnit only.",
   "episodes_exclude": [
     "tt0414777",
@@ -8,6 +18,28 @@
     "tt0421463",
     "tt10691888",
     "tt0439401"
+  ],
+  "front_page": [
+    "new-episodes",
+    "mm-til-dig",
+    "english-movies-nye-engelske-film",
+    "christmas-movies-familiejulefilm",
+    "danish-movies-nye-danske-film",
+    "ready-movies",
+    "english-movies-populre-film-lige-nu",
+    "english-series-populre-serier-lige-nu",
+    "danish-series-nyeste-danske-serier",
+    "english-movies-action",
+    "family-popular",
+    "english-movies-komedie",
+    "classic-danish-movies-komedieklassikere",
+    "english-movies-science-fiction",
+    "ready-series",
+    "english-movies-thriller",
+    "kids-movies-nye-brnefilm",
+    "english-movies-publikumsfavoritter",
+    "danish-series-dr",
+    "upcoming-episodes"
   ],
   "libraries": [
     {
@@ -54,8 +86,7 @@
             "year_min": 2015
           },
           "sort": "available_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "danish-movies-nyt-pa-streaming",
@@ -104,8 +135,7 @@
             ]
           },
           "sort": "created_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "danish-movies-komedier",
@@ -283,8 +313,7 @@
             ]
           },
           "sort": "created_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "classic-danish-movies-film-fr-1950",
@@ -437,7 +466,6 @@
           },
           "sort": "created_desc",
           "limit": 100,
-          "home": true,
           "home_months": [
             11,
             12
@@ -582,8 +610,7 @@
             "runtime_min": 60
           },
           "sort": "available_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "kids-movies-danske-klassikere",
@@ -792,6 +819,24 @@
           "enabled": true
         },
         {
+          "id": "english-movies-nye-engelske-film",
+          "name": "Nye engelske film",
+          "prefix": false,
+          "enabled": true,
+          "match": {
+            "year_min": 2015,
+            "votes_min": 3000
+          },
+          "sort": "available_desc",
+          "available_in": [
+            "DK",
+            "US"
+          ],
+          "limit": 100,
+          "note": "Kendte film, senest kommet hjem først.",
+          "wide": true
+        },
+        {
           "id": "english-movies-populre-film-lige-nu",
           "name": "Populære film lige nu",
           "prefix": false,
@@ -799,7 +844,6 @@
           "sort": "list",
           "limit": 50,
           "note": "Ejerens MDBList-liste populære-film-lige-nu.",
-          "home": true,
           "mdblist": "mdblist-j6vvf1/populære-film-lige-nu"
         },
         {
@@ -828,7 +872,6 @@
           "sort": "list",
           "limit": 60,
           "note": "Ejerens MDBList-liste nyt-på-streaming-danmark.",
-          "home": false,
           "mdblist": "mdblist-j6vvf1/nyt-på-streaming-danmark"
         },
         {
@@ -1940,8 +1983,7 @@
           "prefix": false,
           "enabled": true,
           "sort": "year_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "danish-series-mest-populre",
@@ -2005,8 +2047,7 @@
             ]
           },
           "sort": "created_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "danish-series-krimi-og-mystik",
@@ -2019,8 +2060,7 @@
             ]
           },
           "sort": "created_desc",
-          "limit": 100,
-          "home": true
+          "limit": 100
         },
         {
           "id": "danish-series-tv-2",
@@ -2421,8 +2461,8 @@
           "sort": "list",
           "limit": 50,
           "note": "Ejerens MDBList-liste populære-serier-lige-nu.",
-          "home": true,
-          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu"
+          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu",
+          "wide": true
         },
         {
           "id": "english-series-nye-serier-fra-2026",
@@ -2440,8 +2480,7 @@
           "enabled": false,
           "sort": "year_desc",
           "limit": 40,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har.",
-          "home": true
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
         },
         {
           "id": "english-series-nyt-pa-netflix",
@@ -3151,7 +3190,6 @@
           "id": "family-popular",
           "name": "Populært i familien",
           "prefix": false,
-          "home": true,
           "playback": "family_popular",
           "limit": 40,
           "note": "Titler, som profilen har set mest de sidste 30 dage. Bygges fra afspilningshistorikken."

@@ -25,6 +25,7 @@ const VERSION: &str = "3.14.0";
 const PAGE: usize = 100;
 
 pub const WATCHLIST: &str = "mm-min-liste";
+const FOR_YOU: &str = "mm-til-dig";
 const READY_FOR_YOU: &str = "mm-klar-til-dig";
 const READY_FILMS: &str = "ready-movies";
 const READY_SERIES: &str = "ready-series";
@@ -55,7 +56,7 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
     let view = data::view(app, viewer.person.profile);
     let family = view.plan.rows.iter().filter(|row| row.filled == Filled::Playback).map(|row| row.id.as_str());
     let mut filled = HashMap::new();
-    for id in [WATCHLIST, READY_FOR_YOU, READY_FILMS, READY_SERIES].into_iter().chain(family) {
+    for id in [WATCHLIST, FOR_YOU, READY_FOR_YOU, READY_FILMS, READY_SERIES].into_iter().chain(family) {
         filled.insert(id, personal_row(app, viewer, &view, id).await);
     }
     let month = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).month();
@@ -149,8 +150,12 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
         out.push(entry("series", NEW_EPISODES, "Nye afsnit", true, &[&skip]));
         out.push(entry("series", COMING_EPISODES, "Kommende afsnit", true, &[&skip]));
     }
-    for (kind, id, name) in [("movie", READY_FILMS, "Klar med det samme · Film"), ("series", READY_SERIES, "Klar med det samme · Serier")]
-    {
+    let personal = [
+        ("movie", FOR_YOU, "Til dig"),
+        ("movie", READY_FILMS, "Klar med det samme · Film"),
+        ("series", READY_SERIES, "Klar med det samme · Serier"),
+    ];
+    for (kind, id, name) in personal {
         if !titles(id).is_empty() {
             out.push(entry(kind, id, name, true, &[&skip, &genre]));
         }
@@ -162,6 +167,15 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
     }
     for (shelf, id, name, _) in SPORTS.iter().filter(|(_, id, ..)| sport_shown(id, profile, tmdb)) {
         out.push(entry(shelf, id, name, false, &[&skip]));
+    }
+    // The TV shows the front page in this order until somebody changes it there.
+    let front = &view.plan.front_page;
+    if !front.is_empty() {
+        out.sort_by_key(|row| match row["id"].as_str() {
+            Some(WATCHLIST) => 0,
+            Some(id) if row["showInHome"] == true => front.iter().position(|front| front == id).unwrap_or(front.len()) + 1,
+            _ => usize::MAX,
+        });
     }
     out
 }
@@ -199,7 +213,7 @@ fn source<'a>(view: &'a View, profile: Profile, tmdb: bool, kind: &str, id: &'a 
     let only = |wanted: Kind| (media == Some(wanted)).then_some(wanted);
     match id {
         WATCHLIST | READY_FOR_YOU => return Some(Source::Personal(Some(media?))),
-        READY_FILMS => return Some(Source::Personal(Some(only(Kind::Movie)?))),
+        READY_FILMS | FOR_YOU => return Some(Source::Personal(Some(only(Kind::Movie)?))),
         READY_SERIES | NEW_EPISODES | COMING_EPISODES => return Some(Source::Personal(Some(only(Kind::Series)?))),
         SEARCH_FILMS | SEARCH_SERIES => {
             let kind = only(if id == SEARCH_FILMS { Kind::Movie } else { Kind::Series })?;
@@ -279,6 +293,9 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
             page(items.iter().filter(|item| kind.is_none_or(|kind| item.is(kind)) && extra.has_genre(item)), kind, extra.skip)
         }
         Source::LibrarySearch(..) if extra.search.is_empty() => Vec::new(),
+        Source::Nightly(kind, rows) if view.plan.row(id).is_some_and(|row| row.wide) => {
+            titles(&view, profile, kind, &rows, &extra).skip(extra.skip).take(PAGE).map(|item| wide_card(item, kind)).collect()
+        }
         Source::Nightly(kind, rows) | Source::LibrarySearch(kind, rows) => {
             page(titles(&view, profile, kind, &rows, &extra), Some(kind), extra.skip)
         }
@@ -349,10 +366,14 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     };
     set("poster", &item.poster);
     set("background", &item.background);
+    set("logo", &item.logo);
     set("releaseInfo", &item.release_info);
     set("description", &item.description);
     if item.poster.is_empty() && item.id.starts_with("tt") {
         set("poster", &format!("https://images.metahub.space/poster/medium/{}/img", item.id));
+    }
+    if let Some(minutes) = item.runtime {
+        set("runtime", &format!("{minutes} min"));
     }
     if let Some(rating) = item.imdb_rating {
         set("imdbRating", &format!("{rating:.1}"));
@@ -364,6 +385,16 @@ fn card(item: &Item, kind: Option<Kind>) -> Value {
     let genres = genres::danish(&item.genres);
     if !genres.is_empty() {
         meta["genres"] = genres.into();
+    }
+    meta
+}
+
+/// Titles from before the row became wide have no such picture yet.
+fn wide_card(item: &Item, kind: Kind) -> Value {
+    let mut meta = card(item, Some(kind));
+    if !item.wide.is_empty() {
+        meta["poster"] = item.wide.as_str().into();
+        meta["posterShape"] = "landscape".into();
     }
     meta
 }

@@ -1,6 +1,7 @@
 //! Rows that depend on the person or the day: new and coming episodes, ready to
 //! start, and the watchlist.
 pub mod episodes;
+mod suggested;
 mod tonight;
 mod watched;
 mod watchlist;
@@ -17,6 +18,7 @@ use crate::{
 
 pub const MY_LIST: &str = "mm-min-liste";
 pub const READY_FOR_YOU: &str = "mm-klar-til-dig";
+pub const FOR_YOU: &str = "mm-til-dig";
 pub const READY_MOVIES: &str = "ready-movies";
 pub const READY_SERIES: &str = "ready-series";
 pub const NEW_EPISODES: &str = "new-episodes";
@@ -29,6 +31,7 @@ pub async fn row(app: &App, viewer: &Viewer, row: &str) -> Option<Vec<Item>> {
     let profile = viewer.person.profile;
     Some(match row {
         MY_LIST => watchlist::saved(app, &viewer.person.id, profile),
+        FOR_YOU => suggested::row(app, &viewer.person).await,
         READY_FOR_YOU => {
             let mut items = watched::ready(app, profile, Kind::Movie, watched::FOR_YOU_LIMIT, true).await;
             items.extend(watched::ready(app, profile, Kind::Series, watched::FOR_YOU_LIMIT, true).await);

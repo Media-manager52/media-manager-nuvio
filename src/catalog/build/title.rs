@@ -31,6 +31,8 @@ pub struct Title {
     /// TMDB says so; MDBList may later name another language.
     pub danish: bool,
     pub background: String,
+    pub logo: String,
+    pub wide: String,
     pub year: i32,
     pub released: String,
     pub genres: Vec<String>,
@@ -110,6 +112,8 @@ impl Title {
             danish_poster: danish_poster(d),
             danish: language == "da",
             background: text(&d["backdrop_path"]),
+            wide: with_words(&d["images"]["backdrops"]),
+            logo: crate::meta::page::danish::logo(&d["images"]["logos"]),
             year: released.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0),
             released,
             genres: names(&d["genres"]),
@@ -203,6 +207,10 @@ impl Title {
             name: self.name.clone(),
             poster: self.poster.clone(),
             background: if self.background.is_empty() { String::new() } else { format!("{IMAGE}/w1280{}", self.background) },
+            logo: self.logo.clone(),
+            wide: if self.wide.is_empty() { String::new() } else { format!("{IMAGE}/w780{}", self.wide) },
+            runtime: Some(self.runtime).filter(|minutes| *minutes > 0 && !self.series),
+            cinema: false,
             release_info: self.year.to_string(),
             imdb_rating: Some((self.best_rating() * 10.0).round() / 10.0).filter(|r| *r > 0.0),
             genres: self.genres.iter().take(4).cloned().collect(),
@@ -214,11 +222,21 @@ impl Title {
 }
 
 fn danish_poster(d: &Value) -> String {
+    best_picture(&d["images"]["posters"], "da")
+}
+
+/// A picture with a language has the title in it.
+fn with_words(backdrops: &Value) -> String {
+    let danish = best_picture(backdrops, "da");
+    if danish.is_empty() { best_picture(backdrops, "en") } else { danish }
+}
+
+fn best_picture(pictures: &Value, language: &str) -> String {
     let score = |p: &Value| p["vote_average"].as_f64().unwrap_or(0.0) * 10.0 + p["vote_count"].as_f64().unwrap_or(0.0);
     let mut best: Option<&Value> = None;
-    for poster in list(&d["images"]["posters"]).iter().filter(|p| p["iso_639_1"] == "da" && !text(&p["file_path"]).is_empty()) {
-        if best.is_none_or(|b| score(poster) > score(b)) {
-            best = Some(poster);
+    for picture in list(pictures).iter().filter(|p| p["iso_639_1"] == language && !text(&p["file_path"]).is_empty()) {
+        if best.is_none_or(|b| score(picture) > score(b)) {
+            best = Some(picture);
         }
     }
     best.map(|p| text(&p["file_path"])).unwrap_or_default()

@@ -23,6 +23,7 @@ pub struct Row {
     pub library: String,
     pub teen: bool,
     pub filled: Filled,
+    pub wide: bool,
     home: bool,
     home_months: Vec<u32>,
 }
@@ -54,11 +55,13 @@ pub struct Search {
 pub struct Plan {
     pub rows: Vec<Row>,
     pub searches: Vec<Search>,
+    /// Ids in the order of the front page; empty: the order of `rows`.
+    pub front_page: Vec<String>,
 }
 
 impl Plan {
     pub fn new(settings: &Settings) -> Plan {
-        let mut plan = Plan::default();
+        let mut plan = Plan { front_page: settings.front_page.clone(), ..Default::default() };
         for library in &settings.libraries {
             let kind = match library.r#type.as_str() {
                 "movie" => Kind::Movie,
@@ -101,6 +104,7 @@ impl Plan {
                     library: key.into(),
                     teen: library.teen,
                     filled,
+                    wide: row.wide,
                     home: row.home,
                     home_months: row.home_months.clone(),
                 });
@@ -177,6 +181,10 @@ mod tests {
             assert_eq!(plan.rows.len(), enabled, "{file}");
             assert_eq!(plan.rows.iter().any(|r| r.teen), teen, "{file}");
             assert!(plan.rows.iter().any(|r| r.on_home(6)), "{file}");
+            // A typing mistake would quietly leave the row out.
+            let personal = ["mm-til-dig", "new-episodes", "upcoming-episodes", "ready-movies", "ready-series"];
+            let known = |id: &String| personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12));
+            assert_eq!(plan.front_page.iter().find(|id| !known(id)), None, "{file}");
         }
     }
 }

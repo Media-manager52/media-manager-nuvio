@@ -206,6 +206,12 @@ impl Availability {
         (1, all.iter().filter_map(|(.., ahead)| *ahead).min().map_or(i64::MAX, |day| days(self.today, day)), 0)
     }
 
+    /// Can it be watched at home yet, here or in the USA? A film only shown in
+    /// cinemas has no good upload.
+    pub fn at_home(&self, title: &Title) -> bool {
+        title.home.as_ref().is_none_or(|home| COUNTRIES.iter().any(|country| self.country(&title.imdb, home, country).0))
+    }
+
     pub fn compare(&self, a: &Title, b: &Title, countries: &[String]) -> Ordering {
         let ((rank_a, week_a, votes_a), (rank_b, week_b, votes_b)) = (self.place(a, countries), self.place(b, countries));
         (rank_a, week_a)

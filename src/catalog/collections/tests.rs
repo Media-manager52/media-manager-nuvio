@@ -55,7 +55,9 @@ fn same_answer_as_the_old_program() {
         (Profile::Teen, "catalogs-kids.json", include_str!("teen.json")),
         (Profile::Kids, "catalogs-kids.json", include_str!("kids.json")),
     ] {
-        let settings = shipped(file);
+        let mut settings = shipped(file);
+        // The old program did not have this row.
+        settings.libraries.iter_mut().for_each(|l| l.rows.retain(|r| r.id != "english-movies-nye-engelske-film"));
         let rows = settings.libraries.iter().flat_map(|l| &l.rows).enumerate();
         let catalogs = rows.filter(|(n, _)| n % 7 != 3).map(|(n, row)| (row.id.clone(), vec![item(&format!("tt{n:07}"), "")])).collect();
         let snapshot = Snapshot { catalogs, ..Default::default() };

@@ -84,7 +84,12 @@ pub fn select(
             // Not out yet, unless picked by hand: this year's julekalender is
             // listed before it starts.
             let out = t.released <= today || t.curated;
-            let ok = t.year != 0 && out && matches(&every, &t) && (trusted || matches(&library.filter, &t)) && matches(&row.filter, &t);
+            let ok = t.year != 0
+                && out
+                && !(row.wide && t.wide.is_empty())
+                && matches(&every, &t)
+                && (trusted || matches(&library.filter, &t))
+                && matches(&row.filter, &t);
             (ok && seen.insert(t.imdb.clone())).then_some(t)
         })
         .collect();
@@ -93,7 +98,43 @@ pub fn select(
         "available_desc" => chosen.sort_by(|a, b| available.compare(a, b, &row.available_in)),
         sort => chosen.sort_by(|a, b| compare(sort, a, b)),
     }
-    chosen.iter().take(limit(row)).map(Title::item).collect()
+    if row.sort != "available_desc" {
+        // The most talked about films are often still in the cinemas only.
+        chosen.sort_by_key(|title| !available.at_home(title));
+    }
+    chosen.iter().take(limit(row)).map(|title| Item { cinema: !available.at_home(title), ..title.item() }).collect()
+}
+
+/// Titles of a row seen without scrolling.
+const SEEN: usize = 12;
+
+/// The biggest films would be first in half the rows of the front page. Each
+/// title is among the first of one row only; further on it is in all of them.
+/// Films only in the cinemas stay last.
+pub fn vary(settings: &Settings, rows: &mut Rows, month: u32) {
+    let known: HashMap<&str, &Row> = settings.libraries.iter().flat_map(|l| &l.rows).map(|r| (r.id.as_str(), r)).collect();
+    let mut seen = HashSet::new();
+    for id in &settings.front_page {
+        let row = known.get(id.as_str());
+        // Christmas films are not on the front page in March.
+        if row.is_some_and(|row| !row.home_months.is_empty() && !row.home_months.contains(&month)) {
+            continue;
+        }
+        let Some(items) = rows.get_mut(id) else { continue };
+        let other = items.iter().filter(|item| !seen.contains(&item.id) && !item.cinema).count();
+        // A row of new films keeps its order.
+        if other >= SEEN && row.is_none_or(|row| row.sort != "available_desc") {
+            let mut first = 0;
+            let (mut front, rest): (Vec<Item>, Vec<Item>) = std::mem::take(items).into_iter().partition(|item| {
+                let new = first < SEEN && !seen.contains(&item.id) && !item.cinema;
+                first += usize::from(new);
+                new
+            });
+            front.extend(rest);
+            *items = front;
+        }
+        seen.extend(items.iter().take(SEEN).map(|item| item.id.clone()));
+    }
 }
 
 pub fn limit(row: &Row) -> usize {
@@ -125,6 +166,7 @@ pub fn extend(settings: &Settings, rows: &mut Rows) {
                 rating(b).total_cmp(&rating(a)).then_with(|| norm(&a.name).cmp(&norm(&b.name))).then_with(|| a.id.cmp(&b.id))
             });
             items.extend(more.into_iter().cloned());
+            items.sort_by_key(|item| item.cinema);
             items.truncate(limit(row));
             put(rows, &row.id, items);
         }

@@ -10,6 +10,10 @@ pub struct Settings {
     #[serde(rename = "match")]
     pub filter: Filter,
     pub libraries: Vec<Library>,
+    /// The rows of the front page, in order, also the ones made for each person
+    /// (`new-episodes`, `ready-movies`). Empty: every row with `home`, in the
+    /// order of the libraries.
+    pub front_page: Vec<String>,
     /// IMDb ids kept out of the episode rows.
     pub episodes_exclude: Vec<String>,
     pub danish_titles: bool,
@@ -72,6 +76,8 @@ pub struct Row {
     pub sort: String,
     pub limit: u32,
     pub home: bool,
+    /// Wide cards with the title in the picture.
+    pub wide: bool,
     /// Months (1-12) the row may be on the front page; empty: all year.
     pub home_months: Vec<u32>,
     pub mdblist: Option<Value>,
@@ -101,6 +107,7 @@ impl Default for Row {
             sort: String::new(),
             limit: 100,
             home: false,
+            wide: false,
             home_months: Vec::new(),
             mdblist: None,
             tmdb: Map::new(),
@@ -153,9 +160,21 @@ pub struct Filter {
     pub commonsense: Option<bool>,
 }
 
+impl Settings {
+    /// `front_page` decides alone which rows are on it.
+    fn with_front_page(mut self) -> Settings {
+        if !self.front_page.is_empty() {
+            let rows = self.libraries.iter_mut().flat_map(|library| &mut library.rows);
+            rows.for_each(|row| row.home = self.front_page.contains(&row.id));
+        }
+        self
+    }
+}
+
 pub fn load(path: &std::path::Path) -> Result<Settings> {
     let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
+    let settings: Settings = serde_json::from_str(&text).with_context(|| format!("{} is not valid", path.display()))?;
+    Ok(settings.with_front_page())
 }
 
 /// `catalogs.json` for adults, `catalogs-kids.json` for Børn and Unge.
