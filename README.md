@@ -16,8 +16,9 @@ gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
 Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
 prøvet, før den gemmes, og virker med det samme uden genstart.
 
-Forsiden blander danske og engelske film og serier. Rækken “Til dig” foreslår
-film ud fra det, hver person har set.
+Forsiden har få rækker, og hver har et formål: nye afsnit med dag og nummer på
+billedet og dine egne serier først, forslag ud fra det, hver person har set,
+en top 10, nye film, dansk lige nu og film, der starter med det samme.
 
 **Lister klar på forhånd** · Programmet slår titlerne i dine rækker op i
 baggrunden, så listerne åbner med det samme. De første dage er det kun nogle af
@@ -93,8 +94,10 @@ settings file. The video comes through [AltMount](https://github.com/Media-manag
 The pages are in Danish. This is a beta. The easy way is the
 [Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
 
-The front page mixes Danish and English films and series. The row “Til dig”
-suggests films from what each person has watched.
+The front page has few rows, each with a purpose: new episodes with day and
+number in the picture and your own series first, suggestions from what each
+person has watched, a top ten, new films, new Danish titles, and films that
+start at once.
 
 The titles in your rows are looked up in the background, so their lists open at
 once. In the first days that is only some of them. It never uses all of an
