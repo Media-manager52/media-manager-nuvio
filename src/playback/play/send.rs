@@ -17,6 +17,9 @@ use tokio::sync::{Semaphore, mpsc};
 /// The first chunk is small so the picture starts early; later ones are large.
 const FIRST_CHUNK: u64 = 64 << 10;
 const CHUNK: u64 = 1 << 20;
+/// A read this slow is written in the log: it tells whether a player that
+/// stopped to wait was waiting for the file or for something after us.
+const SLOW: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 pub struct Reads {
@@ -213,7 +216,13 @@ impl Video {
 
     async fn read(&self, reads: &Reads, at: u64, length: u64) -> Result<Bytes, ReadError> {
         let file = self.file.clone();
-        reads.run(move || read_at(&file, at, length)).await
+        let asked = std::time::Instant::now();
+        let answer = reads.run(move || read_at(&file, at, length)).await;
+        let took = asked.elapsed();
+        if took >= SLOW {
+            tracing::warn!(seconds = took.as_secs(), at, size = self.size, "the file answered slowly; the player may have waited");
+        }
+        answer
     }
 
     /// Sends `part`. `sent` hears about every chunk handed to the connection,
