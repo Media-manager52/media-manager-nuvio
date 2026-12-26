@@ -321,7 +321,7 @@ pub fn person(p: &Person, public_url: &str, now: i64) -> String {
         copy("sets", "Samlinger til Nuvio", &format!("{base}/collections.json")),
         esc(app)
     );
-    out += &section("Installér", &install);
+    out += &section("Installér", &(install + &crate::web::install_code(&manifest)));
 
     let action = format!("/admin/personer/{}", p.id);
     // An address belongs to the adults' or the children's catalog for good.
@@ -458,8 +458,10 @@ pub fn operation(facts: &Facts, now: i64) -> String {
         all + &format!("<li><div><strong>{}</strong><p>{} · {}</p></div></li>", when(*at, now), esc(name), gigabytes(*size))
     });
     let backups = if backups.is_empty() { "<p>Der er ingen endnu.</p>".into() } else { format!("<ul class=\"rows\">{backups}</ul>") };
-    format!("<h1>Drift</h1>{}", section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>")))
-        + &section("Job", &format!("<ul class=\"rows\">{jobs}</ul>"))
+    format!(
+        "<h1>Drift</h1><a class=\"btn quiet\" href=\"/admin/forside/voksne\">Redigér forsiden i Nuvio</a>{}",
+        section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>"))
+    ) + &section("Job", &format!("<ul class=\"rows\">{jobs}</ul>"))
         + &section(
             "Sikkerhedskopier",
             &format!("{backups}<p class=\"small\">De ligger på denne server. Gem også en kopi et andet sted.</p>"),

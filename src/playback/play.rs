@@ -115,6 +115,10 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
         answer.headers_mut().remove(header::CONTENT_TYPE);
         return answer;
     }
+    let source = video.source.clone();
+    if headers.get("x-mm-resume").is_some_and(|expected| expected != source) {
+        return refusal(StatusCode::PRECONDITION_FAILED, "Filen er ændret.");
+    }
     let part = match video.asked(&headers) {
         Ok(part) => part,
         Err(answer) => return answer,
@@ -134,7 +138,11 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
             nightly::next_episode(&app, &viewer, &playing);
         }
     };
-    video.send(&reads, part, sent, async move { transfer.stopped().await }).await
+    let mut response = video.send(&reads, part, sent, async move { transfer.stopped().await }).await;
+    if headers.contains_key("x-mm-relay") && response.status().is_success() {
+        response.headers_mut().insert("x-mm-source", source);
+    }
+    response
 }
 
 /// HEAD: everything about a file that is there, else only that it can be

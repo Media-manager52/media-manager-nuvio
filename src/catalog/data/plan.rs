@@ -29,8 +29,12 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn in_season(&self, month: u32) -> bool {
+        self.home_months.is_empty() || self.home_months.contains(&month)
+    }
+
     pub fn on_home(&self, month: u32) -> bool {
-        self.home && (self.home_months.is_empty() || self.home_months.contains(&month))
+        self.home && self.in_season(month)
     }
 
     /// A row answers to its library's name and to `movie`/`series`: links

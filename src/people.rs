@@ -240,6 +240,7 @@ pub fn remove(app: &App, id: &str) -> Result<()> {
         app.db.with(|c| {
             let c = c.transaction()?;
             c.execute("DELETE FROM watchlist WHERE person_id=?1", [id])?;
+            c.execute("DELETE FROM settings WHERE key=?1", [format!("sharing:{id}")])?;
             c.execute("DELETE FROM people WHERE id=?1", [id])?;
             c.commit()
         })
@@ -250,7 +251,12 @@ pub fn remove(app: &App, id: &str) -> Result<()> {
 pub fn new_token(app: &App, id: &str) -> Result<Person> {
     change(app, |all| {
         let person = Person { token: random_token(), ..all.by_id(id)?.clone() };
-        app.db.with(|c| c.execute("UPDATE people SET token=?2 WHERE id=?1", [id, &person.token]))?;
+        app.db.with(|c| {
+            let tx = c.transaction()?;
+            tx.execute("UPDATE people SET token=?2 WHERE id=?1", [id, &person.token])?;
+            tx.execute("DELETE FROM settings WHERE key=?1", [format!("sharing:{id}")])?;
+            tx.commit()
+        })?;
         Ok(person)
     })
 }

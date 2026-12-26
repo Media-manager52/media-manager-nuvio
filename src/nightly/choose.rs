@@ -137,6 +137,17 @@ pub fn pick<'a>(
     held: &HashSet<String>,
     may_guess: bool,
 ) -> Option<&'a Choice> {
+    pick_with(choices, need_danish, skip, held, may_guess, &Default::default())
+}
+
+pub fn pick_with<'a>(
+    choices: &'a [Choice],
+    need_danish: bool,
+    skip: &HashSet<String>,
+    held: &HashSet<String>,
+    may_guess: bool,
+    accuracy: &super::accuracy::Accuracy,
+) -> Option<&'a Choice> {
     let usable = choices.iter().filter(|choice| {
         let c = &choice.candidate;
         let nothing_to_learn = c.measured.as_ref().is_some_and(|m| c.ready.is_some() || !good(m, need_danish));
@@ -158,7 +169,7 @@ pub fn pick<'a>(
         .filter_map(|choice| {
             let (c, promise) = (&choice.candidate, promise(choice));
             let guess = if promise > 0 { 0 } else { guess_order(c).filter(|_| may_guess)? };
-            Some(((Reverse(promise), c.ready.is_none(), !good_pack(c), guess, resolution_order(c)), choice))
+            Some(((Reverse(promise), c.ready.is_none(), !good_pack(c), guess, resolution_order(c), Reverse(accuracy.score(c))), choice))
         })
         .min_by_key(|(order, _)| *order)
         .map(|(_, choice)| choice)
@@ -184,6 +195,22 @@ pub mod tests {
         choice.candidate.measured = Some(Measured { audio: audio.iter().map(|s| s.to_string()).collect(), ..Default::default() });
         choice.candidate.ready = ready.then(|| "/film.mkv".into());
         choice
+    }
+
+    #[test]
+    fn measured_accuracy_breaks_only_equal_claims() {
+        let mut choices = [choice("F.1080p-A"), choice("F.1080p-B")];
+        for c in &mut choices {
+            c.candidate.release.audio = vec!["da".into()];
+        }
+        choices[1].candidate.release.indexer = "Two".into();
+        let mut accuracy = super::super::accuracy::Accuracy::default();
+        accuracy.counts.insert("Two".into(), (9, 10));
+        let none = HashSet::new();
+        let best = |choices: &[Choice]| pick_with(choices, true, &none, &none, false, &accuracy).unwrap().candidate.release.indexer.clone();
+        assert_eq!(best(&choices), "Two");
+        choices[0].candidate.ready = Some("/local".into());
+        assert_eq!(best(&choices), "One");
     }
 
     fn picked(choices: &[Choice], need_danish: bool, may_guess: bool) -> &str {

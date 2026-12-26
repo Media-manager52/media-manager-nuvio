@@ -25,6 +25,7 @@ const VERSION: &str = "3.14.0";
 /// Nuvio asks for the next titles when a page has this many.
 const PAGE: usize = 100;
 
+pub mod front;
 pub const WATCHLIST: &str = "mm-min-liste";
 const FOR_YOU: &str = "mm-til-dig";
 const READY_FOR_YOU: &str = "mm-klar-til-dig";
@@ -63,7 +64,8 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
         filled.insert(id, personal_row(app, viewer, &view, id).await);
     }
     let month = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).month();
-    let catalogs = listed(&view, viewer.person.profile, !app.config.keys.tmdb.is_empty(), month, &filled);
+    let mut catalogs = listed(&view, viewer.person.profile, !app.config.keys.tmdb.is_empty(), month, &filled);
+    front::apply(app, viewer.person.profile, &view, month, &mut catalogs);
     describe(viewer.person.profile, !app.config.keys.tmdb.is_empty(), &collections::logo_url(app), catalogs)
 }
 

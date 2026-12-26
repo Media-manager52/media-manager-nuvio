@@ -131,6 +131,9 @@ async fn home_with(outside: impl Respond + 'static) -> Home {
         std::fs::write(folder.path().join(format!("mount/nuvio/{n}.mkv")), format!("{name} ").repeat(50)).unwrap();
         let mut candidate =
             crate::model::Candidate { id: format!("choice{n}"), ready: Some(format!("/nuvio/{n}.mkv")), ..Default::default() };
+        // The payload above is a title marker. Give this mock a measurement
+        // so delayed ffprobe cannot invalidate it on a slow test runner.
+        candidate.measured = Some(crate::model::Measured { width: 1920, height: 1080, audio: vec!["da".into()], ..Default::default() });
         candidate.release.name = format!("{name}.2020.S01E01.Danish.1080p.WEB-DL-GRP");
         (candidate.release.indexer, candidate.release.guid) = ("nzb".into(), n.to_string());
         let part = (target.season, target.episode);

@@ -5,6 +5,8 @@
 //! table that holds the settings files. It is not encrypted: it stays on the
 //! server beside the same data in plain form, so a key next to it would only be
 //! one more thing to lose. Its mode is 600, because it holds the keys.
+mod export;
+
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{ErrorKind, Write},
@@ -31,7 +33,9 @@ pub fn config_path() -> PathBuf {
 
 pub async fn run(app: &App) -> Result<PathBuf> {
     let data = app.config.data_dir.clone();
-    tokio::task::spawn_blocking(move || make(&data, &config_path(), Utc::now())).await?
+    let file = tokio::task::spawn_blocking(move || make(&data, &config_path(), Utc::now())).await??;
+    export::configured(&file).await.context("Den lokale sikkerhedskopi er gemt, men den krypterede eksport mislykkedes")?;
+    Ok(file)
 }
 
 /// Newest first: name, bytes, Unix seconds.

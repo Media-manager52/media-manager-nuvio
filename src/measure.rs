@@ -56,7 +56,7 @@ impl std::fmt::Display for Unplayable {
 impl std::error::Error for Unplayable {}
 
 /// The file inside the upload: `S01E02`, or empty for a film.
-fn part(target: &Target) -> String {
+pub(crate) fn part(target: &Target) -> String {
     match target.kind {
         Kind::Movie => String::new(),
         Kind::Series => format!("S{:02}E{:02}", target.season, target.episode),

@@ -18,6 +18,7 @@ mod names;
 mod nightly;
 mod people;
 mod playback;
+mod relay;
 mod search;
 mod server;
 mod setup;
@@ -48,6 +49,9 @@ async fn main() -> Result<()> {
         .init();
     let path = backup::config_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let ["relay", listen, upstream] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        return relay::serve(listen.parse()?, upstream.parse()?).await;
+    }
     // Before anything is read or opened: the settings may be what is broken.
     if let ["restore", file] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         println!("{}", backup::restore(file.as_ref(), &path)?);
@@ -78,7 +82,9 @@ async fn main() -> Result<()> {
             println!("{}", backup::run(&app).await?.display());
             return Ok(());
         }
-        _ => bail!("usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck]"),
+        _ => bail!(
+            "usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck | relay <listen-port> <upstream-port>]"
+        ),
     }
     if new && people::all(&app)?.is_empty() {
         people::add(&app, "Hjem", model::Profile::Main, None)?;

@@ -64,6 +64,7 @@ impl Reads {
 
 pub struct Video {
     file: Arc<File>,
+    pub source: HeaderValue,
     pub size: u64,
     modified: DateTime<Utc>,
     content_type: &'static str,
@@ -113,8 +114,17 @@ pub async fn open(reads: &Reads, beginning: bool, find: impl FnOnce() -> Option<
             }
             let size = info.len();
             let beginning = if beginning { read_at(&file, 0, size.min(FIRST_CHUNK))? } else { Bytes::new() };
-            let modified = info.modified()?.into();
-            Ok(Video { file: Arc::new(file), size, modified, content_type: content_type(&path), beginning })
+            let modified: DateTime<Utc> = info.modified()?.into();
+            // The mount is read-only. Distinguish files even if their length
+            // and modification date rounded to a second happen to match.
+            use sha2::{Digest, Sha256};
+            let mut identity = Sha256::new();
+            identity.update(path.as_os_str().as_encoded_bytes());
+            identity.update(size.to_be_bytes());
+            identity.update(modified.timestamp().to_be_bytes());
+            identity.update(modified.timestamp_subsec_nanos().to_be_bytes());
+            let source = value(hex::encode(identity.finalize()));
+            Ok(Video { source, file: Arc::new(file), size, modified, content_type: content_type(&path), beginning })
         })
         .await
 }

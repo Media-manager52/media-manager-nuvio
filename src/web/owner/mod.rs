@@ -1,7 +1,9 @@
 //! The owner's pages below `/admin`: the door (password, session, same-origin
 //! check) and what each button does. `health` finds the facts, `pages` shows them.
 mod connections;
+mod front;
 mod health;
+mod operation;
 mod pages;
 mod problems;
 #[cfg(test)]
@@ -277,9 +279,13 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             }
             let facts = health::gather(app, door.started).await;
             let reports = problems::unread(app).map_err(|e| plain(&e));
-            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()))
+            show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()) + &operation::sharing(app))
         }
-        ["drift"] => show("drift", "Drift", pages::operation(&health::gather(app, door.started).await, now())),
+        ["forside", name] => match front::page(app, name) {
+            Ok(content) => show("drift", "Forsiden i Nuvio", content),
+            Err(_) => failed("Forsiden kunne ikke indlæses. Prøv igen.".into()),
+        },
+        ["drift"] => show("drift", "Drift", pages::operation(&health::gather(app, door.started).await, now()) + &operation::details(app)),
         ["forbindelser"] => {
             let place = query.get("sted").map_or("", String::as_str);
             let facts = connections::Facts {
@@ -293,7 +299,7 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             page(status, "forbindelser", "Forbindelser", &facts.page())
         }
         ["personer"] => match everybody() {
-            Ok(all) => show("personer", "Personer", pages::people(&all, now())),
+            Ok(all) => show("personer", "Personer", operation::sharing(app) + &pages::people(&all, now())),
             Err(text) => failed(text),
         },
         ["personer", id] => match everybody() {
@@ -327,6 +333,9 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["stop"] => (Ok(if live::stop(app, field("key")) { "/admin?ok=stoppet" } else { "/admin?ok=slut" }.into()), &[]),
         ["problem", "vis"] => (problems::show_again(app, form).map(|()| "/admin/historik?ok=vist".into()), &["historik"]),
         ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
+        ["forside", name, "billeder"] => (front::save_pictures(app, name, form), &path[..2]),
+        ["forside", name] => (front::save(app, name, form), path),
+        ["tidsplan", name] => (operation::save(app, name, form).map(|()| "/admin/drift?ok=gemt".into()), &["drift"]),
         ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
             (crate::jobs::ask(app, name).map(|()| "/admin/drift?ok=job".into()), &["drift"])
         }

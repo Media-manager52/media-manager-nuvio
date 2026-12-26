@@ -32,6 +32,8 @@ fn liv() -> Person {
 fn view(seen: Vec<Watched>) -> View {
     View {
         viewer: Viewer { person: liv(), base_url: "https://addon.test/secret".into(), address: String::new() },
+        week: String::new(),
+        show_code: false,
         playing: vec![],
         seen,
         reported: HashMap::new(),
@@ -385,4 +387,51 @@ async fn the_whole_page() {
     assert!(ask(&app, "POST", &address, own, "action=add&id=tt1&kind=movie").await.2.contains("Frost er gemt på Min liste."));
     assert_eq!(ask(&app, "POST", &address, own, "action=add&id=tt2&kind=movie").await.0, StatusCode::NOT_FOUND);
     assert!(ask(&app, "POST", &address, own, "action=remove&id=tt1&kind=movie").await.2.contains("fjernet fra Min liste"));
+}
+
+#[test]
+fn week_counts_repeats_only_for_this_profile_from_danish_monday() {
+    // Monday 00:00 in Copenhagen after the clocks went forward.
+    let start = chrono::DateTime::parse_from_rfc3339("2026-03-29T22:00:00Z").unwrap().timestamp();
+    let w = Watched {
+        person_id: "p".into(),
+        target: "tt1234567".into(),
+        title_id: "tt1234567".into(),
+        title: "<Film>".into(),
+        started_at: start,
+        duration_seconds: 3600.0,
+        percent: 50,
+        ..Default::default()
+    };
+    let rows = [
+        w.clone(),
+        w.clone(),
+        Watched { started_at: start - 1, ..w.clone() },
+        Watched { started_at: start + 60, ..w.clone() },
+        Watched { failure: "stopped".into(), ..w.clone() },
+        Watched { person_id: "q".into(), ..w },
+    ];
+    let html = page::week(&rows, "p", start, |_| true);
+    assert!(html.contains("&lt;Film&gt; · 2 gange") && html.contains("1 t 0 min"));
+    assert!(page::week(&rows, "p", start, |_| false).is_empty());
+}
+
+#[test]
+fn another_episode_cannot_override_a_language_report() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    prepare(&app, "nzb|pack", "tt1", "Frost.2013", 1);
+    prepare(&app, "nzb|different", "tt1", "Frost.2013", 2);
+    measured(&app, "nzb|pack", &["da"], &[]);
+    app.db
+        .with(|c| {
+            c.execute_batch(
+                "UPDATE prepared SET season=1,episode=CASE upload WHEN 'nzb|pack' THEN 2 ELSE 1 END;
+      UPDATE measured SET part='S01E01'",
+            )
+        })
+        .unwrap();
+    let (_, msg) = send(&app, &watched("1", "tt1:1:2", "Frost", 40, 0), "danish_audio");
+    assert!(!msg.contains("Filen har dansk tale"));
+    assert_eq!(avoided(&app)[0].0, "nzb|pack");
 }

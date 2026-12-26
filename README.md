@@ -25,6 +25,10 @@ baggrunden, så listerne åbner med det samme. De første dage er det kun nogle 
 dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
 gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
 
+[Nuvio i hverdagen](NUVIO.md) viser, hvordan du redigerer forsiden, bruger
+QR-koder, følger starttider og indstiller daglige job. Her finder du også
+det valgfrie relay til genstart og krypteret eksport af sikkerhedskopier.
+
 ## Manuel installation
 
 Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`, og
@@ -67,7 +71,7 @@ docker compose up -d
 
 ## Backup
 
-Hver nat gemmes databasen, `config.toml` og begge katalogfiler i én fil i
+Når natlig backup er slået til, gemmes databasen, `config.toml` og begge katalogfiler i én fil i
 `data/backups`. Filen bliver åbnet og kontrolleret, før den tæller, og de 7
 nyeste gemmes. Den er ikke krypteret og indeholder dine nøgler, så pas på den.
 Kopiér den gerne til et andet sted: går serveren tabt, gør filerne på den også.
@@ -145,7 +149,7 @@ docker compose up -d
 
 ### Backup
 
-Every night the database, `config.toml` and both catalog files are saved as one
+When nightly backups are enabled, the database, `config.toml` and both catalog files are saved as one
 file in `data/backups`. It is opened and checked before it counts, and the 7
 newest are kept. It is not encrypted and holds your keys, so look after it. Do
 copy it somewhere else: if the server is lost, so are the files on it.

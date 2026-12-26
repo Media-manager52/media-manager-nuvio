@@ -161,10 +161,57 @@ def playback(raw):
     assert tail == raw[-4096:]
 
 
+def restart(root, raw):
+    # Larger than the loopback buffers. Leave the client open and stop the
+    # upstream with most bytes still unread. Keep the same relay throughout.
+    video = root / "mount/test.mkv"
+    expected = raw * (1 + (32 << 20) // len(raw))
+    video.write_bytes(expected)
+    with subprocess.Popen([BIN, "relay", "7001", "7000"], stdout=subprocess.DEVNULL) as relay:
+        try:
+            with server():
+                cards = json.loads(request("/main-test-only/stream/movie/tt1234567.json")[0])
+                path = cards["streams"][0]["url"].removeprefix(ORIGIN)
+                url = "http://127.0.0.1:7001" + path
+                req = urllib.request.Request(url, headers={"Range": "bytes=123-"})
+                stream = HTTP.open(req, timeout=20)
+                assert stream.status == 206 and "x-mm-source" not in stream.headers
+                first = stream.read(1024)
+            assert relay.poll() is None
+            with stream, server():
+                assert first + stream.read() == expected[123:]
+        finally:
+            relay.terminate()
+            relay.wait(timeout=5)
+            video.write_bytes(raw)
+
+
 def check_page(i):
     pages = ["/healthz", "/main-test-only/manifest.json", "/kids-test-only/min-side",
              "/main-test-only/stream/movie/tt1234567.json"]
     assert request(pages[i % len(pages)])[0]
+
+
+def encrypted_export(root):
+    # The disposable key stays in the test directory.
+    key = root / "identity"
+    subprocess.run(["age-keygen", "-o", key], check=True, stderr=subprocess.DEVNULL)
+    public = subprocess.check_output(["age-keygen", "-y", key]).decode().strip()
+    folder = root / "encrypted"
+    folder.mkdir()
+    os.environ.update(MM_BACKUP_EXPORT_DIR=str(folder), MM_BACKUP_AGE_RECIPIENT=public)
+    try:
+        local = Path(run("backup").decode().splitlines()[-1])
+        encrypted = folder / (local.name + ".age")
+        assert list(folder.iterdir()) == [encrypted]
+        assert encrypted.stat().st_mode & 0o777 == 0o600
+        decrypted = subprocess.check_output(["age", "-d", "-i", key, encrypted])
+        assert decrypted == local.read_bytes()
+        os.environ["MM_BACKUP_AGE_RECIPIENT"] = "age1bad"
+        run("backup", success=False)
+        assert list(folder.iterdir()) == [encrypted]
+    finally:
+        del os.environ["MM_BACKUP_EXPORT_DIR"], os.environ["MM_BACKUP_AGE_RECIPIENT"]
 
 
 def verify(root, browser):
@@ -190,17 +237,23 @@ def verify(root, browser):
     assert config.read_bytes() == original
     with server():
         playback(video)
-    print("Import, playback, profiles, load, backup and recovery passed.")
+    restart(root, video)
+    if args.age:
+        encrypted_export(root)
+    print("Import, playback, profiles, load, backup, recovery and relay restart passed.")
 
 
 if __name__ == "__main__":
     if not __debug__ or socket.if_nameindex() != [(1, "lo")]:
         raise SystemExit("Use unshare with loopback only and enable Python assertions.")
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--age", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "firefox", "webkit"])
     args = parser.parse_args()
     if args.release:
         BIN = TARGET / "release/mm"
+    for setting in ["MM_BACKUP_EXPORT_DIR", "MM_BACKUP_AGE_RECIPIENT"]:
+        os.environ.pop(setting, None)
     with tempfile.TemporaryDirectory() as folder:
         verify(Path(folder).resolve(), args.browser)

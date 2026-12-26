@@ -1,5 +1,6 @@
 //! Prepares and measures titles before anybody asks for them: at night the
 //! titles people probably open next, and while somebody watches the next one.
+pub mod accuracy;
 mod ahead;
 mod choose;
 mod plan;
@@ -101,6 +102,7 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
     let (jobs, problem) = titles(app).await;
     let mut notes: BTreeMap<String, Note> = app.db.setting(NOTES).unwrap_or_default().unwrap_or_default();
     plan::forget_old(&mut notes, now());
+    let accuracy = accuracy::Accuracy::load(app).unwrap_or_default();
     let (mut guesses, mut silent) = (0, 0);
     for (done, job) in jobs.iter().enumerate() {
         let key = job.key();
@@ -135,7 +137,7 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
             return Ok(reason);
         }
         let mut note = notes.remove(&key).unwrap_or_default();
-        let outcome = one(app, job, &mut note, end, &mut guesses).await;
+        let outcome = one(app, job, &mut note, end, &mut guesses, &accuracy).await;
         silent = if matches!(outcome, Outcome::Silent(_)) { silent + 1 } else { 0 };
         let (result, reason) = match &outcome {
             Outcome::Ready => (&mut report.skipped, "already ready".to_string()),
@@ -235,7 +237,7 @@ async fn quiet(app: &App, end: i64) -> bool {
     false
 }
 
-async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32) -> Outcome {
+async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32, accuracy: &accuracy::Accuracy) -> Outcome {
     let viewer = Viewer { person: Person { profile: job.profile, ..Default::default() }, ..Default::default() };
     let choices = match timeout(SEARCH_WAIT, streams::ranked(app, &viewer, &job.target, true)).await {
         Ok(Ok(choices)) => choices,
@@ -252,7 +254,7 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         let usage = budget::usage(app);
         let held = plan::held_back(&app.config.indexers, &usage, now());
         let may_guess = !guessed && *guesses < MAX_GUESSES;
-        let Some(choice) = choose::pick(&choices, danish, &skip, &held, may_guess) else {
+        let Some(choice) = choose::pick_with(&choices, danish, &skip, &held, may_guess, accuracy) else {
             if !without_danish && !unknown && failure.is_none() {
                 if choose::pick(&choices, danish, &skip, &HashSet::new(), may_guess).is_some() {
                     return Outcome::Later("the good uploads are at indexers saved for people");
