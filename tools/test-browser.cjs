@@ -5,6 +5,7 @@ const playwright = require("playwright");
 
 const origin = "http://127.0.0.1:7000";
 const paths = [
+  "/admin/bibliotek", "/admin/bibliotek?vis=kalender", "/admin/bibliotek?vis=mangler",
   "/admin", "/admin/drift", "/admin/forside/voksne", "/admin/forside/boern", "/admin/forbindelser", "/admin/historik",
   "/admin/katalog/voksne", "/admin/katalog/familie", "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
   "/teen-test-only/uden-unge/min-side", "/kids-test-only/min-side",
@@ -49,6 +50,12 @@ async function check(engine) {
     const click = name => page.getByRole("button", { name, exact: true }).click();
     await click("Gem");
     await page.getByText("Gemt.").first().waitFor();
+    await page.goto(origin + "/admin/bibliotek");
+    await page.getByLabel("Titel eller id").fill("tt1234567");
+    await click("Søg lokalt");
+    await page.waitForURL(/q=tt1234567/);
+    await page.getByRole("heading", { name: "Test Film", exact: true }).waitFor();
+    assert.ok(!(await page.content()).includes("/mount/test.mkv"));
     await page.goto(origin + "/admin/drift");
     await page.getByText("Redigér forsiden i Nuvio").click();
     const first = page.locator("ol li strong").first();

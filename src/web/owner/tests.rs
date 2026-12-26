@@ -53,7 +53,7 @@ impl Site {
 #[tokio::test]
 async fn the_door() {
     let site = Site::new();
-    for path in ["/admin", "/admin/", "/admin/personer", "/admin/drift", "/admin/ukendt"] {
+    for path in ["/admin", "/admin/", "/admin/bibliotek", "/admin/personer", "/admin/drift", "/admin/ukendt"] {
         let answer = site.ask("GET", path, &[], "").await;
         assert_eq!((answer.status, answer.head("location")), (303, "/admin/login"), "{path}");
     }

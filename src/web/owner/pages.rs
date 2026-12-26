@@ -21,8 +21,14 @@ catch{b.textContent=document.execCommand('copy')?'Kopieret':'Markeret: kopiér s
 document.addEventListener('submit',e=>{const t=e.target.dataset.busy,b=e.target.querySelector('button');if(!t)return;\
 if(b.dataset.on)return e.preventDefault();b.dataset.on=1;b.textContent=t});\
 addEventListener('pageshow',e=>{if(e.persisted)location.reload()})";
-const TABS: [(&str, &str); 5] =
-    [("", "Oversigt"), ("personer", "Personer"), ("historik", "Historik"), ("forbindelser", "Forbindelser"), ("drift", "Drift")];
+const TABS: [(&str, &str); 6] = [
+    ("", "Oversigt"),
+    ("bibliotek", "Bibliotek"),
+    ("personer", "Personer"),
+    ("historik", "Historik"),
+    ("forbindelser", "Forbindelser"),
+    ("drift", "Drift"),
+];
 
 pub struct Esc<'a>(&'a str);
 
@@ -114,6 +120,7 @@ pub fn notice(text: Result<&str, &str>) -> String {
 /// The address carries only a code, so a link cannot put words on the page.
 pub fn done(code: &str) -> &'static str {
     match code {
+        "genproev" => "Pausen er ophævet. Titlen kan prøves igen, næste gang den er med i natkørslen.",
         "gemt" => "Gemt.",
         "oprettet" => "Personen er oprettet. Kopiér adressen herunder, og sæt den ind i Nuvio.",
         "adresse" => "Der er lavet en ny adresse. Den gamle virker ikke længere. Sæt den nye ind på personens enheder.",

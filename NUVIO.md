@@ -14,6 +14,22 @@ indeholder hele den personlige adresse, også når man bruger linket uden unge.
 Behandl et billede af koden som en adgangskode. Ejeren kan også vise koden
 under **Personer** og udstede en ny adresse.
 
+## Bibliotek
+
+**Bibliotek** er ejerens lokale oversigt. Søg efter filnavn, importeret titel
+eller præcist titel-id. Vælg importerede eller klargjorte filer. Målinger
+knyttes til den konkrete fil og det konkrete afsnit. Listen kontrollerer
+ikke montering, tilgængelighed eller afspilning og bruger ingen indexerkvote.
+
+**Kalender** viser seneste og næste kendte afsnit i serierækkerne fra syv dage
+tilbage til 30 dage frem med samme danske datoer som i Nuvio.
+
+**Natkørsel** gemmer resultatet pr. titel fra seneste gennemgang efter
+opdateringen. **Mangler** viser dem, der ikke blev bekræftet klar, også dem
+der ikke blev nået. En ophævet pause gør titlen mulig at prøve ved en senere
+natkørsel, hvis den stadig er relevant. Det starter ingen job. Spærringer af
+udgaver, sprogkrav og kvoter gælder fortsat.
+
 ## Hos ejeren
 
 * **Drift → Redigér forsiden i Nuvio** giver en særskilt rækkefølge til

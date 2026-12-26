@@ -4,6 +4,7 @@ pub mod accuracy;
 mod ahead;
 mod choose;
 mod plan;
+pub mod readiness;
 mod renew;
 
 use std::{
@@ -100,7 +101,8 @@ pub async fn run(app: &App) -> Result<Report> {
 /// Goes through the titles and says in Danish why it stopped.
 async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
     let (jobs, problem) = titles(app).await;
-    let mut notes: BTreeMap<String, Note> = app.db.setting(NOTES).unwrap_or_default().unwrap_or_default();
+    let mut notes: BTreeMap<String, Note> = app.db.setting(NOTES)?.unwrap_or_default();
+    let mut batch = readiness::Batch::planned(&jobs);
     plan::forget_old(&mut notes, now());
     let accuracy = accuracy::Accuracy::load(app).unwrap_or_default();
     let (mut guesses, mut silent) = (0, 0);
@@ -109,14 +111,17 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         let Some(available) = ready(app, &job.target, job.danish()).await else {
             report.not_reached = (jobs.len() - done) as u32;
             app.db.set_setting(NOTES, &notes)?;
+            batch.finish(app);
             return Ok("AltMount-mappen svarer ikke".into());
         };
         if available {
+            batch.entries[done].record(&Outcome::Ready);
             notes.remove(&key);
             report.skipped += 1;
             continue;
         }
         if notes.get(&key).is_some_and(|n| n.until > now()) {
+            batch.entries[done].detail = "Sat på pause".into();
             report.skipped += 1;
             continue;
         }
@@ -134,10 +139,12 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         if let Some(reason) = stop {
             report.not_reached = (jobs.len() - done) as u32;
             app.db.set_setting(NOTES, &notes)?;
+            batch.finish(app);
             return Ok(reason);
         }
         let mut note = notes.remove(&key).unwrap_or_default();
         let outcome = one(app, job, &mut note, end, &mut guesses, &accuracy).await;
+        batch.entries[done].record(&outcome);
         silent = if matches!(outcome, Outcome::Silent(_)) { silent + 1 } else { 0 };
         let (result, reason) = match &outcome {
             Outcome::Ready => (&mut report.skipped, "already ready".to_string()),
@@ -168,6 +175,7 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         app.db.set_setting(NOTES, &notes)?;
     }
     app.db.set_setting(NOTES, &notes)?;
+    batch.finish(app);
     Ok(problem.unwrap_or_else(|| "Færdig".into()))
 }
 

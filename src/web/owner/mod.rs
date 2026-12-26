@@ -3,6 +3,7 @@
 mod connections;
 mod front;
 mod health;
+mod inventory;
 mod operation;
 mod pages;
 mod problems;
@@ -291,6 +292,13 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             let reports = problems::unread(app).map_err(|e| plain(&e));
             show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()) + &operation::sharing(app))
         }
+        ["bibliotek"] => {
+            let (app, query) = (app.clone(), query.clone());
+            match tokio::task::spawn_blocking(move || inventory::page(&app, &query)).await {
+                Ok(Ok(content)) => show("bibliotek", "Bibliotek", content),
+                _ => failed("Biblioteket kunne ikke læses.".into()),
+            }
+        }
         ["katalog", name] => match studio::page(app, name, query) {
             Ok(content) => show("drift", "Katalogstudie", content),
             Err(_) => failed("Kataloget kunne ikke læses. Kontrollér filen og prøv igen.".into()),
@@ -349,6 +357,7 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
         ["forside", name, "fjern-billede"] => (front::remove(app, name, form), &path[..2]),
         ["forside", name, "billeder"] => (front::save_pictures(app, name, form), &path[..2]),
+        ["bibliotek", "genproev"] => (inventory::retry(app, form), &["bibliotek"]),
         ["katalog", name] => (studio::save(app, name, form), path),
         ["forside", name] => (front::save(app, name, form), path),
         ["tidsplan", name] => (operation::save(app, name, form).map(|()| "/admin/drift?ok=gemt".into()), &["drift"]),
