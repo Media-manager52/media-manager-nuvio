@@ -192,6 +192,36 @@ def check_page(i):
     assert request(pages[i % len(pages)])[0]
 
 
+def remote_export(root, protocol):
+    work = root / protocol
+    remote = work / "remote"
+    (remote / "copies").mkdir(parents=True)
+    addr = "127.0.0.1:7018"
+    provider = "provider = Other\nendpoint" if protocol == "s3" else "vendor = other\nurl"
+    (work / "rclone.conf").write_text(f"[teststore]\ntype = {protocol}\n{provider} = http://{addr}\n")
+    # Only loopback exists in this namespace. Never read a host rclone profile.
+    command = ["rclone", "--config", "/dev/null", "serve", protocol, str(remote), "--addr", addr]
+    with subprocess.Popen(command, env={"PATH": os.environ["PATH"]}, stderr=subprocess.DEVNULL) as process:
+        try:
+            for _ in range(100):
+                assert process.poll() is None, protocol
+                try:
+                    with socket.create_connection(("127.0.0.1", 7018), timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                raise TimeoutError(protocol)
+            encrypted_export(work)
+            print(protocol, "passed")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
 def encrypted_export(root):
     # The disposable key stays in the test directory.
     key = root / "identity"
@@ -200,6 +230,10 @@ def encrypted_export(root):
     folder = root / "encrypted"
     folder.mkdir()
     os.environ.update(MM_BACKUP_EXPORT_DIR=str(folder), MM_BACKUP_AGE_RECIPIENT=public)
+    if args.rclone:
+        remote = root / "remote"
+        settings = root / "rclone.conf"
+        os.environ.update(MM_BACKUP_RCLONE_CONFIG=str(settings), MM_BACKUP_REMOTE="teststore:copies")
     try:
         local = Path(run("backup").decode().splitlines()[-1])
         encrypted = folder / (local.name + ".age")
@@ -207,10 +241,14 @@ def encrypted_export(root):
         assert encrypted.stat().st_mode & 0o777 == 0o600
         decrypted = subprocess.check_output(["age", "-d", "-i", key, encrypted])
         assert decrypted == local.read_bytes()
+        if args.rclone:
+            assert (remote / "copies" / encrypted.name).read_bytes() == encrypted.read_bytes()
         os.environ["MM_BACKUP_AGE_RECIPIENT"] = "age1bad"
         run("backup", success=False)
         assert list(folder.iterdir()) == [encrypted]
     finally:
+        if args.rclone:
+            del os.environ["MM_BACKUP_RCLONE_CONFIG"], os.environ["MM_BACKUP_REMOTE"]
         del os.environ["MM_BACKUP_EXPORT_DIR"], os.environ["MM_BACKUP_AGE_RECIPIENT"]
 
 
@@ -238,7 +276,10 @@ def verify(root, browser):
     with server():
         playback(video)
     restart(root, video)
-    if args.age:
+    if args.rclone:
+        for protocol in ["webdav", "s3"]:
+            remote_export(root, protocol)
+    elif args.age:
         encrypted_export(root)
     print("Import, playback, profiles, load, backup, recovery and relay restart passed.")
 
@@ -247,13 +288,14 @@ if __name__ == "__main__":
     if not __debug__ or socket.if_nameindex() != [(1, "lo")]:
         raise SystemExit("Use unshare with loopback only and enable Python assertions.")
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rclone", action="store_true")
     parser.add_argument("--age", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--browser", choices=["chromium", "firefox", "webkit"])
     args = parser.parse_args()
     if args.release:
         BIN = TARGET / "release/mm"
-    for setting in ["MM_BACKUP_EXPORT_DIR", "MM_BACKUP_AGE_RECIPIENT"]:
+    for setting in ["MM_BACKUP_EXPORT_DIR", "MM_BACKUP_AGE_RECIPIENT", "MM_BACKUP_RCLONE_CONFIG", "MM_BACKUP_REMOTE"]:
         os.environ.pop(setting, None)
     with tempfile.TemporaryDirectory() as folder:
         verify(Path(folder).resolve(), args.browser)

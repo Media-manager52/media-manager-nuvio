@@ -1,5 +1,6 @@
 use super::{Form, pages::esc};
 use crate::catalog::collections::editor::{self, Pictures};
+use crate::catalog::collections::uploads;
 use crate::{
     app::App,
     catalog::serve::front::{Front, edit},
@@ -78,6 +79,8 @@ fn pictures(app: &App, name: &str) -> Result<String> {
     let mut html = String::from(
         r#"<section id="billeder"><h2>Billeder til samlinger</h2><p>Vælg direkte HTTPS-adresser uden login eller parametre. Nuvio henter billederne hos den valgte udbyder, som kan se din IP-adresse. Brug et omslag med titel. Tomme felter gendanner standardbillederne. Hent samlingerne igen i Nuvio efter ændringer.</p>"#,
     );
+    let files = uploads::saved(app, profile(name)?)?;
+    html += "<p>Du kan også uploade JPEG eller PNG på op til 2560 × 2560 pixel. Formularen må højst fylde 2 MiB. En upload har forrang for billedadressen.</p>";
     for (id, title, p) in editor::options(app, profile(name)?)? {
         let _ = write!(
             html,
@@ -93,7 +96,28 @@ fn pictures(app: &App, name: &str) -> Result<String> {
                 esc(url)
             );
         }
-        html += r#"<button class="btn">Gem billeder</button></form></details>"#;
+        html += r#"<button class="btn">Gem billeder</button></form>"#;
+        for (slot, label) in uploads::SLOTS {
+            let previous = files.get(&(id.clone(), slot.into())).map_or("", String::as_str);
+            let fields = format!(
+                r#"<input type="hidden" name="id" value="{}"><input type="hidden" name="slot" value="{slot}"><input type="hidden" name="previous" value="{}">"#,
+                esc(&id),
+                esc(previous)
+            );
+            let _ = write!(
+                html,
+                r#"<form method="post" enctype="multipart/form-data" action="/admin/forside/{name}/upload">{fields}<label>{label} fra fil<input type="file" name="picture" accept="image/jpeg,image/png" required></label><button class="btn quiet">Upload {}</button></form>"#,
+                label.to_lowercase()
+            );
+            if !previous.is_empty() {
+                let _ = write!(
+                    html,
+                    r#"<form method="post" action="/admin/forside/{name}/fjern-billede">{fields}<button class="btn danger">Fjern uploadet {}</button></form>"#,
+                    label.to_lowercase()
+                );
+            }
+        }
+        html += "</details>";
     }
     Ok(html + "</section>")
 }
@@ -103,4 +127,47 @@ pub fn save_pictures(app: &App, name: &str, form: &Form) -> Result<String> {
     let pictures = Pictures { cover: get("cover")?.into(), logo: get("logo")?.into(), hero: get("hero")?.into() };
     editor::save(app, profile(name)?, get("id")?, get("revision")?, pictures)?;
     Ok(format!("/admin/forside/{name}?ok=gemt#billeder"))
+}
+
+fn change(app: &App, name: &str, form: &Form, file: Option<&[u8]>) -> Result<String> {
+    let get = |key: &str| form.get(key).map(String::as_str).ok_or_else(|| anyhow::anyhow!("Der mangler et felt."));
+    uploads::change(app, profile(name)?, get("id")?, get("slot")?, get("previous")?, file)?;
+    Ok(format!("/admin/forside/{name}?ok=gemt#billeder"))
+}
+
+pub fn remove(app: &App, name: &str, form: &Form) -> Result<String> {
+    change(app, name, form, None)
+}
+
+pub async fn upload(app: &App, name: &str, headers: &axum::http::HeaderMap, body: bytes::Bytes) -> Result<String> {
+    use axum::{
+        body::Body,
+        extract::{FromRequest, Multipart, Request},
+    };
+    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let permit = BUSY.try_acquire().map_err(|_| anyhow::anyhow!("Et billede behandles allerede. Prøv igen."))?;
+    let invalid = || anyhow::anyhow!("Vælg en JPEG- eller PNG-fil.");
+    let mut request = Request::new(Body::from(body));
+    axum::extract::DefaultBodyLimit::max(uploads::REQUEST_MAX).apply(&mut request);
+    *request.headers_mut() = headers.clone();
+    let mut fields = Multipart::from_request(request, &()).await.map_err(|_| invalid())?;
+    let mut file = None;
+    let mut form = Form::new();
+    while let Some(field) = fields.next_field().await.map_err(|_| invalid())? {
+        match field.name() {
+            Some("picture") if file.is_none() => file = Some(field.bytes().await.map_err(|_| invalid())?),
+            Some(key @ ("id" | "slot" | "previous")) if !form.contains_key(key) => {
+                form.insert(key.to_string(), field.text().await.map_err(|_| invalid())?);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    let file = file.ok_or_else(invalid)?;
+    let (app, name) = (app.clone(), name.to_string());
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        change(&app, &name, &form, Some(&file))
+    })
+    .await
+    .map_err(|_| invalid())?
 }

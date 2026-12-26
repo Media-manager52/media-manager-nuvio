@@ -67,3 +67,11 @@ CREATE TABLE IF NOT EXISTS searches (
   answer BLOB NOT NULL, PRIMARY KEY (id, kind)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS searches_until ON searches(until, at, kind, id);
+-- Only server-decoded collection pictures. The original filenames and metadata
+-- never enter the database, and a normal backup includes the private images.
+CREATE TABLE IF NOT EXISTS collection_images (
+  profile TEXT NOT NULL, tile TEXT NOT NULL, slot TEXT NOT NULL,
+  digest TEXT NOT NULL, mime TEXT NOT NULL, picture BLOB NOT NULL,
+  PRIMARY KEY(profile,tile,slot)
+) STRICT;
+CREATE INDEX IF NOT EXISTS collection_image_lookup ON collection_images(profile,digest);

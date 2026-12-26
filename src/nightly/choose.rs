@@ -169,7 +169,17 @@ pub fn pick_with<'a>(
         .filter_map(|choice| {
             let (c, promise) = (&choice.candidate, promise(choice));
             let guess = if promise > 0 { 0 } else { guess_order(c).filter(|_| may_guess)? };
-            Some(((Reverse(promise), c.ready.is_none(), !good_pack(c), guess, resolution_order(c), Reverse(accuracy.score(c))), choice))
+            Some((
+                (
+                    Reverse(promise),
+                    c.ready.is_none(),
+                    !good_pack(c),
+                    guess,
+                    resolution_order(c),
+                    Reverse(accuracy.score(c, choice.target.kind == crate::model::Kind::Series)),
+                ),
+                choice,
+            ))
         })
         .min_by_key(|(order, _)| *order)
         .map(|(_, choice)| choice)

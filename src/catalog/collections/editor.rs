@@ -45,7 +45,7 @@ impl Pictures {
     }
 }
 
-fn folders(rows: &mut Value) -> impl Iterator<Item = &mut Value> {
+pub(super) fn folders(rows: &mut Value) -> impl Iterator<Item = &mut Value> {
     rows.as_array_mut().into_iter().flatten().flat_map(|group| group["folders"].as_array_mut().into_iter().flatten())
 }
 

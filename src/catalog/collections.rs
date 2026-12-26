@@ -4,6 +4,7 @@
 //! addresses must stay as they are. Nuvio replaces a collection when the same
 //! id is imported again.
 pub mod editor;
+pub mod uploads;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -121,6 +122,7 @@ pub async fn collections(app: &App, viewer: &Viewer) -> Option<Value> {
     let base = viewer.base_url.strip_suffix("/uden-unge").unwrap_or(&viewer.base_url);
     let mut groups = build(&settings, &data::current(app, profile), profile, base, &art, &live);
     editor::apply(app, profile, &mut groups);
+    uploads::apply(app, viewer, &mut groups);
     Some(groups)
 }
 

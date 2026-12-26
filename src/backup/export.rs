@@ -8,7 +8,7 @@ pub async fn configured(source: &Path) -> Result<()> {
     let dir = std::env::var_os("MM_BACKUP_EXPORT_DIR");
     let recipient = std::env::var_os("MM_BACKUP_AGE_RECIPIENT");
     match (dir, recipient) {
-        (None, None) => Ok(()),
+        (None, None) if std::env::var_os("MM_BACKUP_REMOTE").is_none() && std::env::var_os("MM_BACKUP_RCLONE_CONFIG").is_none() => Ok(()),
         (Some(dir), Some(key)) => {
             let folder = Path::new(&dir);
             let key = key.to_str().unwrap_or_default();
@@ -16,13 +16,14 @@ pub async fn configured(source: &Path) -> Result<()> {
                 folder.is_absolute() && key.starts_with("age1") && key.bytes().all(|b| b.is_ascii_alphanumeric()),
                 "Vælg en absolut mappe og en offentlig age-nøgle."
             );
-            timeout(Duration::from_secs(300), export(source, folder, key)).await.context("Eksporten tog for lang tid")?
+            let file = timeout(Duration::from_secs(300), export(source, folder, key)).await.context("Eksporten tog for lang tid")??;
+            super::remote::send(&file).await
         }
         _ => bail!("Angiv både mappe og offentlig age-nøgle til eksporten."),
     }
 }
 
-async fn export(source: &Path, folder: &Path, key: &str) -> Result<()> {
+async fn export(source: &Path, folder: &Path, key: &str) -> Result<std::path::PathBuf> {
     let mut name = source.file_name().context("Mangler filnavn")?.to_owned();
     name.push(".age");
     let temporary = folder.join(format!(".mm-{}.part", uuid::Uuid::new_v4()));
@@ -41,9 +42,10 @@ async fn export(source: &Path, folder: &Path, key: &str) -> Result<()> {
         ensure!(status.success() && output.metadata().await?.len() > 0, "age kunne ikke kryptere kopien");
         output.sync_all().await?;
         // Never replace a previous export, even after the clock moved back.
-        fs::hard_link(&temporary, folder.join(name)).await?;
+        let file = folder.join(name);
+        fs::hard_link(&temporary, &file).await?;
         fs::File::open(folder).await?.sync_all().await?;
-        Ok(())
+        Ok(file)
     }
     .await;
     fs::remove_file(temporary).await?;

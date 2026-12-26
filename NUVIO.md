@@ -25,7 +25,18 @@ under **Personer** og udstede en ny adresse.
   omslag, logo og baggrund for hvert felt. Adresserne bliver en del af
   profilens samlinger. Vælg en udbyder, du har tillid til, da Nuvio selv
   henter billederne. Undlad private links og adgangsnøgler. Tøm felterne
-  for at bruge de oprindelige billeder. Importér samlingerne igen i Nuvio.
+  for at bruge de oprindelige billeder.
+  Du kan også uploade PNG og JPEG på højst 2560 × 2560 pixel og 2 MiB før
+  og efter genkodning. Upload har forrang for feltets adresse. Fjern uploaden
+  for at bruge adressen igen. Billeder gemmes pr. profil i databasen og
+  følger med i backup. Importér samlingerne igen i Nuvio. Billedlinks
+  indeholder personlig adgang og skal holdes private.
+* **Drift → Katalogstudie** viser op til 12 aktuelle titler pr. fast række.
+  Redigér navn, antal, sortering, årstal og mindste bedømmelse. Filtre slår
+  igennem ved næste katalogbygning. Børn og unge deler katalog og fortrydelse.
+  Aldersregler og kilder bevares. Fortryd gendanner seneste ændring af hele
+  det valgte katalog. En tilpasset katalogfil følger ikke længere automatisk
+  ændringer i programmets standardfil.
 * **Drift → Daglig tidsplan** styrer backup, katalog og klargøring hver for sig.
   Tidspunkterne er danske. Et job kan starte kort efter, at man gemmer et
   passeret tidspunkt. Hvis jobbet er i gang, vil Slå fra kun påvirke fremtidige
@@ -34,7 +45,10 @@ under **Personer** og udstede en ny adresse.
   Ventetiden på selve tv'et kan være længere. Tallene dækker op til 1.000
   målinger over syv dage. Oplysninger fra indexere sammenholdes med målte
   lydspor fra samme upload og afsnit. Ved mindst fem forskellige udgivelser
-  kan træfsikkerheden afgøre et ellers lige valg om natten. Ukendt lyd tæller
+  kan træfsikkerheden afgøre et ellers lige valg om natten. Ud over indexerens
+  egne angivelser vægtes udgivergruppe og kombinationen af kilde og opløsning.
+  De sidste to sammenlignes separat for film og serier med samme slags dansk
+  eller nordisk sprogmarkering. Hver upload tæller én gang. Ukendt lyd tæller
   ikke som en afvisning. Listen over klargjorte filer, kvoter og afspillerens
   krav gælder fortsat.
 * **Oversigt** og **Personer** kan vise, at et link blev brugt samtidig fra
@@ -95,11 +109,35 @@ age --decrypt -i identity.txt -o recovered.backup kopi.backup.age
 Følg derefter afsnittet Gendan i README med den dekrypterede fil. Brug kun
 Rust-formatet til denne gendannelse. Gamle Go-backupper har et andet format.
 
+## Valgfri fjernkopi med S3 eller WebDAV
+
+Aktivér først age-eksporten ovenfor. Standardimaget indeholder hverken age
+eller rclone. Begge skal være i programmets PATH. Opret en separat rclone-fil
+med en navngivet S3- eller WebDAV-forbindelse over HTTPS. Begræns adgang
+til backupmappen og giv programmet læseadgang til konfigurationsfilen.
+Hold filen uden for Git og backupmappen. Rclone får kun PATH fra miljøet.
+Angiv f.eks. disse to ekstra miljøvariable ved S3.
+
+```sh
+MM_BACKUP_RCLONE_CONFIG=/run/secrets/rclone.conf
+MM_BACKUP_REMOTE=s3store:my.bucket/media-manager
+```
+
+Til WebDAV kan målet eksempelvis være `webdav:backups`. Navnet før
+kolon skal svare til forbindelsen i filen. Brug kun bogstaver fra a til z,
+store eller små, tal, punktum, bindestreg og understregning i hvert led.
+Der sendes kun en færdig .age-fil. Programmet bruger rclone copyto med
+--immutable og læser hele filen tilbage til sammenligning. Beregn trafik
+begge veje. Tidsgrænsen er samlet 30 minutter. Fejl markerer jobbet som
+mislykket. Lokale kopier bevares, og du styrer selv oprydning på fjernlageret.
+Afprøv gendannelse fra fjernlageret før du regner med det.
+
 ## Lokal test
 
 Byg med cargo build --locked. Kør derefter med et isoleret netværk og en
 midlertidig installation. Tilføj --age når age og age-keygen er tilgængelige,
 og --browser chromium hvis Playwright og browseren er installeret.
+Med --rclone testes age og overførsel via midlertidige WebDAV- og S3-servere på loopback. Det kræver rclone med serve webdav og serve s3.
 
 ```sh
 unshare -Urn sh -ec 'ip link set lo up; python3 tools/test-offline.py'

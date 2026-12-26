@@ -6,7 +6,7 @@ const playwright = require("playwright");
 const origin = "http://127.0.0.1:7000";
 const paths = [
   "/admin", "/admin/drift", "/admin/forside/voksne", "/admin/forside/boern", "/admin/forbindelser", "/admin/historik",
-  "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
+  "/admin/katalog/voksne", "/admin/katalog/familie", "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
   "/teen-test-only/uden-unge/min-side", "/kids-test-only/min-side",
 ];
 
@@ -69,6 +69,33 @@ async function check(engine) {
     };
     assert.equal((await collection("main"))[0].folders[0].heroBackdropUrl, hero);
     assert.ok(!JSON.stringify(await collection("kids")).includes(hero));
+    await tile.locator("summary").click();
+    const logo = tile.locator('form[enctype]').filter({ hasText: "Upload logo" });
+    // A file at the exact limit still needs room for multipart headers.
+    const picture = Buffer.alloc(2 * 1024 * 1024);
+    require("node:fs").readFileSync(require("node:path").join(__dirname, "../assets/logo.png")).copy(picture);
+    await logo.locator("input[type=file]").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: picture });
+    await Promise.all([page.waitForNavigation(), logo.getByRole("button", { name: "Upload logo", exact: true }).click()]);
+    const link = (await collection("main"))[0].folders[0].titleLogoUrl;
+    assert.ok(link.startsWith(origin + "/main-test-only/tile/"));
+    assert.equal((await page.request.get(link)).headers()["content-type"], "image/png");
+    assert.equal((await page.request.get(link.replace("main-test-only", "kids-test-only"))).status(), 404);
+    await tile.locator("summary").click();
+    await Promise.all([page.waitForNavigation(), tile.getByText("Fjern uploadet logo").click()]);
+    assert.equal((await page.request.get(link)).status(), 404);
+    await page.goto(origin + "/admin/drift");
+    await page.getByText("Katalogstudie", { exact: true }).click();
+    await page.getByText("Test Film", { exact: true }).waitFor();
+    await page.getByLabel("Rækkens navn").fill("Favoritter");
+    await page.getByLabel("Fra år").fill("2010");
+    await page.getByLabel("Mindste bedømmelse").fill("6.5");
+    await click("Gem række");
+    await page.waitForURL(/ok=gemt&row=test/);
+    assert.equal(await page.getByLabel("Rækkens navn").inputValue(), "Favoritter");
+    await page.getByText("Fortryd seneste", { exact: false }).click();
+    await click("Gendan forrige katalog");
+    await page.waitForURL(origin + "/admin/katalog/voksne?ok=gemt");
+    assert.equal(await page.getByLabel("Rækkens navn").inputValue(), "Film");
     await page.goto(origin + "/admin/drift");
     const backup = page.locator('form[action="/admin/tidsplan/backup"]');
     await backup.locator("input").fill("03:30");

@@ -6,6 +6,7 @@
 //! server beside the same data in plain form, so a key next to it would only be
 //! one more thing to lose. Its mode is 600, because it holds the keys.
 mod export;
+mod remote;
 
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},

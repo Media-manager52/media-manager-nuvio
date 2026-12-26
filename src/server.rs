@@ -127,6 +127,7 @@ async fn person_page(
             None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         },
         ["card", parts @ ..] => catalog::picture::answer(&app, parts).await,
+        ["tile", hash] => catalog::collections::uploads::answer(&app, viewer.person.profile, hash),
         ["art", file] => catalog::collections::art(&app, file).await,
         ["besked"] if !setup::ready(&app) => playback::message::answer(&app, setup::NOT_READY, &headers).await,
         ["besked"] => playback::message::answer(&app, &playback::live::message(&app, &viewer), &headers).await,

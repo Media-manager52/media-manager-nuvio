@@ -23,6 +23,7 @@ mod discover;
 mod filter;
 mod rows;
 mod sources;
+pub mod studio;
 mod title;
 
 use available::Availability;
@@ -73,6 +74,7 @@ fn hash(text: &[u8]) -> String {
 /// Puts the built-in settings in place, and follows them in a new version as
 /// long as the owner has not changed the file.
 pub fn install_settings(app: &App) -> Result<()> {
+    let _saving = app.saving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let built_in =
         [(Profile::Main, include_str!("../../assets/catalogs.json")), (Profile::Kids, include_str!("../../assets/catalogs-kids.json"))];
     for (profile, text) in built_in {

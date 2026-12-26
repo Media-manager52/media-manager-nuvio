@@ -6,6 +6,7 @@ mod health;
 mod operation;
 mod pages;
 mod problems;
+mod studio;
 #[cfg(test)]
 mod tests;
 
@@ -78,8 +79,13 @@ async fn admin(
     if crate::setup::enabled() && (on_public_address(&app, &headers) || !crate::setup::authorized(&headers)) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Some(body) = super::form(body, 16 * 1024).await else { return StatusCode::PAYLOAD_TOO_LARGE.into_response() };
     let path: Vec<&str> = uri.path().split('/').skip(2).filter(|p| !p.is_empty()).collect();
+    let upload = method == Method::POST
+        && matches!(path.as_slice(), ["forside", _, "upload"])
+        && same_origin(&app, &headers)
+        && signed_in(&app, &headers);
+    let limit = if upload { crate::catalog::collections::uploads::REQUEST_MAX } else { 16 * 1024 };
+    let Some(body) = super::form(body, limit).await else { return StatusCode::PAYLOAD_TOO_LARGE.into_response() };
     let read = |text: &[u8]| url::form_urlencoded::parse(text).into_owned().collect::<Form>();
     let mut answer = match method {
         Method::GET | Method::HEAD => show(&app, &door, &headers, &path, &read(uri.query().unwrap_or("").as_bytes())).await,
@@ -91,6 +97,10 @@ async fn admin(
         ),
         Method::POST if path == ["login"] => log_in(&app, &door, &crate::server::client_address(&headers, peer), &read(&body)),
         Method::POST if !signed_in(&app, &headers) => go("/admin/login"),
+        Method::POST if upload => match front::upload(&app, path[1], &headers, body).await {
+            Ok(to) => go(&to),
+            Err(error) => view(&app, &door, &path[..2], &Form::new(), Err(&plain(&error))).await,
+        },
         Method::POST => act(&app, &door, &headers, &path, &read(&body)).await,
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     };
@@ -281,6 +291,10 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             let reports = problems::unread(app).map_err(|e| plain(&e));
             show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()) + &operation::sharing(app))
         }
+        ["katalog", name] => match studio::page(app, name, query) {
+            Ok(content) => show("drift", "Katalogstudie", content),
+            Err(_) => failed("Kataloget kunne ikke læses. Kontrollér filen og prøv igen.".into()),
+        },
         ["forside", name] => match front::page(app, name) {
             Ok(content) => show("drift", "Forsiden i Nuvio", content),
             Err(_) => failed("Forsiden kunne ikke indlæses. Prøv igen.".into()),
@@ -333,7 +347,9 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["stop"] => (Ok(if live::stop(app, field("key")) { "/admin?ok=stoppet" } else { "/admin?ok=slut" }.into()), &[]),
         ["problem", "vis"] => (problems::show_again(app, form).map(|()| "/admin/historik?ok=vist".into()), &["historik"]),
         ["problem", "fjern"] => (problems::remove(app, form).map(|()| "/admin/historik?ok=meldt".into()), &["historik"]),
+        ["forside", name, "fjern-billede"] => (front::remove(app, name, form), &path[..2]),
         ["forside", name, "billeder"] => (front::save_pictures(app, name, form), &path[..2]),
+        ["katalog", name] => (studio::save(app, name, form), path),
         ["forside", name] => (front::save(app, name, form), path),
         ["tidsplan", name] => (operation::save(app, name, form).map(|()| "/admin/drift?ok=gemt".into()), &["drift"]),
         ["job", name] if health::JOBS.iter().any(|j| j.0 == *name) => {
