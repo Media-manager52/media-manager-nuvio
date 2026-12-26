@@ -14,6 +14,17 @@ indeholder hele den personlige adresse, også når man bruger linket uden unge.
 Behandl et billede af koden som en adgangskode. Ejeren kan også vise koden
 under **Personer** og udstede en ny adresse.
 
+## Fejlmeldinger og svar
+
+Under **Historik** kan ejeren søge i fejlmeldinger, filtrere åbne og løste
+sager, svare og genåbne. Personen ser sit senest gemte svar under **Min side
+→ Dine fejlmeldinger**, så længe profilen har adgang til titlen. Alle med
+personens link har samme adgang. Undlad private oplysninger i svarene.
+Listen rummer de seneste 200 meldinger i husstanden.
+
+Sagens status ændrer ingen spærringer. Brug **Vis udgaven igen** særskilt.
+Ved ældre meldinger uden et entydigt match bevares spærringerne.
+
 ## Bibliotek
 
 **Bibliotek** er ejerens lokale oversigt. Søg efter filnavn, importeret titel

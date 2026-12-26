@@ -128,6 +128,7 @@ pub fn done(code: &str) -> &'static str {
         "stoppet" => "Afspilningen er stoppet.",
         "slut" => "Den afspilning var allerede slut.",
         "vist" => "Udgaven er ikke længere skjult for den titel.",
+        "svar" => "Sagen er opdateret på Min side.",
         "meldt" => "Meldingen er fjernet.",
         "usenet" => "Gemt. Serveren svarer, og dit login virker.",
         "usenet-uproevet" => "Gemt. Den gemte adgangskode er ikke prøvet igen.",
@@ -427,6 +428,7 @@ pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String
         let which =
             format!("<input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"release\" value=\"{}\">", esc(&p.id), esc(&p.release_name));
         let message = if p.message.is_empty() { String::new() } else { format!("<p>“{}”</p>", esc(&p.message)) };
+        let reply=super::problems::reply_form(p,&which);
         let (state, again, stays) = match hidden {
             Some(until) => (
                 format!("Udgaven er skjult for denne titel til {}.", day(*until, now)),
@@ -437,7 +439,7 @@ pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String
         };
         rows + &format!(
             "<li><div><strong>{}</strong> · {}<p>{} · {}</p>{message}<p class=\"small\">{state}</p><details><summary>Mere</summary>\
-             <p class=\"tech\">{}<br>{}</p></details>{again}{}</div></li>",
+             <p class=\"tech\">{}<br>{}</p></details>{reply}{again}{}</div></li>",
             esc(&p.title),
             esc(&p.person),
             esc(&p.category),

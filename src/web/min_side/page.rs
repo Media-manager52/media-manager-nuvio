@@ -33,6 +33,7 @@ pub struct View {
     pub playing: Vec<Playing>,
     pub seen: Vec<Watched>,
     /// Playback id and release to what was wrong.
+    pub reports: Vec<Problem>,
     pub reported: HashMap<(String, String), String>,
     pub list: Vec<Item>,
     pub query: String,
@@ -134,6 +135,26 @@ pub fn page(view: &View) -> String {
         let _ = write!(top, r#"<p class="{class}" role="{role}">{}</p>"#, esc(text));
     }
 
+    let mut reports = String::new();
+    if !view.reports.is_empty() {
+        reports.push_str("<section><h2>Dine fejlmeldinger</h2>");
+        for p in &view.reports {
+            let state = if p.resolved { "Løst" } else { "Åben" };
+            let _ = write!(
+                reports,
+                "<details><summary>{state} · {} · {}</summary><p>{} · {}</p>",
+                esc(&p.title),
+                esc(&p.category),
+                danish_day(p.at, view.now),
+                esc(&p.message)
+            );
+            if !p.reply.is_empty() {
+                let _ = write!(reports, "<p><b>Svar fra ejeren</b></p><p>{}</p>", esc(&p.reply));
+            }
+            reports.push_str("</details>");
+        }
+        reports.push_str("</section>");
+    }
     let week = &view.week;
     let playing: String = view.playing.iter().map(playing_row).collect();
     let playing = if playing.is_empty() { playing } else { format!("<section><h2>Du ser lige nu</h2><ul>{playing}</ul></section>") };
@@ -181,7 +202,7 @@ pub fn page(view: &View) -> String {
     format!(
         r#"<!doctype html><html lang="da"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{name} · Min side</title><style>{STYLE}</style><main>
 <span class="tag">{profile}</span><h1>Hej {name}</h1><p>Det her er din egen side. Adressen er personlig, så del den ikke med andre.</p>{top}
-{playing}{resume}{week}
+{playing}{resume}{reports}{week}
 <section><h2>Min liste</h2><p>Gem film og serier, du vil se. De står i Nuvio under "Min liste".</p>
 <form method="get" class="find"><input name="q" value="{query}" placeholder="Søg efter en titel" aria-label="Søg efter en titel" maxlength="100"><button>Søg</button></form>{results}{list}</section>
 <section><h2>Det har du set</h2>{watched}</section>

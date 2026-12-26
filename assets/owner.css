@@ -18,7 +18,8 @@ nav a[aria-current]{background:#1d4a33;color:#c9f5dd}
 :focus-visible{outline:3px solid #8fe0b4;outline-offset:2px}
 form .btn,.ask{margin-top:12px}
 label{display:block;margin-top:14px;font-weight:600}
-input,select{display:block;width:100%;min-height:48px;margin-top:6px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:#08100c;color:var(--text);font:inherit}
+input,select,textarea{display:block;width:100%;min-height:48px;margin-top:6px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:#08100c;color:var(--text);font:inherit}
+textarea{padding:10px 12px;resize:vertical}
 .copy{display:flex;gap:8px;margin-top:6px}
 .copy input{flex:1;min-width:0;margin:0;font:14px ui-monospace,monospace}
 .copy .btn{margin:0}

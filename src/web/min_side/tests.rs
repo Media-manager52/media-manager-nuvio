@@ -37,6 +37,7 @@ fn view(seen: Vec<Watched>) -> View {
         playing: vec![],
         seen,
         reported: HashMap::new(),
+        reports: Vec::new(),
         list: vec![],
         query: String::new(),
         results: vec![],

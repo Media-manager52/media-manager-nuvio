@@ -93,6 +93,11 @@ pub struct Problem {
     pub indexer: String,
     /// The upload is in `avoid` for this title because of the report.
     pub hidden: bool,
+    /// Never rendered in HTML. Older reports have no exact key.
+    pub hidden_upload: Option<String>,
+    pub reply: String,
+    pub resolved: bool,
+    pub revision: u64,
 }
 
 /// Every report, newest last, for the owner's page.
@@ -178,12 +183,19 @@ async fn handle(
     let profile = viewer.person.profile;
     let status = said.as_ref().map_or(StatusCode::OK, |(status, _)| *status);
     let recent = history::recent(&app, &viewer.person.id, 300);
+    let mine: Vec<_> = problems(&app)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .filter(|p| p.person_id == viewer.person.id && target(&p.target).is_some_and(|t| people::may_open(&app, profile, &t)))
+        .collect();
     let html = page(&View {
         show_code: uri.query() == Some("qr=1"),
         week: page::week(&recent, &viewer.person.id, now, |target| people::may_open(&app, profile, target)),
         playing: own_playing(live::now_playing(&app), &viewer.person.id, |target| people::may_open(&app, profile, target)),
         seen: seen(recent, now, |target| people::may_open(&app, profile, target)),
-        reported: problems(&app).unwrap_or_default().into_iter().map(|p| ((p.id, p.release_name), p.category)).collect(),
+        reported: mine.iter().map(|p| ((p.id.clone(), p.release_name.clone()), p.category.clone())).collect(),
+        reports: mine,
         list: own_list(&app, &viewer.person),
         results: match query.chars().count() {
             0 | 1 => Vec::new(),
@@ -405,7 +417,7 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
         });
         let hide = upload.filter(|_| days > 0 && !has_danish);
         let hidden = hide.is_some();
-        if let Some(upload) = hide {
+        if let Some(upload) = &hide {
             tx.execute(
                 "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO UPDATE SET reason=excluded.reason, until=max(until,excluded.until)",
                 params![upload, watched.title_id, watched.release_name, format!("Meldt af {}: {label}", person.name), now + days * DAY],
@@ -423,6 +435,8 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
             release_name: watched.release_name.clone(),
             indexer: watched.indexer.clone(),
             hidden,
+            hidden_upload: hide,
+            ..Default::default()
         });
         all.drain(..all.len().saturating_sub(200));
         tx.execute(
