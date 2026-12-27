@@ -27,10 +27,13 @@ pub fn danish_day(at: i64, now: i64) -> String {
 }
 
 pub struct View {
+    pub week: String,
+    pub show_code: bool,
     pub viewer: Viewer,
     pub playing: Vec<Playing>,
     pub seen: Vec<Watched>,
     /// Playback id and release to what was wrong.
+    pub reports: Vec<Problem>,
     pub reported: HashMap<(String, String), String>,
     pub list: Vec<Item>,
     pub query: String,
@@ -80,6 +83,11 @@ fn list_row(item: &Item, action: &str, button: &str) -> String {
 fn watched_row(view: &View, watched: &Watched, with_report: bool) -> String {
     let progress = match watched.percent {
         90.. => "Set".to_string(),
+        percent if watched.duration_seconds.is_finite() && watched.duration_seconds >= 60.0 => {
+            let total = watched.duration_seconds as u64 / 60;
+            let position = total.saturating_mul(percent.into()) / 100;
+            format!("{percent} % set · ca. {position} af {total} min")
+        }
         percent => format!("{percent} % set"),
     };
     let detail = [episode(&watched.target), progress, danish_day(watched.last_at, view.now)];
@@ -127,6 +135,27 @@ pub fn page(view: &View) -> String {
         let _ = write!(top, r#"<p class="{class}" role="{role}">{}</p>"#, esc(text));
     }
 
+    let mut reports = String::new();
+    if !view.reports.is_empty() {
+        reports.push_str("<section><h2>Dine fejlmeldinger</h2>");
+        for p in &view.reports {
+            let state = if p.resolved { "Løst" } else { "Åben" };
+            let _ = write!(
+                reports,
+                "<details><summary>{state} · {} · {}</summary><p>{} · {}</p>",
+                esc(&p.title),
+                esc(&p.category),
+                danish_day(p.at, view.now),
+                esc(&p.message)
+            );
+            if !p.reply.is_empty() {
+                let _ = write!(reports, "<p><b>Svar fra ejeren</b></p><p>{}</p>", esc(&p.reply));
+            }
+            reports.push_str("</details>");
+        }
+        reports.push_str("</section>");
+    }
+    let week = &view.week;
     let playing: String = view.playing.iter().map(playing_row).collect();
     let playing = if playing.is_empty() { playing } else { format!("<section><h2>Du ser lige nu</h2><ul>{playing}</ul></section>") };
     let unfinished: String =
@@ -163,18 +192,23 @@ pub fn page(view: &View) -> String {
         0 => String::new(),
         n => format!(r#"<p class="dim">Du kan se {n} ting ad gangen.</p>"#),
     };
+    let code = if view.show_code {
+        crate::web::install_code(&format!("{}/manifest.json", view.viewer.base_url)).replacen("<details>", "<details open>", 1)
+    } else {
+        r#"<a href="?qr=1#install">Vis personlig QR-kode</a>"#.to_string()
+    };
     let app_link = base.trim_start_matches("https://").trim_start_matches("http://");
     let query = esc(&view.query);
     format!(
         r#"<!doctype html><html lang="da"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>{name} · Min side</title><style>{STYLE}</style><main>
 <span class="tag">{profile}</span><h1>Hej {name}</h1><p>Det her er din egen side. Adressen er personlig, så del den ikke med andre.</p>{top}
-{playing}{resume}
+{playing}{resume}{reports}{week}
 <section><h2>Min liste</h2><p>Gem film og serier, du vil se. De står i Nuvio under "Min liste".</p>
 <form method="get" class="find"><input name="q" value="{query}" placeholder="Søg efter en titel" aria-label="Søg efter en titel" maxlength="100"><button>Søg</button></form>{results}{list}</section>
 <section><h2>Det har du set</h2>{watched}</section>
 <section><h2>Dit tv og dit sprog</h2><p>Så vælger vi de filer, der spiller bedst hos dig. Det gælder alle enheder, der bruger din adresse.</p>
 <form method="post"><input type="hidden" name="action" value="settings">{choices}<button>Gem</button></form>{limit}</section>
-<section><h2>Brug en ny enhed</h2><label>Din addon-adresse til Nuvio eller Stremio<input readonly value="{base}/manifest.json"></label>
+<section id="install"><h2>Brug en ny enhed</h2>{code}<label>Din addon-adresse til Nuvio eller Stremio<input readonly value="{base}/manifest.json"></label>
 <label>Samlinger til Nuvio (Indstillinger, Samlinger)<input readonly value="{base}/collections.json"></label><p><a href="stremio://{app_link}/manifest.json">Åbn i Stremio</a></p></section>
 </main></html>"#
     )
@@ -188,8 +222,52 @@ p{color:#b8cfc2;margin:.4em 0}.dim{color:#8fab9c;font-size:.9rem}a{color:#8fe0b4
 section{background:#111f18;border:1px solid #1f3a2b;border-radius:16px;padding:18px;margin:16px 0;box-shadow:0 0 40px #3fbf7f12}\
 .tag{padding:2px 10px;border-radius:99px;background:#1d4a33;color:#9fe3bd;font-size:.85rem;font-weight:600}\
 .ok,.bad{padding:10px 14px;border-radius:10px;background:#16402b;color:#c9f5dd}.bad{background:#4a1d1d;color:#f5c9c9}\
-ul{list-style:none;padding:0;margin:0}li{display:flex;gap:12px;padding:10px 0;border-top:1px solid #1f3a2b}li:first-child{border-top:0}\
+svg{max-width:280px}ul{list-style:none;padding:0;margin:0}li{display:flex;gap:12px;padding:10px 0;border-top:1px solid #1f3a2b}li:first-child{border-top:0}\
 li>div{flex:1;min-width:0;overflow-wrap:anywhere}li img,.no{width:44px;height:66px;object-fit:cover;border-radius:6px;background:#08100c;flex:none}\
 label{display:block;margin:12px 0 4px;font-weight:600}input,select,textarea{width:100%;min-height:44px;margin-top:4px;padding:10px;border-radius:10px;border:1px solid #2c5a42;background:#08100c;color:#e7f2ec;font:inherit}\
 button{min-height:44px;padding:8px 16px;border:0;border-radius:10px;background:#3fbf7f;color:#04140b;font:inherit;font-weight:700;cursor:pointer}\
 .find{display:flex;gap:8px;margin:10px 0}.find input{margin:0}summary{min-height:44px;padding:10px 0;color:#8fe0b4;cursor:pointer}";
+
+/// Count sessions before the history list collapses repeats. Position includes
+/// seeks and buffering, so duration is an estimate, never a viewing log.
+pub fn week(recent: &[Watched], person: &str, now: i64, fits: impl Fn(&Target) -> bool) -> String {
+    let zone = chrono_tz::Europe::Copenhagen;
+    let Some(today) = zone.timestamp_opt(now, 0).single() else { return String::new() };
+    let monday = today.date_naive() - chrono::Days::new(today.weekday().num_days_from_monday().into());
+    let start = monday.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(zone).single().unwrap().timestamp();
+    let mut titles = HashMap::new();
+    let mut seconds = 0.0;
+    let mut plays = 0;
+    for w in recent {
+        if w.person_id != person
+            || !(start..=now).contains(&w.started_at)
+            || !w.failure.is_empty()
+            || w.title.trim().is_empty()
+            || !target(&w.target).is_some_and(|t| fits(&t))
+        {
+            continue;
+        }
+        let entry = titles.entry(&w.title_id).or_insert((w.title.trim(), 0));
+        entry.1 += 1;
+        plays += 1;
+        if w.duration_seconds.is_finite() && w.duration_seconds > 0.0 {
+            seconds += w.duration_seconds * f64::from(w.percent.min(100)) / 100.0;
+        }
+    }
+    if plays == 0 {
+        return String::new();
+    }
+    let mut top: Vec<_> = titles.into_values().collect();
+    top.sort_by_key(|(name, n)| (std::cmp::Reverse(*n), name.to_lowercase(), *name));
+    let mut html = format!("<section><h2>Din uge</h2><p>{plays} {} siden mandag", if plays == 1 { "afspilning" } else { "afspilninger" });
+    let minutes = (seconds / 60.0).round() as u64;
+    if minutes > 0 {
+        let _ = write!(html, " · ca. {} t {} min med kendt spilletid", minutes / 60, minutes % 60);
+    }
+    html.push_str(".</p><ul>");
+    for (name, n) in top.into_iter().take(3) {
+        let _ = write!(html, "<li>{} · {n} {}</li>", esc(name), if n == 1 { "gang" } else { "gange" });
+    }
+    html.push_str("</ul></section>");
+    html
+}

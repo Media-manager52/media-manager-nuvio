@@ -53,7 +53,7 @@ impl Site {
 #[tokio::test]
 async fn the_door() {
     let site = Site::new();
-    for path in ["/admin", "/admin/", "/admin/personer", "/admin/drift", "/admin/ukendt"] {
+    for path in ["/admin", "/admin/", "/admin/bibliotek", "/admin/personer", "/admin/drift", "/admin/ukendt"] {
         let answer = site.ask("GET", path, &[], "").await;
         assert_eq!((answer.status, answer.head("location")), (303, "/admin/login"), "{path}");
     }
@@ -227,6 +227,13 @@ fn what_a_job_says() {
             Level::Bad,
             "Mislykkedes i dag kl. 04.01.",
         ),
+        (
+            0,
+            "03:15",
+            json!({"started_at":night,"ok":true,"report":{"destination":"verified_remote"}}),
+            Level::Good,
+            "Færdig i dag kl. 04.00. Gemt lokalt. Krypteret fjernkopi læst tilbage og bekræftet.",
+        ),
         (0, "03:15", json!({"started_at": night, "ok": true, "report": "a.tar"}), Level::Good, "Færdig i dag kl. 04.00. Gemt."),
         (0, "03:15", json!({"started_at": now - 40 * 3600, "ok": true}), Level::Bad, "Har ikke kørt siden 21. december kl. 18.00."),
         (
@@ -399,58 +406,7 @@ fn danish_time_and_size() {
     assert_eq!([12_400_000_000, 1_440_000_000, 820_000_000].map(pages::gigabytes), ["12 GB", "1,4 GB", "820 MB"]);
 }
 
-#[tokio::test]
-async fn reports_and_the_uploads_they_hid() {
-    let site = Site::new();
-    let cookie = site.log_in().await;
-    let head = [OURS, ("cookie", cookie.as_str())];
-    let report = |id: &str, release: &str, target: &str| Problem {
-        id: id.into(),
-        at: now() - 60,
-        person: "Liv".into(),
-        title: "Frost".into(),
-        target: target.into(),
-        category: "Forkert sprog".into(),
-        release_name: release.into(),
-        indexer: "nzb".into(),
-        hidden: true,
-        ..Default::default()
-    };
-    site.0.db.set_setting("problems", &[report("1", "Frost.A", "tt1:1:2"), report("1", "Frost.B", "tt1:1:2")]).unwrap();
-    let hide = |upload: &str, title: &str, name: &str, until: i64| {
-        site.0.db.with(|c| c.execute("INSERT INTO avoid VALUES(?1,?2,?3,'x',?4)", (upload, title, name, until))).unwrap();
-    };
-    hide("nzb|a", "tt1", "Frost.A", now() + 9_000);
-    hide("nzb|b", "tt1", "Frost.B", now() - 1); // its time is over
-    let others = [("nzb|a", "", "Frost.A"), ("nzb|a", "tt9", "Frost.A"), ("nzb2|a", "tt1", "Frost.A")];
-    others.iter().for_each(|(upload, title, name)| hide(upload, title, name, now() + 9_000));
-
-    assert_eq!(problems::unread(&site.0).unwrap(), 2);
-    let page = site.ask("GET", "/admin/historik", &head, "").await.text;
-    assert_eq!((page.matches("Forkert sprog").count(), page.matches("Vis udgaven igen").count()), (2, 1), "{page}");
-    assert_eq!(problems::unread(&site.0).unwrap(), 0);
-
-    let done = site.ask("POST", "/admin/problem/vis", &head, "id=1&release=Frost.A").await;
-    assert_eq!(done.head("location"), "/admin/historik?ok=vist");
-    let left: Vec<(String, String)> = site
-        .0
-        .db
-        .with(|c| {
-            c.prepare("SELECT upload, title_id FROM avoid WHERE name='Frost.A' ORDER BY 1, 2")?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect()
-        })
-        .unwrap();
-    assert_eq!(left, [("nzb2|a", "tt1"), ("nzb|a", ""), ("nzb|a", "tt9")].map(|(a, b)| (a.to_string(), b.to_string())));
-    assert!(!site.ask("GET", "/admin/historik", &head, "").await.text.contains("Vis udgaven igen"));
-
-    site.ask("POST", "/admin/problem/fjern", &head, "id=1&release=Frost.A").await;
-    assert_eq!(reported(&site.0).unwrap().iter().map(|p| p.release_name.as_str()).collect::<Vec<_>>(), ["Frost.B"]);
-    assert_eq!(site.ask("POST", "/admin/problem/vis", &head, "id=1&release=Frost.A").await.status, 422, "already gone");
-    site.0.db.set_setting("problems", &"damaged").unwrap();
-    assert_eq!(site.ask("POST", "/admin/problem/fjern", &head, "id=1&release=Frost.B").await.status, 422);
-    assert_eq!(site.0.db.setting::<String>("problems").unwrap().unwrap(), "damaged", "never overwritten");
-}
+mod reports;
 
 #[test]
 fn what_kom_i_gang_says_about_the_rows() {
@@ -472,4 +428,32 @@ fn what_kom_i_gang_says_about_the_rows() {
         let step = connections::rows(titles, tmdb, &job);
         assert!(step.level == level && step.text.contains(text), "{job}: {}", step.text);
     }
+}
+
+#[tokio::test]
+async fn journal_export_is_owner_only_and_filtered() {
+    use crate::jobs::journal::{Entry, ResultCode, Task};
+    let site = Site::new();
+    let at = now() - 300;
+    site.0
+        .db
+        .set_setting(
+            "jobs:journal",
+            &[
+                Entry { task: Task::Backup, started: at, ended: Some(at + 62), result: ResultCode::VerifiedRemote },
+                Entry { task: Task::Measure, started: at + 80, ended: None, result: ResultCode::Running },
+            ],
+        )
+        .unwrap();
+    let path = "/admin/driftslog.txt?job=backup&status=ok";
+    assert_eq!(site.ask("GET", path, &[], "").await.status, 303);
+    let cookie = site.log_in().await;
+    let headers = [("cookie", cookie.as_str())];
+    let txt = site.ask("GET", path, &headers, "").await;
+    assert_eq!(txt.status, 200);
+    assert_eq!(txt.head("content-disposition"), "attachment; filename=driftslog.txt");
+    assert_eq!(txt.head("cache-control"), "no-store");
+    assert!(txt.text.contains("fjernkopi") && txt.text.contains("1 min 2 sek.") && !txt.text.contains("Klargøring"));
+    let html = site.ask("GET", "/admin/driftslog?status=error", &headers, "").await.text;
+    assert!(html.contains("Klargøring · Afbrudt") && !html.contains("fjernkopi"));
 }

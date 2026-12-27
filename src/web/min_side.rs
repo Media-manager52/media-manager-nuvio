@@ -93,6 +93,11 @@ pub struct Problem {
     pub indexer: String,
     /// The upload is in `avoid` for this title because of the report.
     pub hidden: bool,
+    /// Never rendered in HTML. Older reports have no exact key.
+    pub hidden_upload: Option<String>,
+    pub reply: String,
+    pub resolved: bool,
+    pub revision: u64,
 }
 
 /// Every report, newest last, for the owner's page.
@@ -177,10 +182,20 @@ async fn handle(
         fields(uri.query().unwrap_or_default().as_bytes()).get("q").map(|q| q.trim().chars().take(100).collect()).unwrap_or_default();
     let profile = viewer.person.profile;
     let status = said.as_ref().map_or(StatusCode::OK, |(status, _)| *status);
+    let recent = history::recent(&app, &viewer.person.id, 300);
+    let mine: Vec<_> = problems(&app)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+        .filter(|p| p.person_id == viewer.person.id && target(&p.target).is_some_and(|t| people::may_open(&app, profile, &t)))
+        .collect();
     let html = page(&View {
+        show_code: uri.query() == Some("qr=1"),
+        week: page::week(&recent, &viewer.person.id, now, |target| people::may_open(&app, profile, target)),
         playing: own_playing(live::now_playing(&app), &viewer.person.id, |target| people::may_open(&app, profile, target)),
-        seen: seen(history::recent(&app, &viewer.person.id, 300), now, |target| people::may_open(&app, profile, target)),
-        reported: problems(&app).unwrap_or_default().into_iter().map(|p| ((p.id, p.release_name), p.category)).collect(),
+        seen: seen(recent, now, |target| people::may_open(&app, profile, target)),
+        reported: mine.iter().map(|p| ((p.id.clone(), p.release_name.clone()), p.category.clone())).collect(),
+        reports: mine,
         list: own_list(&app, &viewer.person),
         results: match query.chars().count() {
             0 | 1 => Vec::new(),
@@ -387,9 +402,11 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
             return Ok(note(StatusCode::TOO_MANY_REQUESTS, "Du har sendt mange beskeder i dag. Prøv igen i morgen."));
         }
         let upload = played_upload(&tx, watched)?;
+        // Another episode of a season pack cannot disprove the report.
+        let part=target(&watched.target).map(|t|crate::measure::part(&t));
         let media: Vec<String> = tx
-            .prepare("SELECT media FROM measured WHERE upload=?1")?
-            .query_map([&upload], |r| r.get(0))?
+            .prepare("SELECT media FROM measured WHERE upload=?1 AND part=?2")?
+            .query_map(params![&upload,part], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // The measured file wins over the report: the track is there, but the
         // player chose another one.
@@ -400,7 +417,7 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
         });
         let hide = upload.filter(|_| days > 0 && !has_danish);
         let hidden = hide.is_some();
-        if let Some(upload) = hide {
+        if let Some(upload) = &hide {
             tx.execute(
                 "INSERT INTO avoid VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO UPDATE SET reason=excluded.reason, until=max(until,excluded.until)",
                 params![upload, watched.title_id, watched.release_name, format!("Meldt af {}: {label}", person.name), now + days * DAY],
@@ -418,6 +435,8 @@ fn report(app: &App, person: &Person, watched: &Watched, category: &(&str, &str,
             release_name: watched.release_name.clone(),
             indexer: watched.indexer.clone(),
             hidden,
+            hidden_upload: hide,
+            ..Default::default()
         });
         all.drain(..all.len().saturating_sub(200));
         tx.execute(
@@ -442,14 +461,16 @@ fn played_upload(c: &rusqlite::Connection, watched: &Watched) -> rusqlite::Resul
     if watched.indexer.is_empty() || watched.release_name.is_empty() || watched.title_id.is_empty() {
         return Ok(None);
     }
+    let Some(part) = target(&watched.target).filter(|t| t.id == watched.title_id) else { return Ok(None) };
+    let exact = serde_json::to_string(&part).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     c.query_row(
         "SELECT upload FROM (
-           SELECT 0 AS source, upload, prepared_at AS at FROM prepared WHERE name=?1 AND title_id=?2
+           SELECT 0 AS source, upload, prepared_at AS at FROM prepared WHERE name=?1 AND title_id=?2 AND season=?4 AND episode=?5
            UNION ALL
            SELECT 1, candidate->>'$.release.indexer' || '|' || (candidate->>'$.release.guid'), created_at FROM choices
-             WHERE candidate->>'$.release.name'=?1)
+             WHERE candidate->>'$.release.name'=?1 AND (target=?6 OR target=?7))
          WHERE substr(upload, 1, length(?3) + 1) = ?3 || '|' ORDER BY source, at DESC LIMIT 1",
-        [&watched.release_name, &watched.title_id, &watched.indexer],
+        params![watched.release_name, watched.title_id, watched.indexer, part.season, part.episode, exact, watched.target],
         |r| r.get(0),
     )
     .optional()

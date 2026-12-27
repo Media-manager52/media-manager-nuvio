@@ -25,12 +25,16 @@ pub struct Row {
     pub filled: Filled,
     pub wide: bool,
     home: bool,
-    home_months: Vec<u32>,
+    pub(crate) home_months: Vec<u32>,
 }
 
 impl Row {
+    pub fn in_season(&self, month: u32) -> bool {
+        self.home_months.is_empty() || self.home_months.contains(&month)
+    }
+
     pub fn on_home(&self, month: u32) -> bool {
-        self.home && (self.home_months.is_empty() || self.home_months.contains(&month))
+        self.home && self.in_season(month)
     }
 
     /// A row answers to its library's name and to `movie`/`series`: links
@@ -53,6 +57,7 @@ pub struct Search {
 
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
+    pub(super) subsets: Vec<crate::catalog::settings::Row>,
     pub rows: Vec<Row>,
     pub searches: Vec<Search>,
     /// Ids in the order of the front page; empty: the order of `rows`.
@@ -93,6 +98,26 @@ impl Plan {
                     }
                     continue;
                 }
+                if !row.studio_source.is_empty() {
+                    let source = &row.studio_source;
+                    let unique =
+                        |wanted: &str| settings.libraries.iter().flat_map(|l| &l.rows).filter(|r| r.id.trim() == wanted).count() == 1;
+                    if !id.starts_with("local-")
+                        || !unique(id)
+                        || !unique(source)
+                        || !library.rows.iter().any(|r| {
+                            r.id.trim() == source
+                                && r.enabled
+                                && r.studio_source.is_empty()
+                                && r.episodes.is_empty()
+                                && r.playback.is_empty()
+                                && !r.union
+                        })
+                    {
+                        continue;
+                    }
+                    plan.subsets.push(row.clone());
+                }
                 searchable |= filled == Filled::Nightly;
                 let name = row.name.trim();
                 let short = name.strip_prefix(shelf).and_then(|rest| rest.strip_prefix(" · ")).unwrap_or(name);
@@ -105,7 +130,7 @@ impl Plan {
                     teen: library.teen,
                     filled,
                     wide: row.wide,
-                    home: row.home,
+                    home: row.home && (settings.front_page.is_empty() || settings.front_page.iter().any(|front| front == id)),
                     home_months: row.home_months.clone(),
                 });
             }
@@ -183,7 +208,11 @@ mod tests {
             assert!(plan.rows.iter().any(|r| r.on_home(6)), "{file}");
             // A typing mistake would quietly leave the row out.
             let personal = ["mm-til-dig", "new-episodes", "upcoming-episodes", "ready-movies", "ready-series"];
-            let known = |id: &String| personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12));
+            let known = |id: &String| {
+                let parts = crate::catalog::settings::made_of(id);
+                let made = !parts.is_empty() && parts.iter().all(|part| plan.row(part).is_some_and(|row| !row.on_home(12)));
+                made || personal.contains(&id.as_str()) || plan.row(id).is_some_and(|row| row.on_home(12))
+            };
             assert_eq!(plan.front_page.iter().find(|id| !known(id)), None, "{file}");
         }
     }

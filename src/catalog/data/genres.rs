@@ -80,7 +80,7 @@ pub fn options<'a>(titles: impl ExactSizeIterator<Item = &'a [String]>) -> Vec<S
 }
 
 /// Æ, Ø and Å come after Z: `{`, `|` and `}` follow `z` in ASCII.
-fn danish_order(text: &str) -> String {
+pub(super) fn danish_order(text: &str) -> String {
     text.to_lowercase().replace('æ', "{").replace('ø', "|").replace('å', "}")
 }
 

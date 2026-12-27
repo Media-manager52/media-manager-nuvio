@@ -1,5 +1,6 @@
 //! Orders the choices and writes the Danish cards. Pure.
 mod facts;
+pub(crate) use facts::has_danish;
 mod order;
 #[cfg(test)]
 mod tests;

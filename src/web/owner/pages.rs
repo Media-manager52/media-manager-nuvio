@@ -15,14 +15,24 @@ use crate::{
 const STYLE: &str = include_str!("../../../assets/owner.css");
 /// Copy buttons. Without a clipboard (plain http) the address is selected
 /// instead. A test takes a while, so its button says that it is working.
-const SCRIPT: &str = "document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;\
+const SCRIPT: &str = "document.addEventListener('click',e=>{const b=e.target.closest('button[data-pick]');if(!b)return;\
+const id=document.getElementById('pick-title').value,field=b.form.elements.ids;if(!id)return;\
+const ids=new Set(field.value.split(/[,\\s]+/).filter(Boolean));if(b.dataset.pick==='add')ids.add(id);else ids.delete(id);\
+field.value=[...ids].join(', ')});\
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;\
 const i=document.getElementById(b.dataset.copy);i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Kopieret'}\
 catch{b.textContent=document.execCommand('copy')?'Kopieret':'Markeret: kopiér selv'}});\
 document.addEventListener('submit',e=>{const t=e.target.dataset.busy,b=e.target.querySelector('button');if(!t)return;\
 if(b.dataset.on)return e.preventDefault();b.dataset.on=1;b.textContent=t});\
 addEventListener('pageshow',e=>{if(e.persisted)location.reload()})";
-const TABS: [(&str, &str); 5] =
-    [("", "Oversigt"), ("personer", "Personer"), ("historik", "Historik"), ("forbindelser", "Forbindelser"), ("drift", "Drift")];
+const TABS: [(&str, &str); 6] = [
+    ("", "Oversigt"),
+    ("bibliotek", "Bibliotek"),
+    ("personer", "Personer"),
+    ("historik", "Historik"),
+    ("forbindelser", "Forbindelser"),
+    ("drift", "Drift"),
+];
 
 pub struct Esc<'a>(&'a str);
 
@@ -114,6 +124,7 @@ pub fn notice(text: Result<&str, &str>) -> String {
 /// The address carries only a code, so a link cannot put words on the page.
 pub fn done(code: &str) -> &'static str {
     match code {
+        "genproev" => "Pausen er ophævet. Titlen kan prøves igen, næste gang den er med i natkørslen.",
         "gemt" => "Gemt.",
         "oprettet" => "Personen er oprettet. Kopiér adressen herunder, og sæt den ind i Nuvio.",
         "adresse" => "Der er lavet en ny adresse. Den gamle virker ikke længere. Sæt den nye ind på personens enheder.",
@@ -121,6 +132,7 @@ pub fn done(code: &str) -> &'static str {
         "stoppet" => "Afspilningen er stoppet.",
         "slut" => "Den afspilning var allerede slut.",
         "vist" => "Udgaven er ikke længere skjult for den titel.",
+        "svar" => "Sagen er opdateret på Min side.",
         "meldt" => "Meldingen er fjernet.",
         "usenet" => "Gemt. Serveren svarer, og dit login virker.",
         "usenet-uproevet" => "Gemt. Den gemte adgangskode er ikke prøvet igen.",
@@ -321,7 +333,7 @@ pub fn person(p: &Person, public_url: &str, now: i64) -> String {
         copy("sets", "Samlinger til Nuvio", &format!("{base}/collections.json")),
         esc(app)
     );
-    out += &section("Installér", &install);
+    out += &section("Installér", &(install + &crate::web::install_code(&manifest)));
 
     let action = format!("/admin/personer/{}", p.id);
     // An address belongs to the adults' or the children's catalog for good.
@@ -420,6 +432,7 @@ pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String
         let which =
             format!("<input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"release\" value=\"{}\">", esc(&p.id), esc(&p.release_name));
         let message = if p.message.is_empty() { String::new() } else { format!("<p>“{}”</p>", esc(&p.message)) };
+        let reply=super::problems::reply_form(p,&which);
         let (state, again, stays) = match hidden {
             Some(until) => (
                 format!("Udgaven er skjult for denne titel til {}.", day(*until, now)),
@@ -430,7 +443,7 @@ pub fn problems(all: &[(&Problem, Option<i64>)], open: bool, now: i64) -> String
         };
         rows + &format!(
             "<li><div><strong>{}</strong> · {}<p>{} · {}</p>{message}<p class=\"small\">{state}</p><details><summary>Mere</summary>\
-             <p class=\"tech\">{}<br>{}</p></details>{again}{}</div></li>",
+             <p class=\"tech\">{}<br>{}</p></details>{reply}{again}{}</div></li>",
             esc(&p.title),
             esc(&p.person),
             esc(&p.category),
@@ -458,8 +471,10 @@ pub fn operation(facts: &Facts, now: i64) -> String {
         all + &format!("<li><div><strong>{}</strong><p>{} · {}</p></div></li>", when(*at, now), esc(name), gigabytes(*size))
     });
     let backups = if backups.is_empty() { "<p>Der er ingen endnu.</p>".into() } else { format!("<ul class=\"rows\">{backups}</ul>") };
-    format!("<h1>Drift</h1>{}", section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>")))
-        + &section("Job", &format!("<ul class=\"rows\">{jobs}</ul>"))
+    format!(
+        "<h1>Drift</h1><a class=\"btn quiet\" href=\"/admin/forside/voksne\">Redigér forsiden i Nuvio</a> <a class=\"btn quiet\" href=\"/admin/katalog/voksne\">Katalogstudie</a> <a class=\"btn quiet\" href=\"/admin/klargoering/voksne\">Natlig klargøring</a> <a class=\"btn quiet\" href=\"/admin/indexere\">Udbytte af indexere</a> <a class=\"btn quiet\" href=\"/admin/driftslog\">Driftslog</a>{}",
+        section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>"))
+    ) + &section("Job", &format!("<ul class=\"rows\">{jobs}</ul>"))
         + &section(
             "Sikkerhedskopier",
             &format!("{backups}<p class=\"small\">De ligger på denne server. Gem også en kopi et andet sted.</p>"),

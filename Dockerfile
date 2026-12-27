@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # ffprobe measures the files; ffmpeg (drawtext, libx264) makes the message videos.
-RUN apk add --no-cache ffmpeg && adduser -D -H -u 1000 mm && install -d -o mm -g mm -m 700 /data
+RUN apk add --no-cache ffmpeg age rclone && adduser -D -H -u 1000 mm && install -d -o mm -g mm -m 700 /data
 COPY --from=build /mm /usr/local/bin/mm
 COPY LICENSE THIRD_PARTY_NOTICES.md third_party /usr/share/licenses/media-manager/
 USER 1000:1000

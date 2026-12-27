@@ -427,3 +427,21 @@ fn a_player_with_a_full_buffer_is_still_watching() {
     home.wait(FORGET / 1000);
     assert!(!watching());
 }
+
+#[test]
+fn simultaneous_public_streams_warn_without_blocking() {
+    let home = Home::new();
+    let at = || home.app.db.setting::<i64>("sharing:liv").unwrap();
+    home.range(&FILM, 0, 2 * MIB);
+    for other in [
+        Play { address: "10.1.2.3", ..FILM },
+        Play { person: "joe", address: "192.0.2.2", ..FILM },
+        Play { address: "::ffff:192.0.2.1", ..FILM },
+    ] {
+        home.range(&other, 0, 2 * MIB);
+    }
+    assert_eq!(at(), None);
+    home.range(&Play { address: "192.0.2.3", ..FILM }, 0, 2 * MIB);
+    assert_eq!(at(), Some(T0 / 1000));
+    assert_eq!(home.playing().len(), 5);
+}

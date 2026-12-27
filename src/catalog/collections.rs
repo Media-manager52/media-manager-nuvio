@@ -3,6 +3,9 @@
 //! The TVs have these collections installed: ids, order, types and picture
 //! addresses must stay as they are. Nuvio replaces a collection when the same
 //! id is imported again.
+pub mod editor;
+pub mod uploads;
+
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -117,7 +120,10 @@ pub async fn collections(app: &App, viewer: &Viewer) -> Option<Value> {
         live.sports = join_all(lookups).await.into_iter().flatten().collect();
     }
     let base = viewer.base_url.strip_suffix("/uden-unge").unwrap_or(&viewer.base_url);
-    Some(build(&settings, &data::current(app, profile), profile, base, &art, &live))
+    let mut groups = build(&settings, &data::current(app, profile), profile, base, &art, &live);
+    editor::apply(app, profile, &mut groups);
+    uploads::apply(app, viewer, &mut groups);
+    Some(groups)
 }
 
 /// The rows in use by library, each id once.

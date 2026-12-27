@@ -5,6 +5,7 @@ mod library;
 mod media;
 #[cfg(test)]
 mod tests;
+mod viewers;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -46,7 +47,16 @@ fn move_rows(app: &App, folder: &Path, parse: fn(&str) -> NameFacts) -> Result<V
     let mut summary = Ok(Vec::new());
     app.db.with(|c| {
         let tx = c.transaction()?;
-        summary = Import { tx: &tx, folder, parse, names: indexer_names(app), unknown: BTreeSet::new(), skipped: BTreeMap::new() }.all();
+        summary = Import {
+            tx: &tx,
+            folder,
+            parse,
+            names: indexer_names(app),
+            unknown: BTreeSet::new(),
+            aliases: HashMap::new(),
+            skipped: BTreeMap::new(),
+        }
+        .all();
         // Without a commit everything rolls back.
         if summary.is_ok() { tx.commit() } else { Ok(()) }
     })?;
@@ -69,6 +79,8 @@ struct Import<'a> {
     names: HashMap<String, String>,
     /// Indexers in the old data that config.toml does not have.
     unknown: BTreeSet<String>,
+    /// A renamed viewer id requires both the original name and personal token.
+    aliases: HashMap<String, String>,
     /// What was left out, and how many.
     skipped: BTreeMap<&'static str, usize>,
 }
@@ -135,7 +147,6 @@ struct OldHistory {
 #[derive(Deserialize)]
 struct OldSaved {
     viewer_id: String,
-    viewer: String,
     imdb_id: String,
     kind: String,
     title: String,
@@ -198,82 +209,6 @@ impl Import<'_> {
             each(self, row)?;
         }
         Ok(())
-    }
-
-    fn people(&mut self) -> Result<String> {
-        let mut old = Vec::new();
-        self.rows("viewers.jsonl", |_, v: OldViewer| {
-            old.push(v);
-            Ok(())
-        })?;
-        let new: Vec<Person> = match File::open(self.folder.join("people.json")) {
-            Ok(file) => serde_json::from_reader(BufReader::new(file))
-                .map_err(|e| anyhow::anyhow!("people.json kan ikke læses ved linje {} tegn {}", e.line(), e.column()))?,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).context("people.json kan ikke åbnes"),
-        };
-        let (mut added, mut kept, mut other_address) = (0, 0, 0);
-        for person in &new {
-            if person.id.is_empty() || person.name.trim().is_empty() || person.token.is_empty() {
-                bail!("people.json: en person mangler id, navn eller adresse");
-            }
-            if let Some(before) = old.iter().find(|v| v.id == person.id || same_name(&v.name, &person.name)) {
-                // A missing profile reads as an adult one, which would open
-                // everything to a child.
-                if before.profile != person.profile {
-                    bail!("people.json: en person har en anden profil end i det gamle Media Manager");
-                }
-                other_address += usize::from(hex::encode(Sha256::digest(&person.token)) != before.token_sha256);
-            }
-            // A person who is here already may have a new address or name.
-            if self.person_id(&person.id, &person.name)?.is_some() {
-                kept += 1;
-                continue;
-            }
-            let profile = serde_json::to_value(person.profile)?;
-            self.tx
-                .execute(
-                    "INSERT INTO people(id,name,profile,token,dolby_vision,device,language,max_streams,expires_at,created_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                    params![
-                        person.id,
-                        person.name.trim(),
-                        profile.as_str(),
-                        person.token,
-                        person.dolby_vision,
-                        person.device,
-                        person.language,
-                        person.max_streams,
-                        person.expires_at,
-                        if person.created_at > 0 { person.created_at } else { now() }
-                    ],
-                )
-                .context("people.json: to personer har samme adresse")?;
-            added += 1;
-        }
-        let mut missing = 0;
-        for viewer in &old {
-            missing += usize::from(self.person_id(&viewer.id, &viewer.name)?.is_none());
-        }
-        let mut line = format!("Personer: {added} flyttet, {kept} var her i forvejen");
-        if missing > 0 {
-            line += &format!("\n  OBS: {missing} mangler i people.json. Deres adresser virker ikke, før de er med.");
-        }
-        if other_address > 0 {
-            line += &format!("\n  OBS: {other_address} har en anden adresse end før. Den gamle adresse virker ikke.");
-        }
-        Ok(line)
-    }
-
-    /// The person with the old id, else the one with that name.
-    fn person_id(&self, id: &str, name: &str) -> Result<Option<String>> {
-        let known: Option<String> = self.tx.query_row("SELECT id FROM people WHERE id=?1", [id], |r| r.get(0)).optional()?;
-        if known.is_some() {
-            return Ok(known);
-        }
-        let mut query = self.tx.prepare_cached("SELECT id, name FROM people")?;
-        let all = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(all.into_iter().find(|(_, n)| same_name(n, name)).map(|(id, _)| id))
     }
 
     /// Only the import fills this table, so it becomes exactly the old library.
@@ -420,7 +355,7 @@ impl Import<'_> {
                 return Ok(());
             };
             // Kept under the old id, so a later import with people.json finds them.
-            let person = me.person_id(&old.viewer_id, &old.viewer)?.unwrap_or(old.viewer_id);
+            let person = me.person_id(&old.viewer_id)?.unwrap_or(old.viewer_id);
             count += me
                 .tx
                 .prepare_cached(
@@ -459,7 +394,7 @@ impl Import<'_> {
     fn watchlist(&mut self) -> Result<usize> {
         let mut count = 0;
         self.rows("watchlist.jsonl", |me, old: OldSaved| {
-            let Some(person) = me.person_id(&old.viewer_id, &old.viewer)? else {
+            let Some(person) = me.person_id(&old.viewer_id)? else {
                 me.skip("titler på Min liste hos en person, der ikke er flyttet");
                 return Ok(());
             };
@@ -473,11 +408,4 @@ impl Import<'_> {
         })?;
         Ok(count)
     }
-}
-
-/// Åse and åse are one name.
-fn same_name(a: &str, b: &str) -> bool {
-    use unicode_normalization::UnicodeNormalization;
-    let key = |name: &str| name.trim().nfc().collect::<String>().to_lowercase();
-    !a.trim().is_empty() && key(a) == key(b)
 }

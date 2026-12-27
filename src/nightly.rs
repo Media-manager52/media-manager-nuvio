@@ -1,9 +1,12 @@
 //! Prepares and measures titles before anybody asks for them: at night the
 //! titles people probably open next, and while somebody watches the next one.
+pub mod accuracy;
 mod ahead;
 mod choose;
 mod plan;
+pub mod readiness;
 mod renew;
+pub mod scope;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -99,22 +102,27 @@ pub async fn run(app: &App) -> Result<Report> {
 /// Goes through the titles and says in Danish why it stopped.
 async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
     let (jobs, problem) = titles(app).await;
-    let mut notes: BTreeMap<String, Note> = app.db.setting(NOTES).unwrap_or_default().unwrap_or_default();
+    let mut notes: BTreeMap<String, Note> = app.db.setting(NOTES)?.unwrap_or_default();
+    let mut batch = readiness::Batch::planned(&jobs);
     plan::forget_old(&mut notes, now());
+    let accuracy = accuracy::Accuracy::load(app).unwrap_or_default();
     let (mut guesses, mut silent) = (0, 0);
     for (done, job) in jobs.iter().enumerate() {
         let key = job.key();
         let Some(available) = ready(app, &job.target, job.danish()).await else {
             report.not_reached = (jobs.len() - done) as u32;
             app.db.set_setting(NOTES, &notes)?;
+            batch.finish(app);
             return Ok("AltMount-mappen svarer ikke".into());
         };
         if available {
+            batch.entries[done].record(&Outcome::Ready);
             notes.remove(&key);
             report.skipped += 1;
             continue;
         }
         if notes.get(&key).is_some_and(|n| n.until > now()) {
+            batch.entries[done].detail = "Sat på pause".into();
             report.skipped += 1;
             continue;
         }
@@ -132,10 +140,12 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         if let Some(reason) = stop {
             report.not_reached = (jobs.len() - done) as u32;
             app.db.set_setting(NOTES, &notes)?;
+            batch.finish(app);
             return Ok(reason);
         }
         let mut note = notes.remove(&key).unwrap_or_default();
-        let outcome = one(app, job, &mut note, end, &mut guesses).await;
+        let outcome = one(app, job, &mut note, end, &mut guesses, &accuracy).await;
+        batch.entries[done].record(&outcome);
         silent = if matches!(outcome, Outcome::Silent(_)) { silent + 1 } else { 0 };
         let (result, reason) = match &outcome {
             Outcome::Ready => (&mut report.skipped, "already ready".to_string()),
@@ -166,6 +176,7 @@ async fn night(app: &App, end: i64, report: &mut Report) -> Result<String> {
         app.db.set_setting(NOTES, &notes)?;
     }
     app.db.set_setting(NOTES, &notes)?;
+    batch.finish(app);
     Ok(problem.unwrap_or_else(|| "Færdig".into()))
 }
 
@@ -178,9 +189,21 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
     });
     let mut jobs: Vec<Job> = tonight.collect();
     let month = Utc::now().with_timezone(&Copenhagen).month();
-    let (rows, problem) = catalogs(app);
-    for part in &plan::PARTS {
-        jobs.extend(rows.iter().flat_map(|(profile, rows)| plan::front_page(rows, &data::current(app, *profile), *profile, month, part)));
+    let (rows, mut problem) = catalogs(app);
+    let mut plans = Vec::new();
+    for (profile, mut settings) in rows {
+        match scope::Scope::configure(app, profile, &mut settings) {
+            Ok(depth) => plans.push((profile, settings, data::current(app, profile), plan::parts(depth))),
+            Err(error) => {
+                tracing::warn!(%error,"nightly row selection");
+                problem = Some("Et valg af katalogrækker kunne ikke læses og blev sprunget over".into());
+            }
+        }
+    }
+    for i in 0..2 {
+        for (profile, settings, snapshot, parts) in &plans {
+            jobs.extend(plan::front_page(settings, snapshot, *profile, month, &parts[i]));
+        }
     }
     (plan::each_once(jobs), problem)
 }
@@ -235,7 +258,7 @@ async fn quiet(app: &App, end: i64) -> bool {
     false
 }
 
-async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32) -> Outcome {
+async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32, accuracy: &accuracy::Accuracy) -> Outcome {
     let viewer = Viewer { person: Person { profile: job.profile, ..Default::default() }, ..Default::default() };
     let choices = match timeout(SEARCH_WAIT, streams::ranked(app, &viewer, &job.target, true)).await {
         Ok(Ok(choices)) => choices,
@@ -252,7 +275,7 @@ async fn one(app: &App, job: &Job, note: &mut Note, end: i64, guesses: &mut u32)
         let usage = budget::usage(app);
         let held = plan::held_back(&app.config.indexers, &usage, now());
         let may_guess = !guessed && *guesses < MAX_GUESSES;
-        let Some(choice) = choose::pick(&choices, danish, &skip, &held, may_guess) else {
+        let Some(choice) = choose::pick_with(&choices, danish, &skip, &held, may_guess, accuracy) else {
             if !without_danish && !unknown && failure.is_none() {
                 if choose::pick(&choices, danish, &skip, &HashSet::new(), may_guess).is_some() {
                     return Outcome::Later("the good uploads are at indexers saved for people");

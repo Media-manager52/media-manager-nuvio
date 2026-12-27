@@ -22,7 +22,7 @@ use crate::{
 const FIRST_SCREEN: usize = 8;
 /// Of each front-page row, the titles made ready to start. In December 2026
 /// half of what people opened was among these, and a fifth on the first screen.
-const PREPARED: usize = 20;
+pub(super) const PREPARED: usize = 20;
 /// Of every row, the titles searched for ahead: three quarters of what people
 /// opened.
 const SEARCHED: usize = 100;
@@ -54,7 +54,10 @@ impl Job {
 }
 
 /// The titles made ready to start: what is on the screen first.
-pub const PARTS: [Range<usize>; 2] = [0..FIRST_SCREEN, FIRST_SCREEN..PREPARED];
+pub fn parts(depth: usize) -> [Range<usize>; 2] {
+    let first = depth.min(FIRST_SCREEN);
+    [0..first, first..depth]
+}
 
 /// One part of the front-page rows. A series starts at its first episode. The teen section comes after the
 /// children's and does not demand Danish speech.
@@ -223,13 +226,17 @@ mod tests {
         let catalogs = rows.iter().zip(1..).map(|(row, n)| (row.to_string(), items(n))).collect();
         let snapshot = Snapshot { catalogs, ..Default::default() };
         let settings = settings::load("assets/catalogs-kids.json".as_ref()).unwrap();
-        let january = front_page(&settings, &snapshot, Profile::Kids, 1, &PARTS[0]);
+        let january = front_page(&settings, &snapshot, Profile::Kids, 1, &parts(PREPARED)[0]);
         assert_eq!(january.len(), 3 * FIRST_SCREEN);
         assert_eq!(january[0].key(), "da tt100");
         assert!(ids(&january).contains(&"da tt200:1:1".to_string()));
         assert_eq!(january.last().unwrap().key(), "tt407", "the teen section is last and takes any speech");
-        assert_eq!(front_page(&settings, &snapshot, Profile::Kids, 12, &PARTS[0]).len(), 4 * FIRST_SCREEN, "Christmas rows in December");
-        let second = front_page(&settings, &snapshot, Profile::Kids, 1, &PARTS[1]);
+        assert_eq!(
+            front_page(&settings, &snapshot, Profile::Kids, 12, &parts(PREPARED)[0]).len(),
+            4 * FIRST_SCREEN,
+            "Christmas rows in December"
+        );
+        let second = front_page(&settings, &snapshot, Profile::Kids, 1, &parts(PREPARED)[1]);
         assert_eq!((second.len(), second[0].key().as_str()), (3 * (PREPARED - FIRST_SCREEN), "da tt108"));
         let [front, others, front_rest, others_rest] = to_search(&settings, &snapshot, 1).map(|t| t.len());
         assert_eq!((front, others, front_rest, others_rest), (3 * PREPARED, PREPARED, 0, 0), "the Christmas row is not on the front page");

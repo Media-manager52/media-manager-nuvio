@@ -9,11 +9,14 @@ mod watchlist;
 pub use tonight::likely_tonight;
 pub use watchlist::{watchlist, watchlist_set};
 
+use std::collections::HashSet;
+
 use crate::{
     app::App,
     catalog::{data, data::Item, settings},
-    model::{Kind, Profile, Target, Viewer},
+    model::{Kind, Person, Profile, Target, Viewer},
     people,
+    playback::history,
 };
 
 pub const MY_LIST: &str = "mm-min-liste";
@@ -39,8 +42,8 @@ pub async fn row(app: &App, viewer: &Viewer, row: &str) -> Option<Vec<Item>> {
         }
         READY_MOVIES => watched::ready(app, profile, Kind::Movie, watched::READY_LIMIT, false).await,
         READY_SERIES => watched::ready(app, profile, Kind::Series, watched::READY_LIMIT, false).await,
-        NEW_EPISODES => episodes::row(app, profile, &load(app, profile)?, None, episodes::Mode::New, 30),
-        UPCOMING_EPISODES => episodes::row(app, profile, &load(app, profile)?, None, episodes::Mode::Upcoming, 365),
+        NEW_EPISODES => episodes::row(app, profile, &load(app, profile)?, None, episodes::Mode::New, 30, follows(app, &viewer.person)),
+        UPCOMING_EPISODES => episodes::row(app, profile, &load(app, profile)?, None, episodes::Mode::Upcoming, 365, |_, _| false),
         _ => {
             let settings = load(app, profile)?;
             let (library, row) =
@@ -54,11 +57,21 @@ pub async fn row(app: &App, viewer: &Viewer, row: &str) -> Option<Vec<Item>> {
             match (mode, row.playback.as_str()) {
                 (None, playback) if playback != "family_popular" => return None,
                 _ if hidden => Vec::new(),
-                (Some(mode), _) => episodes::row(app, profile, &settings, Some(&library.id), mode, row.days),
+                (Some(mode), _) => episodes::row(app, profile, &settings, Some(&library.id), mode, row.days, |_, _| false),
                 (None, _) => watched::family_popular(app, profile, row.limit as usize),
             }
         }
     })
+}
+
+/// Whether a new episode is one this person waits for: of a series they watch
+/// or have saved, and not seen yet.
+fn follows(app: &App, person: &Person) -> impl Fn(&str, &episodes::Episode) -> bool + use<> {
+    let history = history::recent(app, &person.id, 1000);
+    let seen: HashSet<String> = history.iter().filter(|seen| seen.percent >= 80).map(|seen| seen.target.clone()).collect();
+    let mut series: HashSet<String> = history.into_iter().filter(|seen| seen.percent >= 10).map(|seen| seen.title_id).collect();
+    series.extend(watchlist::saved(app, &person.id, person.profile).into_iter().map(|item| item.id));
+    move |id, episode| series.contains(id) && !seen.contains(&format!("{id}:{}:{}", episode.season, episode.episode))
 }
 
 fn load(app: &App, profile: Profile) -> Option<settings::Settings> {

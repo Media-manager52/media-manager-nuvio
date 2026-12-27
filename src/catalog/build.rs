@@ -23,6 +23,7 @@ mod discover;
 mod filter;
 mod rows;
 mod sources;
+pub mod studio;
 mod title;
 
 use available::Availability;
@@ -73,6 +74,7 @@ fn hash(text: &[u8]) -> String {
 /// Puts the built-in settings in place, and follows them in a new version as
 /// long as the owner has not changed the file.
 pub fn install_settings(app: &App) -> Result<()> {
+    let _saving = app.saving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let built_in =
         [(Profile::Main, include_str!("../../assets/catalogs.json")), (Profile::Kids, include_str!("../../assets/catalogs-kids.json"))];
     for (profile, text) in built_in {
@@ -212,7 +214,8 @@ fn work<'a>(settings: &'a Settings, problems: &mut Vec<String>) -> Vec<Work<'a>>
                 continue;
             }
         };
-        for row in library.rows.iter().filter(|r| r.enabled && r.episodes.is_empty() && r.playback.is_empty()) {
+        for row in library.rows.iter().filter(|r| r.enabled && r.studio_source.is_empty() && r.episodes.is_empty() && r.playback.is_empty())
+        {
             if seen.insert(&row.id) {
                 all.push(Work { kind, library, row, ids: Vec::new(), failed: false });
             } else {
@@ -390,6 +393,7 @@ async fn build_one(
     let snapshot = Snapshot { generated_at: Utc::now().to_rfc3339(), source: "tmdb+mdblist".into(), catalogs: new };
     write(&snapshot_path(app, profile), &serde_json::to_vec(&snapshot)?)?;
     app.db.set_setting(&built_with(profile), &hash(&raw))?;
+    super::picture::tidy(app);
     Ok(report)
 }
 

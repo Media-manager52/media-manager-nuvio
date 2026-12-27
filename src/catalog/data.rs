@@ -17,6 +17,7 @@ use crate::{
 
 pub mod genres;
 pub mod plan;
+mod subsets;
 
 use plan::{Filled, Plan};
 
@@ -69,12 +70,19 @@ pub struct Snapshot {
     pub catalogs: HashMap<String, Vec<Item>>,
 }
 
-#[derive(Default)]
 pub struct State {
     main: RwLock<Held>,
     kids: RwLock<Held>,
+    /// How many pictures are drawn at a time.
+    pub drawing: tokio::sync::Semaphore,
     /// One title page is fetched ahead at a time.
     pub warming: tokio::sync::Mutex<()>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State { main: RwLock::default(), kids: RwLock::default(), drawing: tokio::sync::Semaphore::new(4), warming: Default::default() }
+    }
 }
 
 /// Time and size; None when the file is not there.
@@ -201,6 +209,7 @@ pub fn view(app: &App, profile: Profile) -> Arc<View> {
             Err(error) => keep(&error),
         }
     }
+    subsets::rebuild(&mut snapshot, &held.view.plan, &plan);
     *held = Held { stamps: now, view: Arc::new(View::new(plan, snapshot)) };
     held.view.clone()
 }

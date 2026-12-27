@@ -177,7 +177,7 @@ fn tracks(c: &Candidate) -> Option<&Measured> {
     c.measured.as_ref().filter(|m| m.width > 0 || m.unnamed_audio || !m.audio.is_empty() || !m.subtitles.is_empty())
 }
 
-fn has_danish(languages: &[String]) -> bool {
+pub(crate) fn has_danish(languages: &[String]) -> bool {
     languages.iter().any(|l| language(l) == "dansk")
 }
 

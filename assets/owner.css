@@ -18,7 +18,8 @@ nav a[aria-current]{background:#1d4a33;color:#c9f5dd}
 :focus-visible{outline:3px solid #8fe0b4;outline-offset:2px}
 form .btn,.ask{margin-top:12px}
 label{display:block;margin-top:14px;font-weight:600}
-input,select{display:block;width:100%;min-height:48px;margin-top:6px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:#08100c;color:var(--text);font:inherit}
+input,select,textarea{display:block;width:100%;min-height:48px;margin-top:6px;padding:0 12px;border:1px solid var(--edge);border-radius:12px;background:#08100c;color:var(--text);font:inherit}
+textarea{padding:10px 12px;resize:vertical}
 .copy{display:flex;gap:8px;margin-top:6px}
 .copy input{flex:1;min-width:0;margin:0;font:14px ui-monospace,monospace}
 .copy .btn{margin:0}
@@ -69,3 +70,6 @@ main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
 nav{position:fixed;top:auto;bottom:0;left:0;right:0;gap:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom));border-top:1px solid var(--line);border-bottom:0}
 nav a{flex:auto;justify-content:center;padding:0 4px;font-size:clamp(.68rem,3.4vw,.85rem);white-space:nowrap}
 }
+details svg{max-width:280px}
+label.choice{display:flex;align-items:center;gap:12px;min-height:44px;margin:0}
+label.choice input{width:20px;min-height:20px;flex-shrink:0;margin:0}

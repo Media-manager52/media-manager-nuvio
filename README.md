@@ -16,13 +16,21 @@ gang”. På siden **Forbindelser** indsætter du dine egne oplysninger til
 Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
 prøvet, før den gemmes, og virker med det samme uden genstart.
 
-Forsiden blander danske og engelske film og serier. Rækken “Til dig” foreslår
-film ud fra det, hver person har set.
+Forsiden har få rækker, og hver har et formål: nye afsnit med dag og nummer på
+billedet og dine egne serier først, forslag ud fra det, hver person har set,
+en top 10, nye film, dansk lige nu og film, der starter med det samme.
 
 **Lister klar på forhånd** · Programmet slår titlerne i dine rækker op i
 baggrunden, så listerne åbner med det samme. De første dage er det kun nogle af
 dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
 gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
+
+[Nuvio i hverdagen](NUVIO.md) viser, hvordan du redigerer forsiden, bruger
+QR-koder, følger starttider, gennemgår biblioteket og besvarer fejlmeldinger. Her finder du også
+det valgfrie relay til genstart og krypteret eksport af sikkerhedskopier.
+
+[Fra Go til Nuvio](GO-NUVIO.md) viser, hvor du finder de kendte funktioner,
+hvad importen læser, og hvilke forskelle der er mellem versionerne.
 
 ## Manuel installation
 
@@ -66,10 +74,11 @@ docker compose up -d
 
 ## Backup
 
-Hver nat gemmes databasen, `config.toml` og begge katalogfiler i én fil i
+Når natlig backup er slået til, gemmes databasen, `config.toml` og begge katalogfiler i én fil i
 `data/backups`. Filen bliver åbnet og kontrolleret, før den tæller, og de 7
 nyeste gemmes. Den er ikke krypteret og indeholder dine nøgler, så pas på den.
-Kopiér den gerne til et andet sted: går serveren tabt, gør filerne på den også.
+Se [krypteret eksport og fjernkopi](NUVIO.md) for S3 og WebDAV.
+Kontrollér en ukrypteret kopi med `mm verify-backup <fil>` før gendannelse.
 
 ## Gendan
 
@@ -93,8 +102,10 @@ settings file. The video comes through [AltMount](https://github.com/Media-manag
 The pages are in Danish. This is a beta. The easy way is the
 [Cosmos Cloud package](deploy/cosmos/README.md), which includes AltMount.
 
-The front page mixes Danish and English films and series. The row “Til dig”
-suggests films from what each person has watched.
+The front page has few rows, each with a purpose: new episodes with day and
+number in the picture and your own series first, suggestions from what each
+person has watched, a top ten, new films, new Danish titles, and films that
+start at once.
 
 The titles in your rows are looked up in the background, so their lists open at
 once. In the first days that is only some of them. It never uses all of an
@@ -142,7 +153,7 @@ docker compose up -d
 
 ### Backup
 
-Every night the database, `config.toml` and both catalog files are saved as one
+When nightly backups are enabled, the database, `config.toml` and both catalog files are saved as one
 file in `data/backups`. It is opened and checked before it counts, and the 7
 newest are kept. It is not encrypted and holds your keys, so look after it. Do
 copy it somewhere else: if the server is lost, so are the files on it.

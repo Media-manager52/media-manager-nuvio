@@ -31,7 +31,7 @@ function altmount() {
 
 async function check(engine) {
   assert.deepEqual(Object.keys(os.networkInterfaces()), ["lo"]);
-  const bin = path.resolve(process.env.CARGO_TARGET_DIR || "target", "debug/mm");
+  const bin = path.resolve(process.env.CARGO_TARGET_DIR || "target", process.argv.includes("--release") ? "release/mm" : "debug/mm");
   assert(existsSync(bin));
   const folder = mkdtempSync(path.join(os.tmpdir(), "mm-setup-"));
   const alt = await altmount();
@@ -97,7 +97,8 @@ async function check(engine) {
     assert(config().includes(alt.state.api_key) && !config().includes("only-a-test"));
     // Only loopback answers here, so the key cannot be tested or saved.
     await page.fill("#tmdb [name=key]", "mock-key");
-    await page.locator("#tmdb button", { hasText: "Gem og test" }).click();
+    // Allow the 20s provider timeout plus navigation when DNS is unreachable on musl.
+    await page.locator("#tmdb button", { hasText: "Gem og test" }).click({ timeout: 25000 });
     await page.locator("#tmdb [role=alert]").getByText("Der er ikke ændret noget.").waitFor();
     assert(!config().includes("mock-key") && !(await page.content()).includes("mock-key"));
 
@@ -117,4 +118,4 @@ async function check(engine) {
     await browser?.close();
   }
 }
-check(process.argv[2] || "chromium").catch(error => { console.error(error); process.exitCode = 1; });
+check(process.argv.slice(2).find(arg => arg !== "--release") || "chromium").catch(error => { console.error(error); process.exitCode = 1; });

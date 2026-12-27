@@ -365,3 +365,36 @@ fn pictures_and_catalogs_go_to_their_own_place() {
     assert_eq!(put().matches("i forvejen").count(), 3);
     assert_eq!(read("art/a.jpg"), "drawn tonight");
 }
+
+#[test]
+fn a_reused_name_cannot_claim_another_viewers_history_or_list() {
+    let (data, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let app = app(data.path());
+    export(from.path());
+    let path = from.path().join("people.json");
+    fs::write(&path, r#"[{"id":"other","name":"åse","profile":"main","token":"different"}]"#).unwrap();
+    let error = go(&app, from.path()).unwrap_err().to_string();
+    assert!(error.contains("navnet alene") && !error.contains("different"));
+    assert!(dump(&app).is_empty());
+    fs::remove_file(path).unwrap();
+    app.db
+        .with(|c| c.execute("INSERT INTO people(id,name,profile,token,created_at) VALUES('other','åse','main','different',1)", []))
+        .unwrap();
+    go(&app, from.path()).unwrap();
+    let rows = dump(&app);
+    assert!(rows.iter().any(|r| r.starts_with("h1|v1|")));
+    assert!(!rows.iter().any(|r| r.starts_with("h1|other|") || r == "other|tt5"));
+}
+
+#[test]
+fn an_existing_child_profile_cannot_receive_an_adults_history() {
+    let (data, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let app = app(data.path());
+    export(from.path());
+    app.db
+        .with(|c| c.execute("INSERT INTO people(id,name,profile,token,created_at) VALUES('v1','Barn','kids','different',1)", []))
+        .unwrap();
+    let before = dump(&app);
+    assert!(go(&app, from.path()).unwrap_err().to_string().contains("profil"));
+    assert_eq!(dump(&app), before);
+}

@@ -1,4 +1,5 @@
 //! The daily jobs, one after another so they never fight over the server.
+pub mod journal;
 use chrono::{NaiveTime, Utc};
 use chrono_tz::Europe::Copenhagen;
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ fn start(app: &App, key: &str, time: &str, now: chrono::DateTime<Utc>) -> anyhow
 
 async fn run(app: &App, name: &str) -> anyhow::Result<Value> {
     Ok(match name {
-        "backup" => json!(backup::run(app).await?.file_name().map(|n| n.to_string_lossy().into_owned())),
+        "backup" => json!({"destination":backup::run(app).await?.1}),
         "catalog" => serde_json::to_value(catalog::build::run(app).await?)?,
         _ => serde_json::to_value(nightly::run(app).await?)?,
     })
@@ -76,6 +77,7 @@ pub async fn forever(newest: App) {
                     continue;
                 }
             };
+            journal::record(&app, name, started_at, None);
             let (worker, job) = (app.clone(), name.to_string());
             let outcome = match tokio::spawn(async move { run(&worker, &job).await }).await {
                 Ok(Ok(report)) => json!({ "ok": true, "report": report }),
@@ -90,6 +92,7 @@ pub async fn forever(newest: App) {
             }
             saved["started_at"] = started_at.into();
             saved["finished_at"] = crate::db::now().into();
+            journal::record(&app, name, started_at, Some(&saved));
             if let Err(error) = app.db.set_setting(&key, &saved) {
                 tracing::error!(job = name, "the result could not be saved: {error:#}");
             }

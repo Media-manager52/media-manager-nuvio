@@ -5,6 +5,11 @@
 //! table that holds the settings files. It is not encrypted: it stays on the
 //! server beside the same data in plain form, so a key next to it would only be
 //! one more thing to lose. Its mode is 600, because it holds the keys.
+mod export;
+mod remote;
+mod verify;
+pub use verify::verify;
+
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{ErrorKind, Write},
@@ -29,9 +34,19 @@ pub fn config_path() -> PathBuf {
     std::env::var_os("MM_CONFIG").unwrap_or_else(|| "/data/config.toml".into()).into()
 }
 
-pub async fn run(app: &App) -> Result<PathBuf> {
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Destination {
+    Local,
+    Encrypted,
+    VerifiedRemote,
+}
+
+pub async fn run(app: &App) -> Result<(PathBuf, Destination)> {
     let data = app.config.data_dir.clone();
-    tokio::task::spawn_blocking(move || make(&data, &config_path(), Utc::now())).await?
+    let file = tokio::task::spawn_blocking(move || make(&data, &config_path(), Utc::now())).await??;
+    let destination = export::configured(&file).await.context("Den lokale sikkerhedskopi er gemt. Ekstra kopi mislykkedes")?;
+    Ok((file, destination))
 }
 
 /// Newest first: name, bytes, Unix seconds.

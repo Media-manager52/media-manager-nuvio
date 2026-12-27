@@ -14,6 +14,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+mod sharing;
 use self::speed::Speed;
 use super::history::{self, Row};
 use crate::{
@@ -273,6 +274,9 @@ impl Transfer {
             let well_into = second && nightly::well_into(session.row.size, session.position, session.row.sent, watched);
             (session.row_after(now, SAVE_EVERY), second, well_into)
         };
+        if let Some(record) = &row {
+            sharing::observe(&self.app, record, now);
+        }
         save(&self.app, row);
         if second {
             tidy(&self.app, now);

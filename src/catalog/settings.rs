@@ -3,6 +3,21 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// The ten films most people watch now, with numbers.
+pub const TOP: &str = "mm-top-10";
+/// New Danish films and series in turn.
+pub const DANISH: &str = "mm-dansk";
+
+/// The rows a row of the front page is put together from. They need not be on
+/// it themselves.
+pub fn made_of(id: &str) -> &'static [&'static str] {
+    match id {
+        TOP => &["english-movies-populre-film-lige-nu"],
+        DANISH => &["danish-movies-nye-danske-film", "danish-series-nyeste-danske-serier"],
+        _ => &[],
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -65,6 +80,11 @@ impl Default for Library {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
+    /// A local subset of one fixed row in this same library.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub studio_source: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub studio_ids: Vec<String>,
     pub id: String,
     pub name: String,
     pub enabled: bool,
@@ -99,6 +119,8 @@ pub struct Row {
 impl Default for Row {
     fn default() -> Self {
         Row {
+            studio_source: String::new(),
+            studio_ids: Vec::new(),
             id: String::new(),
             name: String::new(),
             enabled: true,
@@ -161,11 +183,11 @@ pub struct Filter {
 }
 
 impl Settings {
-    /// `front_page` decides alone which rows are on it.
+    /// `front_page` decides alone which rows are on it, or are part of one that is.
     fn with_front_page(mut self) -> Settings {
         if !self.front_page.is_empty() {
             let rows = self.libraries.iter_mut().flat_map(|library| &mut library.rows);
-            rows.for_each(|row| row.home = self.front_page.contains(&row.id));
+            rows.for_each(|row| row.home = self.front_page.iter().any(|id| *id == row.id || made_of(id).contains(&row.id.as_str())));
         }
         self
     }
