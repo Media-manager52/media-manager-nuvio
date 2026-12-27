@@ -7,6 +7,8 @@
 //! one more thing to lose. Its mode is 600, because it holds the keys.
 mod export;
 mod remote;
+mod verify;
+pub use verify::verify;
 
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
@@ -32,11 +34,19 @@ pub fn config_path() -> PathBuf {
     std::env::var_os("MM_CONFIG").unwrap_or_else(|| "/data/config.toml".into()).into()
 }
 
-pub async fn run(app: &App) -> Result<PathBuf> {
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Destination {
+    Local,
+    Encrypted,
+    VerifiedRemote,
+}
+
+pub async fn run(app: &App) -> Result<(PathBuf, Destination)> {
     let data = app.config.data_dir.clone();
     let file = tokio::task::spawn_blocking(move || make(&data, &config_path(), Utc::now())).await??;
-    export::configured(&file).await.context("Den lokale sikkerhedskopi er gemt, men den krypterede eksport mislykkedes")?;
-    Ok(file)
+    let destination = export::configured(&file).await.context("Den lokale sikkerhedskopi er gemt. Ekstra kopi mislykkedes")?;
+    Ok((file, destination))
 }
 
 /// Newest first: name, bytes, Unix seconds.

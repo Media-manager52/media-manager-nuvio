@@ -18,9 +18,6 @@ fn prefix(value: &str) -> bool {
 pub async fn send(file: &Path) -> Result<()> {
     let config = std::env::var_os("MM_BACKUP_RCLONE_CONFIG");
     let remote = std::env::var_os("MM_BACKUP_REMOTE");
-    if config.is_none() && remote.is_none() {
-        return Ok(());
-    }
     let config = config.context("Angiv en rclone-fil til fjernkopien.")?;
     let config = Path::new(&config);
     let remote = remote.as_ref().and_then(|v| v.to_str()).filter(|s| prefix(s)).context("Angiv en fjernmappe som lager:mappe.")?;

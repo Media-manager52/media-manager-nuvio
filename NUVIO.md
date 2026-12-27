@@ -113,8 +113,7 @@ peger man de to stier direkte på hovedprogrammet igen.
 Den normale, kontrollerede backup ligger stadig ukrypteret i data/backups.
 Der gemmes op til syv lokale kopier. Til en ekstra kopi kan programmet bruge
 værktøjet age og en separat monteret mappe. age skal findes i programmets
-PATH. Standardimaget indeholder det ikke. Brug en kompatibel age-binær i
-containeren eller installer værktøjet i et afledt image.
+PATH. Projektets Dockerfile installerer age og rclone.
 
 1. Opret et nøglepar med age-keygen på en separat maskine. Opbevar den
    private nøgle sikkert uden for serveren.
@@ -131,15 +130,20 @@ containeren eller installer værktøjet i et afledt image.
 ```sh
 umask 077
 age --decrypt -i identity.txt -o recovered.backup kopi.backup.age
+mm verify-backup recovered.backup
 ```
+
+Kontrollen læser database, indstillinger og medfølgende katalogfiler lokalt
+uden at åbne den installerede database. Den kræver hverken netværk eller
+en fungerende installation. Den kontrollerer ikke eksterne forbindelser
+eller om mediefiler kan afspilles. Afprøv også en fuld gendannelse.
 
 Følg derefter afsnittet Gendan i README med den dekrypterede fil. Brug kun
 Rust-formatet til denne gendannelse. Gamle Go-backupper har et andet format.
 
 ## Valgfri fjernkopi med S3 eller WebDAV
 
-Aktivér først age-eksporten ovenfor. Standardimaget indeholder hverken age
-eller rclone. Begge skal være i programmets PATH. Opret en separat rclone-fil
+Aktivér først age-eksporten ovenfor. Begge værktøjer skal være i programmets PATH. Opret en separat rclone-fil
 med en navngivet S3- eller WebDAV-forbindelse over HTTPS. Begræns adgang
 til backupmappen og giv programmet læseadgang til konfigurationsfilen.
 Hold filen uden for Git og backupmappen. Rclone får kun PATH fra miljøet.
@@ -158,6 +162,22 @@ Der sendes kun en færdig .age-fil. Programmet bruger rclone copyto med
 begge veje. Tidsgrænsen er samlet 30 minutter. Fejl markerer jobbet som
 mislykket. Lokale kopier bevares, og du styrer selv oprydning på fjernlageret.
 Afprøv gendannelse fra fjernlageret før du regner med det.
+
+### Docker Compose med fjernkopi
+
+Ved brug af projektets nye image kan du kombinere `compose.yaml` med
+`compose.backup.yaml`. Sæt de fire miljøvariable ovenfor på værten.
+Brug absolutte værtsstier til eksportmappen og rclone-filen. De skal allerede
+findes og være tilgængelige for bruger 1000. Compose monterer rclone-filen
+skrivebeskyttet. Kontrollér konfigurationen uden at vise værdierne.
+
+```sh
+docker compose -f compose.yaml -f compose.backup.yaml config --quiet
+```
+
+Brug samme to filer ved opdatering og opstart. Uden tillægsfilen er
+fjernkopi slået fra i standardopsætningen. **Drift** viser ved næste
+vellykkede planlagte job, om en fjernkopi blev læst tilbage og bekræftet.
 
 ## Lokal test
 

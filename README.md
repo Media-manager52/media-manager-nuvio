@@ -26,7 +26,7 @@ dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
 gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
 
 [Nuvio i hverdagen](NUVIO.md) viser, hvordan du redigerer forsiden, bruger
-QR-koder, følger starttider og indstiller daglige job. Her finder du også
+QR-koder, følger starttider, gennemgår biblioteket og besvarer fejlmeldinger. Her finder du også
 det valgfrie relay til genstart og krypteret eksport af sikkerhedskopier.
 
 ## Manuel installation
@@ -74,7 +74,8 @@ docker compose up -d
 Når natlig backup er slået til, gemmes databasen, `config.toml` og begge katalogfiler i én fil i
 `data/backups`. Filen bliver åbnet og kontrolleret, før den tæller, og de 7
 nyeste gemmes. Den er ikke krypteret og indeholder dine nøgler, så pas på den.
-Kopiér den gerne til et andet sted: går serveren tabt, gør filerne på den også.
+Se [krypteret eksport og fjernkopi](NUVIO.md) for S3 og WebDAV.
+Kontrollér en ukrypteret kopi med `mm verify-backup <fil>` før gendannelse.
 
 ## Gendan
 

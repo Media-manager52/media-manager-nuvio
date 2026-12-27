@@ -227,6 +227,13 @@ fn what_a_job_says() {
             Level::Bad,
             "Mislykkedes i dag kl. 04.01.",
         ),
+        (
+            0,
+            "03:15",
+            json!({"started_at":night,"ok":true,"report":{"destination":"verified_remote"}}),
+            Level::Good,
+            "Færdig i dag kl. 04.00. Gemt lokalt. Krypteret fjernkopi læst tilbage og bekræftet.",
+        ),
         (0, "03:15", json!({"started_at": night, "ok": true, "report": "a.tar"}), Level::Good, "Færdig i dag kl. 04.00. Gemt."),
         (0, "03:15", json!({"started_at": now - 40 * 3600, "ok": true}), Level::Bad, "Har ikke kørt siden 21. december kl. 18.00."),
         (

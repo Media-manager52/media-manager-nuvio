@@ -80,8 +80,12 @@ hide_keys! { AltMount: url, mount, category; Keys: ; Indexer: name, kind; }
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+        Self::parse(&text, path)
+    }
+
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Config> {
         // The TOML error quotes the line it stopped at, which can hold a key.
-        let mut config: Config = toml::from_str(&text)
+        let mut config: Config = toml::from_str(text)
             .map_err(|e| anyhow::anyhow!("{} is not valid near byte {}", path.display(), e.span().map_or(0, |s| s.start)))?;
         config.public_url = config.public_url.trim_end_matches('/').into();
         config.altmount.url = config.altmount.url.trim_end_matches('/').into();

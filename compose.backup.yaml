@@ -1,0 +1,21 @@
+# Optional override for encrypted export and verified off-site copy.
+# Requires a pre-existing directory and a separate read-only rclone config.
+services:
+  mm:
+    environment:
+      MM_BACKUP_AGE_RECIPIENT: ${MM_BACKUP_AGE_RECIPIENT:?Public age recipient required}
+      MM_BACKUP_EXPORT_DIR: /backup-export
+      MM_BACKUP_REMOTE: ${MM_BACKUP_REMOTE:?Named rclone remote and directory required}
+      MM_BACKUP_RCLONE_CONFIG: /run/secrets/rclone.conf
+    volumes:
+      - type: bind
+        source: ${MM_BACKUP_EXPORT_DIR:?Existing export directory required}
+        target: /backup-export
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MM_BACKUP_RCLONE_CONFIG:?Existing rclone config required}
+        target: /run/secrets/rclone.conf
+        read_only: true
+        bind:
+          create_host_path: false

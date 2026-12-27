@@ -53,6 +53,10 @@ async fn main() -> Result<()> {
         return relay::serve(listen.parse()?, upstream.parse()?).await;
     }
     // Before anything is read or opened: the settings may be what is broken.
+    if let ["verify-backup", file] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        println!("{}", backup::verify(file.as_ref())?);
+        return Ok(());
+    }
     if let ["restore", file] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         println!("{}", backup::restore(file.as_ref(), &path)?);
         return Ok(());
@@ -79,11 +83,11 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         ["backup"] => {
-            println!("{}", backup::run(&app).await?.display());
+            println!("{}", backup::run(&app).await?.0.display());
             return Ok(());
         }
         _ => bail!(
-            "usage: mm [serve | import <folder> | build-catalog | backup | restore <file> | healthcheck | relay <listen-port> <upstream-port>]"
+            "usage: mm [serve | import <folder> | build-catalog | backup | verify-backup <file> | restore <file> | healthcheck | relay <listen-port> <upstream-port>]"
         ),
     }
     if new && people::all(&app)?.is_empty() {

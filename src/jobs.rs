@@ -43,7 +43,7 @@ fn start(app: &App, key: &str, time: &str, now: chrono::DateTime<Utc>) -> anyhow
 
 async fn run(app: &App, name: &str) -> anyhow::Result<Value> {
     Ok(match name {
-        "backup" => json!(backup::run(app).await?.file_name().map(|n| n.to_string_lossy().into_owned())),
+        "backup" => json!({"destination":backup::run(app).await?.1}),
         "catalog" => serde_json::to_value(catalog::build::run(app).await?)?,
         _ => serde_json::to_value(nightly::run(app).await?)?,
     })

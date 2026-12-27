@@ -241,6 +241,10 @@ def encrypted_export(root):
         assert encrypted.stat().st_mode & 0o777 == 0o600
         decrypted = subprocess.check_output(["age", "-d", "-i", key, encrypted])
         assert decrypted == local.read_bytes()
+        restored = root / "recovered.backup"
+        restored.write_bytes(decrypted)
+        assert b"Backup kontrolleret" in run("verify-backup", restored)
+        run("verify-backup", encrypted, success=False)
         if args.rclone:
             assert (remote / "copies" / encrypted.name).read_bytes() == encrypted.read_bytes()
         os.environ["MM_BACKUP_AGE_RECIPIENT"] = "age1bad"
@@ -270,7 +274,12 @@ def verify(root, browser):
     broken = root / "truncated"
     broken.write_bytes(backup.read_bytes()[:512])
     run("restore", broken, success=False)
+    run("verify-backup", broken, success=False)
     config.write_text("broken")
+    summary = run("verify-backup", backup)
+    assert b"3 personer" in summary and b"1 biblioteksfiler" in summary
+    assert b"offline-test" not in summary and str(root).encode() not in summary
+    assert config.read_text() == "broken"
     run("restore", backup)
     assert config.read_bytes() == original
     with server():

@@ -257,6 +257,16 @@ pub fn read_job(job: (&'static str, &'static str, &'static str), time: &str, sav
                 let level = if ready == 0 && failed > 0 { Level::Note } else { Level::Good };
                 (level, format!("{ready} gjort klar, {failed} mislykkedes, {} sprunget over.", count("skipped")))
             }
+            "backup" => (
+                Level::Good,
+                match report["destination"].as_str() {
+                    Some("verified_remote") => "Gemt lokalt. Krypteret fjernkopi læst tilbage og bekræftet.",
+                    Some("encrypted") => "Gemt lokalt og eksporteret med kryptering.",
+                    Some("local") => "Gemt lokalt uden kryptering.",
+                    _ => "Gemt.",
+                }
+                .into(),
+            ),
             _ => (Level::Good, "Gemt.".into()),
         };
         (level, format!("Færdig {ended}. {text}"))
