@@ -332,6 +332,21 @@ pub(crate) fn avoid(app: &App, release: &Release, title_id: &str, reason: &str, 
     if let Err(error) = saved {
         tracing::warn!(%error, "a failed upload could not be saved");
     }
+    // A report failure must never roll back or shorten a ban.
+    if matches!(reason, "dead" | "failed") && !release.indexer.is_empty() && !release.guid.is_empty() {
+        let at = now();
+        let digest = Sha256::digest(release.guid.as_bytes());
+        if let Err(error) = app.db.with(|c| {
+            c.execute("DELETE FROM indexer_failures WHERE last_at < ?1", [(at / 86400 - 29) * 86400])?;
+            c.execute(
+                "INSERT INTO indexer_failures VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(indexer,digest,reason) DO UPDATE SET last_at=max(last_at,excluded.last_at)",
+                params![release.indexer, &digest[..], reason, at],
+            )
+        }) {
+            tracing::warn!(%error, "indexer failure count unavailable");
+        }
+    }
 }
 
 fn is_dead(app: &App, upload: &str) -> bool {

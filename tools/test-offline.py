@@ -84,6 +84,11 @@ api_key = ""
 category = "nuvio"
 [keys]
 tmdb = ""
+[[indexers]]
+name = "fixture"
+kind = "newznab"
+url = "http://127.0.0.1:9"
+disabled = true
 ''')
     config.chmod(0o600)
     return config

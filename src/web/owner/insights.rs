@@ -13,11 +13,36 @@ struct Summary {
     grabs: u64,
     watched: u64,
     finished: u64,
+    distinct: u64,
+    missing: u64,
+    failed: u64,
     measured: u64,
     danish: u64,
     subtitles: u64,
     blocked: u64,
     dead: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Yield {
+    High,
+    Some,
+    Activity,
+    None,
+}
+
+impl Summary {
+    fn verdict(&self) -> Yield {
+        if self.distinct >= 3 {
+            Yield::High
+        } else if self.distinct > 0 || self.danish > 0 {
+            Yield::Some
+        } else if [self.searches, self.grabs, self.watched, self.measured, self.missing, self.failed].iter().any(|&v| v > 0) {
+            Yield::Activity
+        } else {
+            Yield::None
+        }
+    }
 }
 
 fn totals(app: &App, at: i64, days: i64) -> Result<BTreeMap<String, Summary>> {
@@ -36,7 +61,9 @@ fn totals(app: &App, at: i64, days: i64) -> Result<BTreeMap<String, Summary>> {
             value.grabs = row.get(2)?;
         }
         let mut history = c.prepare(
-            "SELECT indexer,count(*),sum(size>0 AND position>=size*0.9)
+            "SELECT indexer,count(*),sum(size>0 AND position>=size*0.9),
+            count(DISTINCT CASE WHEN size>0 AND position>=size*0.9 THEN
+              CASE WHEN trim(release_name)='' THEN 'session:'||id ELSE 'release:'||release_name END END)
             FROM history WHERE last_at BETWEEN ?1 AND ?2 AND failure='' AND sent>0 GROUP BY indexer",
         )?;
         let mut rows = history.query([since, at])?;
@@ -44,6 +71,17 @@ fn totals(app: &App, at: i64, days: i64) -> Result<BTreeMap<String, Summary>> {
             let value = totals.entry(row.get(0)?).or_default();
             value.watched = row.get(1)?;
             value.finished = row.get(2)?;
+            value.distinct = row.get(3)?;
+        }
+        let mut failures = c.prepare(
+            "SELECT indexer,sum(reason='dead'),sum(reason='failed') FROM indexer_failures
+             WHERE last_at BETWEEN ?1 AND ?2 GROUP BY indexer",
+        )?;
+        let mut rows = failures.query([since, at])?;
+        while let Some(row) = rows.next()? {
+            let value = totals.entry(row.get(0)?).or_default();
+            value.missing = row.get(1)?;
+            value.failed = row.get(2)?;
         }
         let mut bans = c.prepare(
             "SELECT substr(upload,1,instr(upload,'|')-1),
@@ -94,11 +132,26 @@ pub fn page(app: &App, period: Option<&String>) -> Result<String> {
     <p>Seneste {days} kalenderdage inklusive i dag (UTC). Optælling af opslag og hentninger starter ved opdateringen. Hentninger tæller forsøg. Afspilninger tæller forløb med leverede data. Spoling kan få en titel til at nå 90 %.</p>
     <p>Højst 10.000 afsnits- og filmmålinger. Seneste måling pr. udgivelse tæller. Kvoter og fejlspærringer viser situationen lige nu.</p>"#
     );
-    let list = health::indexers(app);
+    let mut list = health::indexers(app);
     if list.is_empty() {
         return Ok(html + "<p>Ingen indexere sat op endnu.</p>");
     }
+    html.push_str("<p>Tre forskellige udgivelser med mindst 90 % afspillet giver den højeste vurdering. Én eller to, eller målt dansk tale, giver den næste. Samme udgivelsesnavn tæller én gang. Uden navn tæller hver afspilning særskilt.</p>
+    <p>Fejl i perioden tælles fra opdateringen, én gang pr. upload og fejltype, også efter en spærring er ophævet.</p>");
     let mut all = totals(app, now(), days)?;
+    // Avoid attributing evidence to either integration when names collide.
+    let mut names = std::collections::HashSet::new();
+    for item in &list {
+        if !names.insert(&item.name) {
+            all.remove(&item.name);
+        }
+    }
+    list.sort_by_key(|item| {
+        use std::cmp::Reverse;
+        let empty = Summary::default();
+        let v = all.get(&item.name).unwrap_or(&empty);
+        (v.verdict(), Reverse(v.distinct), Reverse(v.danish), Reverse(v.searches), item.name.clone())
+    });
     for item in &list {
         let name = esc(&item.name);
         if list.iter().filter(|i| i.name == item.name).count() != 1 {
@@ -106,6 +159,12 @@ pub fn page(app: &App, period: Option<&String>) -> Result<String> {
             continue;
         }
         let v = all.remove(&item.name).unwrap_or_default();
+        let verdict = match v.verdict() {
+            Yield::High => "Giver meget",
+            Yield::Some => "Giver lidt",
+            Yield::Activity => "Aktivitet uden bekræftet udbytte",
+            Yield::None => "Ingen data i perioden",
+        };
         let state = if item.disabled { " · Slået fra" } else { "" };
         let quota = if item.disabled {
             String::new()
@@ -114,10 +173,11 @@ pub fn page(app: &App, period: Option<&String>) -> Result<String> {
         };
         let _ = write!(
             html,
-            "<section><h2>{name}{state}</h2><p>{} opslag · {} hentninger</p><p>{} af {} afspilninger nåede 90 %.</p>
+            "<section><h2>{name}{state}</h2><p><strong>{verdict}</strong></p><p>{} opslag · {} hentninger</p><p>{} af {} afspilninger nåede 90 %. Forskellige udgivelser ved 90 % · {distinct}</p>
         <p>Af {} målte udgivelser havde {} dansk tale og {} danske undertekster.</p>
+        <p>Fejl i perioden · {missing} utilgængelige udgivelser og {failed} med startfejl</p>
         <p>Aktive spærringer · {} utilgængelige og {} med fejl</p>{quota}</section>",
-            v.searches, v.grabs, v.finished, v.watched, v.measured, v.danish, v.subtitles, v.dead, v.blocked
+            v.searches, v.grabs, v.finished, v.watched, v.measured, v.danish, v.subtitles, v.dead, v.blocked,distinct=v.distinct,missing=v.missing,failed=v.failed
         );
     }
     Ok(html)
@@ -165,5 +225,63 @@ mod tests {
         assert_eq!(totals(&app, at, 7).unwrap()["<A>"].searches, 3);
         let html = page(&app, None).unwrap();
         assert!(html.contains("&lt;A&gt;") && !html.contains("private") && !html.contains("<A>"));
+    }
+
+    #[test]
+    fn repeat_views_do_not_promote_a_provider_and_failed_sessions_never_count() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |c, _| {
+            for name in ["Empty", "Other", "Active"] {
+                c.indexers.push(crate::config::Indexer { name: name.into(), ..Default::default() });
+            }
+        });
+        let at = now();
+        app.db.with(|c| {
+            for (id,release,pos,age,failure) in [
+                ("a","private",90,0,""),("b","private",100,1,""),("c","private",95,2,""),
+                ("d","two",89,1,""),("e","three",100,1,"failed"),
+                ("f","two",99,8,""),("g","",100,9,""),("h","four",100,30,"")
+            ] {
+                c.execute("INSERT INTO history(id,person_id,person,target,title_id,title,indexer,sent,position,size,started_at,last_at,release_name,failure)
+                VALUES(?1,'p','private','tt1','tt1','private','Active',100,?2,100,?3,?3,?4,?5)",
+                (id,pos,at-age*DAY,release,failure))?;
+            }
+            c.execute("INSERT INTO indexer_requests VALUES('Other','search',?1)",[at])?;
+            Ok(())
+        }).unwrap();
+        let week = totals(&app, at, 7).unwrap();
+        let v = &week["Active"];
+        assert_eq!((v.watched, v.finished, v.distinct, v.verdict()), (4, 3, 1, Yield::Some));
+        assert_eq!(week["Other"].verdict(), Yield::Activity);
+        assert_eq!(Summary { danish: 1, ..Default::default() }.verdict(), Yield::Some);
+        let month = totals(&app, at, 30).unwrap();
+        assert_eq!((month["Active"].distinct, month["Active"].verdict()), (3, Yield::High));
+        let html = page(&app, None).unwrap();
+        assert!(html.find(">Active<").unwrap() < html.find(">Other<").unwrap());
+        assert!(html.find(">Other<").unwrap() < html.find(">Empty<").unwrap());
+        assert!(html.contains("Giver meget") && !html.contains("private"));
+    }
+
+    #[test]
+    fn historical_failures_survive_unblocking_but_expire_and_do_not_affect_bans() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = App::test(folder.path(), |_, _| {});
+        let mut release = crate::model::Release { indexer: "A".into(), guid: "private".into(), ..Default::default() };
+        for reason in ["dead", "dead", "failed", "banned"] {
+            crate::altmount::avoid(&app, &release, "", reason, 100);
+        }
+        release.indexer = "B".into();
+        crate::altmount::avoid(&app, &release, "", "failed", 100);
+        app.db.with(|c| c.execute("DELETE FROM avoid", [])).unwrap();
+        let at = now();
+        let week = totals(&app, at, 7).unwrap();
+        let a = &week["A"];
+        assert_eq!((a.dead, a.blocked, a.missing, a.failed), (0, 0, 1, 1));
+        assert_eq!(week["B"].failed, 1);
+        assert!(!totals(&app, at + 7 * DAY, 7).unwrap().contains_key("A"));
+        assert_eq!(totals(&app, at + 7 * DAY, 30).unwrap()["A"].failed, 1);
+        app.db.with(|c| c.execute("DROP TABLE indexer_failures", [])).unwrap();
+        crate::altmount::avoid(&app, &release, "", "dead", 100);
+        assert_eq!(app.db.with(|c| c.query_row("SELECT count(*) FROM avoid", [], |r| r.get::<_, i64>(0))).unwrap(), 1);
     }
 }

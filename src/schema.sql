@@ -87,3 +87,10 @@ BEGIN
     ON CONFLICT(day,indexer,kind) DO UPDATE SET requests=requests+1;
     DELETE FROM indexer_daily WHERE day < NEW.at / 86400 - 29;
 END;
+-- Last observed failure per upload and reason, independent of active bans.
+-- No title, viewer, URL or provider GUID is needed for this report.
+CREATE TABLE IF NOT EXISTS indexer_failures (
+    indexer TEXT NOT NULL, digest BLOB NOT NULL, reason TEXT NOT NULL, last_at INTEGER NOT NULL,
+    PRIMARY KEY(indexer,digest,reason)
+) STRICT;
+CREATE INDEX IF NOT EXISTS indexer_failures_last ON indexer_failures(last_at);
