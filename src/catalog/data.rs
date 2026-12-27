@@ -17,6 +17,7 @@ use crate::{
 
 pub mod genres;
 pub mod plan;
+mod subsets;
 
 use plan::{Filled, Plan};
 
@@ -208,6 +209,7 @@ pub fn view(app: &App, profile: Profile) -> Arc<View> {
             Err(error) => keep(&error),
         }
     }
+    subsets::rebuild(&mut snapshot, &held.view.plan, &plan);
     *held = Held { stamps: now, view: Arc::new(View::new(plan, snapshot)) };
     held.view.clone()
 }

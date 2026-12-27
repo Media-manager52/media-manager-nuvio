@@ -214,7 +214,8 @@ fn work<'a>(settings: &'a Settings, problems: &mut Vec<String>) -> Vec<Work<'a>>
                 continue;
             }
         };
-        for row in library.rows.iter().filter(|r| r.enabled && r.episodes.is_empty() && r.playback.is_empty()) {
+        for row in library.rows.iter().filter(|r| r.enabled && r.studio_source.is_empty() && r.episodes.is_empty() && r.playback.is_empty())
+        {
             if seen.insert(&row.id) {
                 all.push(Work { kind, library, row, ids: Vec::new(), failed: false });
             } else {

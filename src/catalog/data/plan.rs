@@ -57,6 +57,7 @@ pub struct Search {
 
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
+    pub(super) subsets: Vec<crate::catalog::settings::Row>,
     pub rows: Vec<Row>,
     pub searches: Vec<Search>,
     /// Ids in the order of the front page; empty: the order of `rows`.
@@ -96,6 +97,26 @@ impl Plan {
                         first.teen |= library.teen;
                     }
                     continue;
+                }
+                if !row.studio_source.is_empty() {
+                    let source = &row.studio_source;
+                    let unique =
+                        |wanted: &str| settings.libraries.iter().flat_map(|l| &l.rows).filter(|r| r.id.trim() == wanted).count() == 1;
+                    if !id.starts_with("local-")
+                        || !unique(id)
+                        || !unique(source)
+                        || !library.rows.iter().any(|r| {
+                            r.id.trim() == source
+                                && r.enabled
+                                && r.studio_source.is_empty()
+                                && r.episodes.is_empty()
+                                && r.playback.is_empty()
+                                && !r.union
+                        })
+                    {
+                        continue;
+                    }
+                    plan.subsets.push(row.clone());
                 }
                 searchable |= filled == Filled::Nightly;
                 let name = row.name.trim();

@@ -15,7 +15,11 @@ use crate::{
 const STYLE: &str = include_str!("../../../assets/owner.css");
 /// Copy buttons. Without a clipboard (plain http) the address is selected
 /// instead. A test takes a while, so its button says that it is working.
-const SCRIPT: &str = "document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;\
+const SCRIPT: &str = "document.addEventListener('click',e=>{const b=e.target.closest('button[data-pick]');if(!b)return;\
+const id=document.getElementById('pick-title').value,field=b.form.elements.ids;if(!id)return;\
+const ids=new Set(field.value.split(/[,\\s]+/).filter(Boolean));if(b.dataset.pick==='add')ids.add(id);else ids.delete(id);\
+field.value=[...ids].join(', ')});\
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;\
 const i=document.getElementById(b.dataset.copy);i.select();try{await navigator.clipboard.writeText(i.value);b.textContent='Kopieret'}\
 catch{b.textContent=document.execCommand('copy')?'Kopieret':'Markeret: kopiér selv'}});\
 document.addEventListener('submit',e=>{const t=e.target.dataset.busy,b=e.target.querySelector('button');if(!t)return;\

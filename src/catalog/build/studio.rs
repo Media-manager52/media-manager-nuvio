@@ -1,4 +1,4 @@
-//! Change presentation and selection of one existing row. The browser never
+//! Edit fixed rows and their local subsets. The browser never
 //! supplies source definitions, row ids to create, or age and profile rules.
 use super::{Busy, hash, label};
 use crate::{
@@ -46,7 +46,25 @@ pub fn editable(row: &Row) -> bool {
     row.enabled && !row.id.trim().is_empty() && row.playback.is_empty() && row.episodes.is_empty() && !row.union
 }
 
+pub const LOCAL_SORTS: &[(&str, &str)] = &[
+    ("", "Kildens rækkefølge"),
+    ("list", "Valgte id’er i rækkefølge"),
+    ("rating_desc", "Højeste bedømmelse"),
+    ("year_desc", "Nyeste først"),
+    ("year_asc", "Ældste først"),
+    ("title", "Alfabetisk"),
+];
+
+#[derive(Default)]
+pub struct Local<'a> {
+    pub language: &'a str,
+    pub genre: &'a str,
+    pub runtime: Option<u32>,
+    pub ids: &'a str,
+}
+
 pub struct Edit<'a> {
+    pub local: Option<Local<'a>>,
     pub id: &'a str,
     pub name: &'a str,
     pub sort: &'a str,
@@ -83,6 +101,29 @@ fn update(current: &Catalog, edit: Edit<'_>) -> Result<String> {
     // Patch the raw object to preserve fields from older catalog versions.
     let mut raw: Value = serde_json::from_str(&current.text)?;
     let row = &mut raw["libraries"][i]["rows"][j];
+    let local = !current.settings.libraries[i].rows[j].studio_source.is_empty();
+    ensure!(local == edit.local.is_some(), "Rækkens type er ændret.");
+    if let Some(extra) = edit.local {
+        ensure!(LOCAL_SORTS.iter().any(|(s, _)| *s == edit.sort), "Ugyldig rækkefølge.");
+        ensure!(extra.runtime.is_none_or(|n| (1..=1440).contains(&n)), "Vælg mellem 1 og 1.440 minutter.");
+        ensure!(
+            extra.language.is_empty() || extra.language.len() == 2 && extra.language.bytes().all(|b| b.is_ascii_alphabetic()),
+            "Angiv en sprogkode på to bogstaver."
+        );
+        ensure!(extra.genre.chars().count() <= 50 && !extra.genre.chars().any(char::is_control), "Ugyldig genre.");
+        let ids: Vec<_> = extra.ids.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect();
+        ensure!(
+            ids.len() <= 200
+                && ids.iter().all(|s| crate::model::Target::parse("movie", s)
+                    .is_some_and(|t| t.id == *s && (s.starts_with("tt") || s.starts_with("tmdb:")))),
+            "Brug op til 200 IMDb- eller TMDB-id’er."
+        );
+        row["studio_ids"] = json!(ids);
+        row["match"]["runtime_max"] = json!(extra.runtime);
+        let one = |v: &str| if v.is_empty() { json!([]) } else { json!([v]) };
+        row["match"]["original_language_any"] = one(&extra.language.to_lowercase());
+        row["match"]["genres_any"] = one(extra.genre);
+    }
     row["name"] = json!(edit.name.trim());
     row["sort"] = json!(edit.sort);
     row["limit"] = json!(edit.limit);
@@ -99,21 +140,61 @@ fn update(current: &Catalog, edit: Edit<'_>) -> Result<String> {
 }
 
 pub fn save(app: &App, profile: Profile, revision: &str, edit: Option<Edit<'_>>) -> Result<()> {
+    change(app, profile, revision, |current| match edit {
+        Some(edit) => update(current, edit),
+        None => Ok(app
+            .db
+            .setting::<(String, String)>(&previous(profile))?
+            .filter(|(after, _)| after == revision)
+            .context("Ingen tidligere version at gendanne.")?
+            .1),
+    })
+}
+
+pub fn subset(app: &App, profile: Profile, revision: &str, id: &str, name: Option<&str>) -> Result<String> {
+    let new_id = format!("local-{}", uuid::Uuid::new_v4().simple());
+    change(app, profile, revision, |current| {
+        let mut matches = current
+            .settings
+            .libraries
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| l.rows.iter().enumerate().map(move |(j, r)| (i, j, r)))
+            .filter(|(_, _, r)| r.id.trim() == id);
+        let (i, j, row) = matches.next().context("Rækken findes ikke længere.")?;
+        ensure!(matches.next().is_none() && editable(row), "Vælg én entydig fast række.");
+        let mut raw: Value = serde_json::from_str(&current.text)?;
+        let rows = raw["libraries"][i]["rows"].as_array_mut().context("Ingen rækker.")?;
+        if let Some(name) = name {
+            ensure!(row.studio_source.is_empty(), "Vælg en fast kilderække.");
+            ensure!(
+                !name.trim().is_empty() && name.chars().count() <= 100 && !name.chars().any(char::is_control),
+                "Vælg et navn på 1–100 tegn."
+            );
+            ensure!(
+                !current.settings.libraries[i].rows.iter().any(|r| r.name.trim().to_lowercase() == name.trim().to_lowercase()),
+                "Navnet er allerede i brug i biblioteket."
+            );
+            rows.insert(
+                j + 1,
+                json!({"name":name.trim(),"id":new_id,"studio_source":id,"limit":100,"wide":row.wide,"home_months":row.home_months}),
+            );
+        } else {
+            ensure!(id.starts_with("local-") && !row.studio_source.is_empty(), "Kun egne udvalg kan fjernes.");
+            rows.remove(j);
+        }
+        Ok(serde_json::to_string_pretty(&raw)? + "\n")
+    })?;
+    Ok(if name.is_some() { new_id } else { String::new() })
+}
+
+fn change(app: &App, profile: Profile, revision: &str, mutate: impl FnOnce(&Catalog) -> Result<String>) -> Result<()> {
     let _saving = app.saving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _busy = Busy::new(app)?;
     let current = load(app, profile)?;
     ensure!(current.revision == revision, "Kataloget er ændret imens. Kontrollér den nye version.");
     let key = previous(profile);
-    let next = match edit {
-        Some(edit) => update(&current, edit)?,
-        None => {
-            app.db
-                .setting::<(String, String)>(&key)?
-                .filter(|(after, _)| after == revision)
-                .context("Ingen tidligere version at gendanne.")?
-                .1
-        }
-    };
+    let next = mutate(&current)?;
     serde_json::from_str::<Settings>(&next).map_err(|_| anyhow::anyhow!("Ændringen gav et ugyldigt katalog."))?;
     if next == current.text {
         return Ok(());
@@ -155,7 +236,7 @@ fn replace(path: &Path, next: &str, revision: &str) -> Result<()> {
 mod tests {
     use super::*;
     fn edit() -> Edit<'static> {
-        Edit { id: "A", name: "Nye titler", sort: "year_desc", from: Some(1999), to: Some(2025), rating: Some(7.5), limit: 23 }
+        Edit { local: None, id: "A", name: "Nye titler", sort: "year_desc", from: Some(1999), to: Some(2025), rating: Some(7.5), limit: 23 }
     }
     #[test]
     fn only_the_intended_fields_change_and_the_previous_file_is_recoverable() {
@@ -192,5 +273,39 @@ mod tests {
         assert!(save(&app, p, &before, Some(edit())).is_err());
         save(&app, p, &after.revision, None).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+
+    #[test]
+    fn only_a_generated_subset_can_be_removed_and_undo_restores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::test(dir.path(), |_, _| {});
+        let p = Profile::Main;
+        let path = settings::path(&app, p);
+        let text = r#"{"libraries":[{"id":"s","type":"series","name":"Serier","rows":[{"id":"A","name":"Kilde","match":{"max_age":12},"home_months":[12]}]}]}"#;
+        fs::write(&path, text).unwrap();
+        let revision = || load(&app, p).unwrap().revision;
+        let before = revision();
+        assert!(subset(&app, p, &before, "A", None).is_err());
+        let id = subset(&app, p, &before, "A", Some("Mit valg")).unwrap();
+        assert!(subset(&app, p, &before, "A", Some("Forældet")).is_err());
+        assert!(subset(&app, p, &revision(), &id, Some("Kæde")).is_err());
+        assert!(
+            save(
+                &app,
+                p,
+                &revision(),
+                Some(Edit { id: &id, local: Some(Local { ids: "https://example.test", ..Default::default() }), ..edit() })
+            )
+            .is_err()
+        );
+        let after = load(&app, p).unwrap();
+        let rows = &after.settings.libraries[0].rows;
+        assert_eq!(rows[0].filter.max_age, Some(12));
+        assert_eq!(rows[1].home_months, [12]);
+        assert_eq!(rows[1].studio_source, "A");
+        subset(&app, p, &revision(), &id, None).unwrap();
+        assert_eq!(load(&app, p).unwrap().settings.libraries[0].rows.len(), 1);
+        save(&app, p, &revision(), None).unwrap();
+        assert_eq!(revision(), after.revision);
     }
 }

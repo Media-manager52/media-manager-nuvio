@@ -80,6 +80,11 @@ impl Default for Library {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
+    /// A local subset of one fixed row in this same library.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub studio_source: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub studio_ids: Vec<String>,
     pub id: String,
     pub name: String,
     pub enabled: bool,
@@ -114,6 +119,8 @@ pub struct Row {
 impl Default for Row {
     fn default() -> Self {
         Row {
+            studio_source: String::new(),
+            studio_ids: Vec::new(),
             id: String::new(),
             name: String::new(),
             enabled: true,

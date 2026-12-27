@@ -64,6 +64,15 @@ udgaver, sprogkrav og kvoter gælder fortsat.
   Aldersregler og kilder bevares. Fortryd gendanner seneste ændring af hele
   det valgte katalog. En tilpasset katalogfil følger ikke længere automatisk
   ændringer i programmets standardfil.
+* **Katalogstudie → Opret eget udvalg** giver en ny række i samme bibliotek.
+  Den bruger kun kilderækkens aktuelle titler. Vælg genre, originalsprog,
+  maksimal spilletid, årstal og bedømmelse. Tilføj enkelte titler med
+  knapperne eller angiv op til 200 id’er i den ønskede rækkefølge og vælg
+  sortering efter id-listen. Et tomt id-felt medtager alle titler, der
+  matcher filtrene. Titler uden den ønskede oplysning udelades.
+  Ændringer vises straks på serveren. Tilføj eventuelt udvalget på
+  forsideeditoren og genindlæs i Nuvio. Udvalget følger kilderækken ved
+  næste katalogbygning. Fjernelse ændrer hverken mediefiler eller kilderække.
 * **Drift → Daglig tidsplan** styrer backup, katalog og klargøring hver for sig.
   Tidspunkterne er danske. Et job kan starte kort efter, at man gemmer et
   passeret tidspunkt. Hvis jobbet er i gang, vil Slå fra kun påvirke fremtidige
