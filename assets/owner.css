@@ -71,3 +71,5 @@ nav{position:fixed;top:auto;bottom:0;left:0;right:0;gap:0;padding:4px 4px calc(4
 nav a{flex:auto;justify-content:center;padding:0 4px;font-size:clamp(.68rem,3.4vw,.85rem);white-space:nowrap}
 }
 details svg{max-width:280px}
+label.choice{display:flex;align-items:center;gap:12px;min-height:44px;margin:0}
+label.choice input{width:20px;min-height:20px;flex-shrink:0;margin:0}

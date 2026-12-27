@@ -7,6 +7,7 @@ mod inventory;
 mod operation;
 mod pages;
 mod problems;
+mod scope;
 mod studio;
 #[cfg(test)]
 mod tests;
@@ -299,6 +300,10 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
                 _ => failed("Biblioteket kunne ikke læses.".into()),
             }
         }
+        ["klargoering", name] => match scope::page(app, name) {
+            Ok(content) => show("drift", "Natlig klargøring", content),
+            Err(_) => failed("Indstillingerne kunne ikke læses.".into()),
+        },
         ["katalog", name] => match studio::page(app, name, query) {
             Ok(content) => show("drift", "Katalogstudie", content),
             Err(_) => failed("Kataloget kunne ikke læses. Kontrollér filen og prøv igen.".into()),
@@ -359,6 +364,7 @@ async fn act(app: &App, door: &Door, headers: &HeaderMap, path: &[&str], form: &
         ["forside", name, "fjern-billede"] => (front::remove(app, name, form), &path[..2]),
         ["forside", name, "billeder"] => (front::save_pictures(app, name, form), &path[..2]),
         ["bibliotek", "genproev"] => (inventory::retry(app, form), &["bibliotek"]),
+        ["klargoering", name] => (scope::save(app, name, form), path),
         ["katalog", name] => (studio::save(app, name, form), path),
         ["forside", name] => (front::save(app, name, form), path),
         ["tidsplan", name] => (operation::save(app, name, form).map(|()| "/admin/drift?ok=gemt".into()), &["drift"]),

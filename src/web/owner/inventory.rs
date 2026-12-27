@@ -207,7 +207,7 @@ fn night(app: &App, q: &str, skip: usize, missing: bool, out: &mut String) -> Re
             return Ok(true);
         }
         let part = crate::measure::part(t);
-        let source = if entry.personal { "Personlig prioritet" } else { "Forside" };
+        let source = if entry.personal { "Personlig prioritet" } else { "Katalogrække" };
         let audio = if entry.danish { " · Kræver dansk tale" } else { "" };
         let _ = write!(out, "<section><h2>{} {part}</h2><p>{source}{audio} · {}</p><p>{}</p>", esc(name), link(&t.id), esc(&entry.detail));
         if let Some(until) = pauses.get(&entry.key).filter(|_| !entry.ready) {

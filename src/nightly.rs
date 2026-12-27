@@ -6,6 +6,7 @@ mod choose;
 mod plan;
 pub mod readiness;
 mod renew;
+pub mod scope;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -188,9 +189,21 @@ async fn titles(app: &App) -> (Vec<Job>, Option<String>) {
     });
     let mut jobs: Vec<Job> = tonight.collect();
     let month = Utc::now().with_timezone(&Copenhagen).month();
-    let (rows, problem) = catalogs(app);
-    for part in &plan::PARTS {
-        jobs.extend(rows.iter().flat_map(|(profile, rows)| plan::front_page(rows, &data::current(app, *profile), *profile, month, part)));
+    let (rows, mut problem) = catalogs(app);
+    let mut plans = Vec::new();
+    for (profile, mut settings) in rows {
+        match scope::Scope::configure(app, profile, &mut settings) {
+            Ok(depth) => plans.push((profile, settings, data::current(app, profile), plan::parts(depth))),
+            Err(error) => {
+                tracing::warn!(%error,"nightly row selection");
+                problem = Some("Et valg af katalogrækker kunne ikke læses og blev sprunget over".into());
+            }
+        }
+    }
+    for i in 0..2 {
+        for (profile, settings, snapshot, parts) in &plans {
+            jobs.extend(plan::front_page(settings, snapshot, *profile, month, &parts[i]));
+        }
     }
     (plan::each_once(jobs), problem)
 }

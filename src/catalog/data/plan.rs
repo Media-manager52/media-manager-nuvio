@@ -25,7 +25,7 @@ pub struct Row {
     pub filled: Filled,
     pub wide: bool,
     home: bool,
-    home_months: Vec<u32>,
+    pub(crate) home_months: Vec<u32>,
 }
 
 impl Row {

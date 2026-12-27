@@ -73,6 +73,14 @@ udgaver, sprogkrav og kvoter gælder fortsat.
   Ændringer vises straks på serveren. Tilføj eventuelt udvalget på
   forsideeditoren og genindlæs i Nuvio. Udvalget følger kilderækken ved
   næste katalogbygning. Fjernelse ændrer hverken mediefiler eller kilderække.
+* **Drift → Natlig klargøring** styrer hvilke faste rækker og hvor mange
+  titler pr. række der klargøres om natten. Standard er de første 20 titler
+  i forsidens rækker. Familiekataloget bruger rækker fra både Børns og
+  Unges forside. Vælg 1–100 titler og eventuelt enkelte rækker, hele
+  kataloget eller kun personlige valg. Sæsonmåneder respekteres.
+  Personlige valg kommer først, og tilgængelige kvoter begrænser omfanget.
+  Valget gælder fra næste kørsel. Det ændrer hverken genopfriskning af
+  søgninger i baggrunden eller klargøring under afspilning.
 * **Drift → Daglig tidsplan** styrer backup, katalog og klargøring hver for sig.
   Tidspunkterne er danske. Et job kan starte kort efter, at man gemmer et
   passeret tidspunkt. Hvis jobbet er i gang, vil Slå fra kun påvirke fremtidige

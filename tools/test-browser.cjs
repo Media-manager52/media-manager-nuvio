@@ -5,6 +5,7 @@ const playwright = require("playwright");
 
 const origin = "http://127.0.0.1:7000";
 const paths = [
+  "/admin/klargoering/voksne", "/admin/klargoering/familie",
   "/admin/bibliotek", "/admin/bibliotek?vis=kalender", "/admin/bibliotek?vis=mangler",
   "/admin", "/admin/drift", "/admin/forside/voksne", "/admin/forside/boern", "/admin/forbindelser", "/admin/historik",
   "/admin/katalog/voksne", "/admin/katalog/familie", "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
@@ -133,6 +134,18 @@ async function check(engine) {
     await click("Ja, fjern udvalg");
     await page.waitForURL(/ok=gemt&row=$/);
     assert.equal(await page.getByLabel("Rækkens navn").inputValue(), "Film");
+    await page.goto(origin + "/admin/drift");
+    await page.getByText("Natlig klargøring", { exact: true }).click();
+    await page.locator("select[name=mode]").selectOption("selected");
+    await page.getByLabel("Titler pr. række").fill("3");
+    await page.getByText("Vælg faste rækker (1)", { exact: true }).click();
+    await page.getByRole("checkbox").check();
+    await click("Gem klargøring");
+    await page.waitForURL(/klargoering.*ok=gemt/);
+    assert.equal(await page.getByLabel("Titler pr. række").inputValue(), "3");
+    assert.equal(await page.locator("input[type=checkbox]").isChecked(), true);
+    await page.goto(origin + "/admin/klargoering/familie");
+    assert.equal(await page.getByLabel("Titler pr. række").inputValue(), "20");
     await page.goto(origin + "/admin/drift");
     const backup = page.locator('form[action="/admin/tidsplan/backup"]');
     await backup.locator("input").fill("03:30");
