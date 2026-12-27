@@ -175,7 +175,8 @@ async function check(engine) {
     await indexer.locator("[name=choice]").selectOption("OldBoys");
     assert.equal(await indexer.locator("[name=pid]").isVisible(), true);
     await page.fill("#tmdb [name=key]", "browser-test-key");
-    await page.locator("#tmdb button").first().click();
+    // Allow the 20s provider timeout plus navigation when DNS is unreachable on musl.
+    await page.locator("#tmdb button").first().click({ timeout: 25000 });
     await page.locator("#tmdb [role=alert]").getByText("Der er ikke ændret noget.").waitFor();
     assert.ok(!(await page.content()).includes("browser-test-key"));
     await page.goto(origin + "/admin");

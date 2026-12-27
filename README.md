@@ -29,6 +29,9 @@ gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
 QR-koder, følger starttider, gennemgår biblioteket og besvarer fejlmeldinger. Her finder du også
 det valgfrie relay til genstart og krypteret eksport af sikkerhedskopier.
 
+[Fra Go til Nuvio](GO-NUVIO.md) viser, hvor du finder de kendte funktioner,
+hvad importen læser, og hvilke forskelle der er mellem versionerne.
+
 ## Manuel installation
 
 Du skal have Docker med Compose, AltMount kørende med sin mappe under `/mnt`, og

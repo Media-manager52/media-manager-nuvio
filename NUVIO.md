@@ -222,3 +222,12 @@ unshare -Urn sh -ec 'ip link set lo up; python3 tools/test-offline.py'
 Testen starter sine egne processer, bruger en syntetisk video og kontrollerer
 blandt andet, at en åben videoforbindelse leverer alle de rigtige bytes på
 tværs af en genstart.
+
+For at prøve en release med Playwright, age og rclone kan du bruge følgende
+efter `cargo build --release --locked`. Node skal kunne finde Playwright.
+Udskift chromium med firefox eller webkit for at teste de andre browsere.
+
+```sh
+unshare -Urn sh -ec 'ip link set lo up; python3 tools/test-offline.py --release --browser chromium --rclone'
+unshare -Urn sh -ec 'ip link set lo up; node tools/test-cosmos.cjs chromium --release'
+```

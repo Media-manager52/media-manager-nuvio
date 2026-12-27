@@ -9,6 +9,7 @@ its matching browser already available. No owner settings or media are needed.
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -103,7 +104,21 @@ def fixture(root):
         (export / f"{name}.jsonl").touch()
     people = [dict(id=p, name=p, token=p + "-test-only", profile=p)
               for p in ("main", "teen", "kids")]
-    (export / "people.json").write_text(json.dumps(people))
+    # Exercise the Go export formats with distinct viewer ids, previous
+    # playback and watchlist records, without opening a running installation.
+    records = [dict(id="old-" + p["id"], name=p["name"], profile=p["profile"],
+                    token_sha256=hashlib.sha256(p["token"].encode()).hexdigest()) for p in people]
+    (export / "viewers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    stamp = int(time.time()) - 3600
+    watched = dict(id="old-view", viewer_id="old-main", viewer="main", kind="movie",
+                   imdb_id="tt451", season=0, episode=0, title="Tidligere afspilning", year=2020,
+                   poster=None, release_title="Fixture", indexer_name="fixture", quality="1080p",
+                   size_bytes=100, position_bytes=55, bytes_sent=55, duration_seconds=1800,
+                   ttfb_ms=12, address="", device="", failure_code="", started_at=stamp-900, last_at=stamp)
+    saved = dict(viewer_id="old-main", viewer="main", imdb_id="tt452", kind="movie",
+                 title="Gemt fra Go", poster=None, year=2021, added_at=stamp)
+    for name, row in [("history", watched), ("watchlist", saved)]:
+        (export / (name + ".jsonl")).write_text(json.dumps(row) + "\n")
     for suffix in ["", "-kids"]:
         rows = [dict(id="test", name="Film")]
         library = dict(id="movies", name="Film", type="movie", rows=rows)
@@ -116,6 +131,11 @@ def fixture(root):
                   size=video.stat().st_size)
     library_file = export / "library.jsonl"
     library_file.write_text(json.dumps(record) + "\n")
+    # Same name, different id and personal address. Reject the whole import.
+    unrelated = [dict(people[0], token="unrelated-test-only"), *people[1:]]
+    (export / "people.json").write_text(json.dumps(unrelated))
+    run("import", export, success=False)
+    (export / "people.json").write_text(json.dumps(people))
     for _ in range(2):
         assert b"biblioteket: 1" in run("import", export)
     # A failed import must leave the playable title intact.
@@ -128,7 +148,15 @@ def playback(raw):
     for person in ("kids", "teen", "main"):
         base = f"/{person}-test-only"
         request(base + "/manifest.json")
-        request(base + "/min-side")
+        page = request(base + "/min-side")[0]
+        for label in [b"Tidligere afspilning", b"Gemt fra Go"]:
+            assert (label in page) == (person == "main"), (person, label)
+        if person == "main":
+            assert page.count(b"<b>Gemt fra Go</b>") == 1
+            for heading in ["Fortsæt hvor du slap", "Det har du set"]:
+                section = page.split(f"<h2>{heading}</h2>".encode(), 1)[1].split(b"</section>", 1)[0]
+                assert section.count(b"<b>Tidligere afspilning</b>") == 1
+                assert b"55 % set" in section
         streams = json.loads(request(base + "/stream/movie/tt1234567.json")[0])["streams"]
         if person != "main":
             assert not streams
@@ -250,6 +278,18 @@ def encrypted_export(root):
         os.environ["MM_BACKUP_AGE_RECIPIENT"] = "age1bad"
         run("backup", success=False)
         assert list(folder.iterdir()) == [encrypted]
+        if args.rclone:
+            # A missing destination leaves a complete encrypted local copy.
+            retained = root / "retained"
+            retained.mkdir()
+            os.environ.update(MM_BACKUP_AGE_RECIPIENT=public, MM_BACKUP_REMOTE="missing:copies",
+                              MM_BACKUP_EXPORT_DIR=str(retained))
+            run("backup", success=False)
+            [copy] = list(retained.glob("*.backup.age"))
+            assert encrypted.is_file() and local.is_file()
+            recovered = root / "retained.backup"
+            subprocess.run(["age", "-d", "-i", key, "-o", recovered, copy], check=True)
+            assert b"Backup kontrolleret" in run("verify-backup", recovered)
     finally:
         if args.rclone:
             del os.environ["MM_BACKUP_RCLONE_CONFIG"], os.environ["MM_BACKUP_REMOTE"]
