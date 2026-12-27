@@ -429,3 +429,31 @@ fn what_kom_i_gang_says_about_the_rows() {
         assert!(step.level == level && step.text.contains(text), "{job}: {}", step.text);
     }
 }
+
+#[tokio::test]
+async fn journal_export_is_owner_only_and_filtered() {
+    use crate::jobs::journal::{Entry, ResultCode, Task};
+    let site = Site::new();
+    let at = now() - 300;
+    site.0
+        .db
+        .set_setting(
+            "jobs:journal",
+            &[
+                Entry { task: Task::Backup, started: at, ended: Some(at + 62), result: ResultCode::VerifiedRemote },
+                Entry { task: Task::Measure, started: at + 80, ended: None, result: ResultCode::Running },
+            ],
+        )
+        .unwrap();
+    let path = "/admin/driftslog.txt?job=backup&status=ok";
+    assert_eq!(site.ask("GET", path, &[], "").await.status, 303);
+    let cookie = site.log_in().await;
+    let headers = [("cookie", cookie.as_str())];
+    let txt = site.ask("GET", path, &headers, "").await;
+    assert_eq!(txt.status, 200);
+    assert_eq!(txt.head("content-disposition"), "attachment; filename=driftslog.txt");
+    assert_eq!(txt.head("cache-control"), "no-store");
+    assert!(txt.text.contains("fjernkopi") && txt.text.contains("1 min 2 sek.") && !txt.text.contains("Klargøring"));
+    let html = site.ask("GET", "/admin/driftslog?status=error", &headers, "").await.text;
+    assert!(html.contains("Klargøring · Afbrudt") && !html.contains("fjernkopi"));
+}

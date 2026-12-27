@@ -95,6 +95,11 @@ udgaver, sprogkrav og kvoter gælder fortsat.
   eller nordisk sprogmarkering. Hver upload tæller én gang. Ukendt lyd tæller
   ikke som en afvisning. Listen over klargjorte filer, kvoter og afspillerens
   krav gælder fortsat.
+* **Drift → Driftslog** viser op til 200 kørsler af sikkerhedskopi, katalog
+  og klargøring fra opdateringen. Filtrér på job eller resultat og hent
+  udvalget som tekst. Loggen bruger statuskoder, tidspunkter og optællinger.
+  Fritekst fra leverandører, titler og personoplysninger indgår ikke.
+  En kørsel uden gemt afslutning før en genstart står som afbrudt.
 * **Drift → Udbytte af indexere** viser opslag, hentninger, afspilninger
   og målte danske spor for 7 eller 30 kalenderdage (UTC). Forbrug gemmes
   som daglige totaler fra opdateringen. Hentninger tæller forsøg og ikke

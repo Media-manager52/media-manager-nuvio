@@ -5,7 +5,7 @@ const playwright = require("playwright");
 
 const origin = "http://127.0.0.1:7000";
 const paths = [
-  "/admin/indexere", "/admin/indexere?dage=7", "/admin/klargoering/voksne", "/admin/klargoering/familie",
+  "/admin/driftslog", "/admin/indexere", "/admin/indexere?dage=7", "/admin/klargoering/voksne", "/admin/klargoering/familie",
   "/admin/bibliotek", "/admin/bibliotek?vis=kalender", "/admin/bibliotek?vis=mangler",
   "/admin", "/admin/drift", "/admin/forside/voksne", "/admin/forside/boern", "/admin/forbindelser", "/admin/historik",
   "/admin/katalog/voksne", "/admin/katalog/familie", "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",
@@ -64,6 +64,10 @@ async function check(engine) {
     await page.goto(origin + "/main-test-only/min-side");
     await page.locator("summary").filter({hasText: "Løst ·"}).first().click();
     await page.getByText("Prøv igen <test>", { exact: true }).waitFor();
+    const journal = await page.request.get(origin + "/admin/driftslog.txt?status=error");
+    assert.ok(journal.ok());
+    assert.match(journal.headers()["content-disposition"], /attachment; filename=driftslog.txt/);
+    assert.ok(!(await journal.text()).includes("test-only"));
     await page.goto(origin + "/admin/bibliotek");
     await page.getByLabel("Titel eller id").fill("tt1234567");
     await click("Søg lokalt");
@@ -104,6 +108,11 @@ async function check(engine) {
     await tile.locator("summary").click();
     await Promise.all([page.waitForNavigation(), tile.getByText("Fjern uploadet logo").click()]);
     assert.equal((await page.request.get(link)).status(), 404);
+    // Leave a real image behind for the backup / restore round trip.
+    await tile.locator("summary").click();
+    await logo.locator("input[type=file]").setInputFiles(require("node:path").join(__dirname, "../assets/logo.png"));
+    await Promise.all([page.waitForNavigation(), logo.getByRole("button", { name: "Upload logo", exact: true }).click()]);
+    assert.equal((await page.request.get(link)).status(), 200);
     await page.goto(origin + "/admin/drift");
     await page.getByText("Katalogstudie", { exact: true }).click();
     await page.getByText(/Test Film .*tt1234567/).waitFor();

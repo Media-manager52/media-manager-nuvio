@@ -5,6 +5,7 @@ mod front;
 mod health;
 mod insights;
 mod inventory;
+mod journal;
 mod operation;
 mod pages;
 mod problems;
@@ -294,6 +295,7 @@ async fn view(app: &App, door: &Door, path: &[&str], query: &Form, notice: Resul
             let reports = problems::unread(app).map_err(|e| plain(&e));
             show("", "Oversigt", pages::overview(&facts, &live::now_playing(app), reports, now()) + &operation::sharing(app))
         }
+        ["driftslog" | "driftslog.txt"] => journal::show(app, query, door.started, path[0].ends_with(".txt")),
         ["indexere"] => {
             let (app, days) = (app.clone(), query.get("dage").cloned());
             match tokio::task::spawn_blocking(move || insights::page(&app, days.as_ref())).await {

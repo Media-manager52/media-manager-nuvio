@@ -271,6 +271,8 @@ def verify(root, browser):
         if browser:
             subprocess.run(["node", Path(__file__).with_name("test-browser.cjs"), browser],
                            check=True, timeout=90)
+            changed = Path(run("backup").decode().splitlines()[-1])
+            assert changed != backup and b"4 personer" in run("verify-backup", changed)
     broken = root / "truncated"
     broken.write_bytes(backup.read_bytes()[:512])
     run("restore", broken, success=False)
@@ -285,6 +287,22 @@ def verify(root, browser):
     with server():
         playback(video)
     restart(root, video)
+    if browser:
+        # The original backup predates the reply and picture. Restoring the
+        # newer copy must bring both back, with the original profile checks.
+        with server():
+            assert b"Offline test" not in request("/main-test-only/min-side")[0]
+        run("restore", changed)
+        with server():
+            assert b"Offline test" in request("/main-test-only/min-side")[0]
+            assert b"Offline test" not in request("/kids-test-only/min-side")[0]
+            groups = json.loads(request("/main-test-only/collections.json")[0])
+            tile = groups[0]["folders"][0]
+            assert tile["heroBackdropUrl"] == "https://pictures.test/film.jpg"
+            picture = tile["titleLogoUrl"].removeprefix(ORIGIN)
+            assert picture.startswith("/main-test-only/tile/")
+            assert request(picture)[0].startswith(b"\x89PNG")
+            request(picture.replace("main-test-only", "kids-test-only"), 404)
     if args.rclone:
         for protocol in ["webdav", "s3"]:
             remote_export(root, protocol)
