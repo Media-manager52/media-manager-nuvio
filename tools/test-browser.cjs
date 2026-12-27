@@ -36,6 +36,14 @@ async function check(engine) {
         const response = await page.goto(origin + path);
         assert.equal(response.status(), 200, path);
         assert.equal(page.url(), origin + path);
+        if (path.startsWith("/admin/indexere")) {
+          const indexer = page.locator("section").filter({ hasText: "fixture · Slået fra" });
+          assert.equal(await indexer.count(), 1);
+          const text = await indexer.innerText();
+          assert(text.includes("Aktivitet uden bekræftet udbytte"));
+          assert(text.includes("0 af 1 afspilninger nåede 90 %"));
+          assert(!text.includes("Tidligere afspilning"));
+        }
         if (path.includes("min-side") || path.endsWith("personer/main")) {
           await page.getByText("Vis personlig QR-kode", { exact: true }).click();
           await page.locator("svg[aria-label*=QR] path").waitFor();
@@ -170,6 +178,7 @@ async function check(engine) {
     await page.waitForURL(/ok=oprettet/);
     // Only loopback answers here, so the test of a key has to fail.
     await page.goto(origin + "/admin/forbindelser");
+    await page.locator("#indexer").getByText("Tilføj indexer", { exact: true }).click();
     const indexer = page.locator("#indexer form").last();
     assert.equal(await indexer.locator("[name=pid]").isVisible(), false);
     await indexer.locator("[name=choice]").selectOption("OldBoys");

@@ -102,7 +102,15 @@ udgaver, sprogkrav og kvoter gælder fortsat.
   En kørsel uden gemt afslutning før en genstart står som afbrudt.
 * **Drift → Udbytte af indexere** viser opslag, hentninger, afspilninger
   og målte danske spor for 7 eller 30 kalenderdage (UTC). Forbrug gemmes
-  som daglige totaler fra opdateringen. Hentninger tæller forsøg og ikke
+  som daglige totaler fra opdateringen. Indexerne med størst udbytte står
+  først. **Giver meget** kræver tre forskellige udgivelser med mindst 90 %
+  afspillet i perioden. **Giver lidt** kræver mindst én sådan udgivelse eller
+  målt dansk tale. Gentagne afspilninger med samme udgivelsesnavn tæller én
+  gang pr. indexer i vurderingen. Mangler navnet, tælles hver afspilning.
+  Fejl i perioden tælles én gang pr. upload og fejltype fra opdateringen.
+  En ophævet spærring fjerner ikke den registrerede fejl. Vurderingen har
+  ingen indflydelse på valg af udgivelse eller kvoter.
+  Hentninger tæller forsøg og ikke
   nødvendigvis færdige filer. Optællinger følger indexerens navn. Omdøbning
   eller genbrug af navne kan derfor påvirke historikken. Aktuelle kvoter og
   spærringer vises separat. **Drift** viser også de hyppigste udgivergrupper
