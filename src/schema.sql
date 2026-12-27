@@ -75,3 +75,15 @@ CREATE TABLE IF NOT EXISTS collection_images (
   PRIMARY KEY(profile,tile,slot)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS collection_image_lookup ON collection_images(profile,digest);
+-- The rolling quota ledger keeps 24 hours. Historical totals contain neither
+-- search terms nor release identifiers, and never decide whether to send.
+CREATE TABLE IF NOT EXISTS indexer_daily (
+    day INTEGER NOT NULL, indexer TEXT NOT NULL, kind TEXT NOT NULL,
+    requests INTEGER NOT NULL, PRIMARY KEY(day,indexer,kind)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS indexer_daily_record AFTER INSERT ON indexer_requests
+BEGIN
+    INSERT INTO indexer_daily VALUES (NEW.at / 86400,NEW.indexer,NEW.kind,1)
+    ON CONFLICT(day,indexer,kind) DO UPDATE SET requests=requests+1;
+    DELETE FROM indexer_daily WHERE day < NEW.at / 86400 - 29;
+END;

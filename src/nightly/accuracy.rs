@@ -52,6 +52,7 @@ fn record((hits, total): &mut Counts, found: bool) {
 #[derive(Default)]
 pub struct Accuracy {
     pub counts: BTreeMap<String, Counts>,
+    pub groups: BTreeMap<String, Counts>,
     patterns: HashMap<(bool, Marker, Feature), Counts>,
 }
 
@@ -93,6 +94,9 @@ impl Accuracy {
     }
 
     fn observe(&mut self, c: &Candidate, series: bool, found: bool) {
+        if let Some(group) = c.facts.group.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            record(self.groups.entry(group.to_ascii_lowercase()).or_default(), found);
+        }
         if has_danish(&c.release.audio) {
             record(self.counts.entry(c.release.indexer.clone()).or_default(), found);
         }
@@ -179,6 +183,8 @@ mod tests {
         };
         assert_eq!(best(&choices), choices[1].candidate.release.guid);
         assert!(a.counts.is_empty());
+        assert_eq!(a.groups["second"], (5, 5));
+        assert_eq!(a.groups["first"], (0, 5));
         assert_eq!(a.score(&choices[1].candidate, true), 50);
         assert_eq!(a.score(&choice("F.2019.1080p.WEB-DL-SECOND").candidate, false), 50);
         choices[0].candidate.ready = Some("/ready".into());

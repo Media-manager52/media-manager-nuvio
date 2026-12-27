@@ -472,7 +472,7 @@ pub fn operation(facts: &Facts, now: i64) -> String {
     });
     let backups = if backups.is_empty() { "<p>Der er ingen endnu.</p>".into() } else { format!("<ul class=\"rows\">{backups}</ul>") };
     format!(
-        "<h1>Drift</h1><a class=\"btn quiet\" href=\"/admin/forside/voksne\">Redigér forsiden i Nuvio</a> <a class=\"btn quiet\" href=\"/admin/katalog/voksne\">Katalogstudie</a> <a class=\"btn quiet\" href=\"/admin/klargoering/voksne\">Natlig klargøring</a>{}",
+        "<h1>Drift</h1><a class=\"btn quiet\" href=\"/admin/forside/voksne\">Redigér forsiden i Nuvio</a> <a class=\"btn quiet\" href=\"/admin/katalog/voksne\">Katalogstudie</a> <a class=\"btn quiet\" href=\"/admin/klargoering/voksne\">Natlig klargøring</a> <a class=\"btn quiet\" href=\"/admin/indexere\">Udbytte af indexere</a>{}",
         section("Systemet", &format!("<ul class=\"rows\">{checks}</ul>"))
     ) + &section("Job", &format!("<ul class=\"rows\">{jobs}</ul>"))
         + &section(

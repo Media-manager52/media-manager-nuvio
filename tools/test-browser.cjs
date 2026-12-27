@@ -5,7 +5,7 @@ const playwright = require("playwright");
 
 const origin = "http://127.0.0.1:7000";
 const paths = [
-  "/admin/klargoering/voksne", "/admin/klargoering/familie",
+  "/admin/indexere", "/admin/indexere?dage=7", "/admin/klargoering/voksne", "/admin/klargoering/familie",
   "/admin/bibliotek", "/admin/bibliotek?vis=kalender", "/admin/bibliotek?vis=mangler",
   "/admin", "/admin/drift", "/admin/forside/voksne", "/admin/forside/boern", "/admin/forbindelser", "/admin/historik",
   "/admin/katalog/voksne", "/admin/katalog/familie", "/admin/personer", "/admin/personer/main", "/main-test-only/min-side",

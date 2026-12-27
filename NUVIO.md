@@ -95,6 +95,13 @@ udgaver, sprogkrav og kvoter gælder fortsat.
   eller nordisk sprogmarkering. Hver upload tæller én gang. Ukendt lyd tæller
   ikke som en afvisning. Listen over klargjorte filer, kvoter og afspillerens
   krav gælder fortsat.
+* **Drift → Udbytte af indexere** viser opslag, hentninger, afspilninger
+  og målte danske spor for 7 eller 30 kalenderdage (UTC). Forbrug gemmes
+  som daglige totaler fra opdateringen. Hentninger tæller forsøg og ikke
+  nødvendigvis færdige filer. Optællinger følger indexerens navn. Omdøbning
+  eller genbrug af navne kan derfor påvirke historikken. Aktuelle kvoter og
+  spærringer vises separat. **Drift** viser også de hyppigste udgivergrupper
+  med mindst fem målte udgivelser med kendt lydsprog i den seneste uge.
 * **Oversigt** og **Personer** kan vise, at et link blev brugt samtidig fra
   forskellige offentlige adresser inden for en uge. Kun seneste tidspunkt
   gemmes særskilt. Et netværksskift kan give samme signal. Afspilning fortsætter.

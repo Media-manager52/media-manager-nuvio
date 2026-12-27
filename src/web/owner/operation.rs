@@ -36,7 +36,7 @@ pub fn save(app: &App, name: &str, form: &Form) -> Result<()> {
 pub fn details(app: &App) -> String {
     let c = &app.config;
     let mut html = String::from(
-        r#"<section class="card"><h2>Daglig tidsplan</h2><p>Dansk tid. Hvis tidspunktet er passeret, kan jobbet starte straks. Klargøring bruger opslag og kan hente udgivelser. Sikkerhedskopier indeholder dine nøgler og er ukrypterede.</p>"#,
+        r#"<section class="card"><h2>Daglig tidsplan</h2><p>Dansk tid. Hvis tidspunktet er passeret, kan jobbet starte straks. Klargøring bruger opslag og kan hente udgivelser. Lokale sikkerhedskopier indeholder dine nøgler og er ukrypterede.</p>"#,
     );
     for ((id, label, _), time) in JOBS.into_iter().zip([&c.backup_time, &c.catalog_time, &c.measure_time]) {
         let off = if time.is_empty() {
@@ -115,6 +115,15 @@ fn playback(app: &App) -> Result<String> {
             let _ = write!(html, "<li>{} · {hits} af {n} bekræftet</li>", esc(&name));
         }
         html.push_str("</ul>");
+    }
+    let mut groups: Vec<_> = accuracy.groups.into_iter().filter(|(_, (_, n))| *n >= 5).collect();
+    groups.sort_by_key(|(_, (_, n))| std::cmp::Reverse(*n));
+    if !groups.is_empty() {
+        html.push_str("<details><summary>Dansk tale pr. udgivergruppe</summary><p>Op til 30 grupper med mindst fem forskellige målte udgivelser med kendt lydsprog. Gruppen kommer fra udgivelsens navn.</p><ul>");
+        for (name, (hits, n)) in groups.into_iter().take(30) {
+            let _ = write!(html, "<li>{} · {hits} af {n} med dansk tale</li>", esc(&name));
+        }
+        html.push_str("</ul></details>");
     }
     Ok(html)
 }
