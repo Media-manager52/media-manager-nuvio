@@ -108,10 +108,10 @@ number in the picture and your own series first, suggestions from what each
 person has watched, a top ten, new films, new Danish titles, and films that
 start at once.
 
-The titles in your rows are looked up in the background, so their lists open at
-once. In the first days that is only some of them. It never uses all of an
-indexer's daily searches: some are always kept for people. Write your limit on
-the page Forbindelser.
+Looking around costs nothing on your indexers. They are asked when somebody
+opens a title, and the answer is kept for the next time. Some of an indexer's
+daily searches are always kept for people. Write your limit on the page
+Forbindelser.
 
 You need Docker with Compose, AltMount running with its folder below `/mnt`, and
 an https address that points to `127.0.0.1:7000`.

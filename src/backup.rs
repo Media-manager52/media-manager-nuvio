@@ -126,7 +126,8 @@ fn copy(data: &Path, config: &Path, to: &Path) -> Result<()> {
         Backup::new(&source, &mut target)?.run_to_completion(i32::MAX, std::time::Duration::from_millis(100), None)?;
         target.pragma_update(None, "journal_mode", "DELETE")?;
         // They are found again by themselves and would be most of the file.
-        target.execute_batch("DROP TABLE IF EXISTS searches; VACUUM")?;
+        // The replacements for uploads that did not work are kept.
+        target.execute_batch("DROP TABLE IF EXISTS searches; DELETE FROM cache WHERE key NOT LIKE 'play:%'; VACUUM")?;
         target.execute_batch("CREATE TABLE backup_files (name TEXT PRIMARY KEY, content BLOB NOT NULL) STRICT")?;
         for (name, content) in &files {
             target.execute("INSERT INTO backup_files VALUES(?1,?2)", params![name, content])?;
@@ -369,6 +370,18 @@ mod tests {
         assert_eq!(people(&kept), ["Bo"]);
         assert_eq!(fs::read_to_string(kept.join(CONFIG)).unwrap(), "broken");
         assert!(!data.join(".gendan.sqlite").exists());
+    }
+
+    #[test]
+    fn leaves_out_what_is_fetched_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (db, config) = install(folder.path(), "Anna");
+        db.cache("tmdb /tv/1", b"text", 1000).unwrap();
+        db.cache("play:7", b"another upload", 1000).unwrap();
+        let file = make(folder.path(), &config, at(0)).unwrap();
+        let saved = Connection::open(file).unwrap();
+        let keys: Vec<String> = saved.prepare("SELECT key FROM cache").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(keys, ["play:7"]);
     }
 
     #[test]
