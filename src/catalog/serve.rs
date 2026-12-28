@@ -12,7 +12,7 @@ use crate::{
     catalog::{
         collections,
         data::{self, Item, View, genres, plan::Filled},
-        personal, picture,
+        personal, picture, services,
         settings::{DANISH, TOP, made_of},
     },
     meta,
@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Nuvio shows it, and asks again when it changes.
-const VERSION: &str = "3.14.0";
+const VERSION: &str = "3.15.0";
 /// Nuvio asks for the next titles when a page has this many.
 const PAGE: usize = 100;
 
@@ -65,6 +65,20 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
     }
     let month = chrono::Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).month();
     let mut catalogs = listed(&view, viewer.person.profile, !app.config.keys.tmdb.is_empty(), month, &filled);
+    if viewer.person.profile == Profile::Main {
+        let services = services::current(app);
+        catalogs.extend(services::rows().filter(|shelf| !services.row(&shelf.id).is_empty()).map(|shelf| {
+            let mut extra = vec![json!({ "name": "skip", "isRequired": false })];
+            extra.extend(
+                services
+                    .genres
+                    .get(&shelf.id)
+                    .filter(|g| !g.is_empty())
+                    .map(|g| json!({ "name": "genre", "isRequired": false, "options": g })),
+            );
+            json!({ "type": services::SHELF, "id": shelf.id, "name": shelf.name, "showInHome": false, "extra": extra })
+        }));
+    }
     front::apply(app, viewer.person.profile, &view, month, &mut catalogs);
     describe(viewer.person.profile, !app.config.keys.tmdb.is_empty(), &collections::logo_url(app), catalogs)
 }
@@ -290,6 +304,19 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
     let view = data::view(app, profile);
     let first_page = extra.is_empty();
     let extra = Extra::parse(extra);
+    if let Some(shelf) = services::rows().find(|shelf| shelf.id == id) {
+        // Children only see what their own catalog holds.
+        if profile.children() || (kind != services::SHELF && kind != shelf.kind.as_str()) {
+            return Ok(None);
+        }
+        let services = services::current(app);
+        let items = services.row(id).iter().map(AsRef::as_ref).filter(|item| extra.has_genre(item));
+        let metas = page(items, Some(shelf.kind), extra.skip);
+        if first_page {
+            warm(app, viewer, &metas);
+        }
+        return Ok(Some(json!({ "metas": metas })));
+    }
     let Some(source) = source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id) else { return Ok(None) };
     let metas = match source {
         Source::Empty => Vec::new(),

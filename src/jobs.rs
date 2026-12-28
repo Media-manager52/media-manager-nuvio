@@ -146,6 +146,8 @@ mod tests {
         for name in ["catalog-snapshot.json", "catalog-snapshot-kids.json"] {
             std::fs::write(folder.path().join(name), r#"{"catalogs":{"a":[{"id":"tt1","type":"movie","name":"A"}]}}"#).unwrap();
         }
+        assert!(catalog::build::wanted(&new("k")).unwrap(), "an upgrade has no streaming services yet");
+        std::fs::write(folder.path().join("services.json"), "{}").unwrap();
         assert!(!catalog::build::wanted(&new("k")).unwrap());
     }
 }

@@ -5,4 +5,5 @@ pub mod data;
 pub mod personal;
 pub mod picture;
 pub mod serve;
+pub mod services;
 pub mod settings;

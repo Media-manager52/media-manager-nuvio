@@ -211,7 +211,7 @@ fn names_and_posters_in_danish() {
         // The child rule needs both, also when the answer leaves them out.
         assert_eq!((item.tmdb_id, item.r#type.as_str()), (77, "movie"));
     }
-    assert!(Title::read(Kind::Movie, 1, &json!({"title": "No IMDb id"})).is_none());
+    assert_eq!(Title::read(Kind::Movie, 1, &json!({"title": "No IMDb id"})).unwrap().imdb, "tmdb:1");
 }
 
 fn item(id: &str, language: &str, genre: &str, kind: &str, rating: f64) -> Item {

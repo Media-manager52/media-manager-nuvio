@@ -73,6 +73,7 @@ pub struct Snapshot {
 pub struct State {
     main: RwLock<Held>,
     kids: RwLock<Held>,
+    pub services: super::services::State,
     /// How many pictures are drawn at a time.
     pub drawing: tokio::sync::Semaphore,
     /// One title page is fetched ahead at a time.
@@ -81,7 +82,13 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { main: RwLock::default(), kids: RwLock::default(), drawing: tokio::sync::Semaphore::new(4), warming: Default::default() }
+        State {
+            main: RwLock::default(),
+            kids: RwLock::default(),
+            services: Default::default(),
+            drawing: tokio::sync::Semaphore::new(4),
+            warming: Default::default(),
+        }
     }
 }
 

@@ -347,3 +347,26 @@ async fn a_new_install_gets_the_front_page_before_the_rest() {
     build(&app, &tmdb, &[Profile::Main], today).await.unwrap();
     assert_eq!((ids(&app, Profile::Main, "pop").len(), ids(&app, Profile::Main, "all").len()), (2, 2));
 }
+
+#[tokio::test]
+async fn whole_streaming_services() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = app(&folder, None, "", one_row());
+    let world = world(&[1, 2]);
+    // DR has much that IMDb does not know.
+    world.lock().unwrap().films.insert(3, json!({"title": "Kun hos DR", "release_date": "2020-01-01"}));
+    world.lock().unwrap().found.push(3);
+    let row = |id: &str| crate::catalog::services::current(&app).row(id).iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    assert!(services::run(&app, &tmdb(&world), today()).await.unwrap().is_empty());
+    assert_eq!(row("alt-dr-film"), ["tt1", "tt2", "tmdb:3"]);
+
+    // The next night nothing is looked up again.
+    world.lock().unwrap().asked.clear();
+    services::run(&app, &tmdb(&world), today()).await.unwrap();
+    assert!(!world.lock().unwrap().asked.iter().any(|path| path.starts_with("/movie/")));
+
+    world.lock().unwrap().broken.insert("/discover/movie".into());
+    let problems = services::run(&app, &tmdb(&world), today()).await.unwrap();
+    assert!(problems[0].starts_with("Alle film på DRTV beholder"), "{problems:?}");
+    assert_eq!(row("alt-dr-film").len(), 3);
+}

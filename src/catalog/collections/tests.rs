@@ -215,3 +215,36 @@ async fn built_in_pictures() {
     let page = || axum::routing::get(|| async {});
     let _ = axum::Router::<()>::new().route("/{token}/{*rest}", page()).route("/assets/{*path}", page());
 }
+
+#[test]
+fn a_service_tile_has_everything_after_what_is_new() {
+    let settings = shipped("catalogs.json");
+    let catalogs = settings.libraries.iter().flat_map(|l| &l.rows).map(|row| (row.id.clone(), vec![item("tt1", "")])).collect();
+    let snapshot = Snapshot { catalogs, ..Default::default() };
+    let saved = json!({"rows": {"alt-dr-serier": ["series 1"], "alt-dr-film": ["movie 2"], "alt-paramount-film": ["movie 2"]},
+        "titles": {"series 1": {"item": {"id": "tt1"}}, "movie 2": {"item": {"id": "tt2"}}}});
+    let services = Arc::new(Services::new(serde_json::from_value(saved).unwrap()));
+    let (_dir, app) = app_with(&[]);
+    let got = build(&settings, &snapshot, Profile::Main, BASE, &Art::read(&app, Profile::Main), &Live { services, ..Default::default() });
+    let rows = |tile: &str| -> Vec<String> {
+        let tiles = got.as_array().unwrap().iter().flat_map(|group| group["folders"].as_array().unwrap());
+        let tile = tiles.clone().find(|t| t["id"] == tile).unwrap();
+        tile["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| format!("{}/{}", s["type"].as_str().unwrap(), s["catalogId"].as_str().unwrap()))
+            .collect()
+    };
+    let library = "Streaming og kanaler";
+    assert_eq!(
+        rows("mm-hub-dr"),
+        [
+            format!("{library}/streaming-nyt-pa-drtv"),
+            "Alt på streaming/alt-dr-serier".into(),
+            "Alt på streaming/alt-dr-film".into(),
+            format!("{library}/streaming-dr")
+        ]
+    );
+    assert_eq!(rows("mm-hub-paramount"), ["Alt på streaming/alt-paramount-film".to_string(), format!("{library}/streaming-paramount")]);
+}

@@ -128,7 +128,16 @@ impl Tmdb {
 
     /// Adds to `ids` page by page, so what came before an error is kept.
     pub async fn discover(&self, kind: Kind, query: &Query, wanted: usize, ids: &mut Vec<u32>) -> Result<()> {
-        for page in 1..=wanted.div_ceil(20).min(MAX_PAGES) {
+        self.pages(kind, query, wanted.min(MAX_PAGES * 20), ids).await
+    }
+
+    /// Everything TMDB gives: it stops at page 500.
+    pub async fn discover_all(&self, kind: Kind, query: &Query, ids: &mut Vec<u32>) -> Result<()> {
+        self.pages(kind, query, 500 * 20, ids).await
+    }
+
+    async fn pages(&self, kind: Kind, query: &Query, wanted: usize, ids: &mut Vec<u32>) -> Result<()> {
+        for page in 1..=wanted.div_ceil(20) {
             let mut query = query.clone();
             query.insert("page".into(), page.to_string());
             let answer = self.get(&format!("/discover/{}", path(kind)), &query).await?.context("no such page")?;
@@ -163,6 +172,11 @@ impl Tmdb {
 
     /// None: not at TMDB, or nothing that can be played.
     pub async fn title(&self, kind: Kind, id: u32) -> Result<Option<Title>> {
+        Ok(self.any_title(kind, id).await?.filter(|title| title.imdb.starts_with("tt")))
+    }
+
+    /// Also one that IMDb does not have; its `imdb` is then `tmdb:<number>`.
+    pub async fn any_title(&self, kind: Kind, id: u32) -> Result<Option<Title>> {
         let more = if kind == Kind::Movie { "release_dates,translations,watch/providers" } else { "content_ratings,translations" };
         let query =
             [("append_to_response", format!("external_ids,keywords,images,{more}")), ("include_image_language", "da,en,null".to_string())];

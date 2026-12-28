@@ -9,6 +9,7 @@ pub mod uploads;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
@@ -24,6 +25,7 @@ use crate::{
     catalog::{
         data::{self, Snapshot},
         personal,
+        services::{self, Services},
         settings::{self, Library, Row, Settings},
     },
     model::{Profile, Viewer},
@@ -89,6 +91,8 @@ struct Live {
     popular: HashSet<String>,
     /// Newest event's backdrop by sports tile.
     sports: HashMap<&'static str, String>,
+    /// Everything on each streaming service.
+    services: Arc<Services>,
 }
 
 pub async fn collections(app: &App, viewer: &Viewer) -> Option<Value> {
@@ -111,6 +115,7 @@ pub async fn collections(app: &App, viewer: &Viewer) -> Option<Value> {
         }
     }
     if profile == Profile::Main {
+        live.services = services::current(app);
         let art = &art;
         let lookups =
             SPORTS.iter().filter(|(tile, ..)| live.sports_tile(tile) && !art.complete(tile)).map(|(tile, _, _, rows)| async move {
@@ -188,12 +193,16 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
             .map(|(id, title, rows)| {
                 // Two tabs with the same name cannot be told apart on the TV.
                 let mut tabs = HashSet::new();
-                let sources = rows
+                let mut sources: Vec<Source> = rows
                     .iter()
                     .filter_map(|id| shelves.iter().find_map(|(library, rows)| Some((*library, *rows.iter().find(|r| r.id == *id)?))))
                     .filter(|(library, row)| shown(row) && tabs.insert(tab(library, row)))
                     .map(|(library, row)| source(library, row))
                     .collect();
+                // After what is new there, before the channel's own.
+                let place = usize::from(rows[0].starts_with("streaming-nyt-") && sources.first().is_some_and(|s| s.row == rows[0]));
+                let whole = live.services.of_tile(id).into_iter();
+                sources.splice(place..place, whole.map(|s| Source { shelf: services::SHELF.into(), row: s.id, teen: false }));
                 Folder { id: id.to_string(), title: title.to_string(), emoji: "📺", sources, ..Default::default() }
             })
             .collect()

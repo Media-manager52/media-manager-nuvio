@@ -22,6 +22,7 @@ mod available;
 mod discover;
 mod filter;
 mod rows;
+mod services;
 mod sources;
 pub mod studio;
 mod title;
@@ -49,13 +50,21 @@ pub struct Report {
 pub async fn run(app: &App) -> Result<Report> {
     let today = Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).date_naive();
     install_settings(app)?;
-    build(app, &Tmdb::live(app), &PROFILES, today).await
+    let tmdb = Tmdb::live(app);
+    let mut report = build(app, &tmdb, &PROFILES, today).await?;
+    // Last: the first time it takes half an hour, and nobody waits for it.
+    match services::run(app, &tmdb, today).await {
+        Ok(problems) => report.problems.extend(problems),
+        Err(error) => report.problems.push(format!("Streamingtjenesternes titler: {error:#}")),
+    }
+    Ok(report)
 }
 
 /// At the start of the program: should the catalogs be built before tonight?
 pub fn wanted(app: &App) -> Result<bool> {
     install_settings(app)?;
-    Ok(missing(app) || PROFILES.iter().any(|profile| settings_changed(app, *profile)))
+    let no_services = !app.config.keys.tmdb.is_empty() && !super::services::path(app).exists();
+    Ok(missing(app) || no_services || PROFILES.iter().any(|profile| settings_changed(app, *profile)))
 }
 
 /// A profile still has no titles at all, and there is a key to get some with.

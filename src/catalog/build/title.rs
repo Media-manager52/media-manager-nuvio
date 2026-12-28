@@ -86,12 +86,13 @@ fn whole(value: &Value) -> u32 {
 }
 
 impl Title {
-    /// None when it has no IMDb id or no name: nothing could be played.
+    /// None when it has no name. Without an IMDb id it goes by TMDB's.
     pub fn read(kind: Kind, tmdb_id: u32, d: &Value) -> Option<Title> {
-        let imdb = [&d["imdb_id"], &d["external_ids"]["imdb_id"]].into_iter().map(text).find(|id| !id.is_empty())?;
-        if !imdb.starts_with("tt") {
-            return None;
-        }
+        let imdb = [&d["imdb_id"], &d["external_ids"]["imdb_id"]]
+            .into_iter()
+            .map(text)
+            .find(|id| id.starts_with("tt"))
+            .unwrap_or_else(|| format!("tmdb:{tmdb_id}"));
         let either = |a: &str, b: &str| Some(text(&d[a])).filter(|v| !v.is_empty()).unwrap_or_else(|| text(&d[b]));
         let language = text(&d["original_language"]).to_lowercase();
         let original = either("original_title", "original_name");
@@ -192,7 +193,9 @@ impl Title {
         };
         let danish = !self.danish_poster.is_empty() && (settings.danish_posters == "all" || self.danish);
         let path = if danish { &self.danish_poster } else { &self.any_poster };
-        self.poster = if path.is_empty() {
+        self.poster = if path.is_empty() && self.imdb.starts_with("tmdb:") {
+            String::new()
+        } else if path.is_empty() {
             format!("https://images.metahub.space/poster/medium/{}/img", self.imdb)
         } else {
             format!("{IMAGE}/w500{path}")

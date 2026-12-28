@@ -49,7 +49,9 @@ pub async fn page(app: &App, viewer: &Viewer, kind: &str, id: &str) -> Result<Op
     if !(is_imdb(id) || tmdb_number(id).is_some()) || !may_open(app, profile, kind, id).await? {
         return Ok(None);
     }
-    let mut page = title_page(app, kind, id, catalog::data::lookup(app, profile, kind, id).as_ref()).await?;
+    let item = catalog::data::lookup(app, profile, kind, id)
+        .or_else(|| catalog::services::current(app).lookup(kind, id).filter(|_| !profile.children()).cloned());
+    let mut page = title_page(app, kind, id, item.as_ref()).await?;
     if let Some(page) = page.as_mut().filter(|_| profile.children()) {
         extras::without_trailers(page);
     }
