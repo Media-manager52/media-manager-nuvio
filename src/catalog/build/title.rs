@@ -44,6 +44,8 @@ pub struct Title {
     pub keywords: Vec<String>,
     pub status: String,
     pub runtime: u32,
+    /// Series only: the usual or latest episode's minutes, for the card.
+    pub episode_runtime: u32,
     pub rating: f64,
     pub votes: u32,
     pub popularity: f64,
@@ -67,7 +69,8 @@ pub struct Title {
 }
 
 pub fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().trim().to_string()
+    // Without the invisible characters a TV may draw as boxes.
+    value.as_str().unwrap_or_default().replace(['\u{200b}', '\u{2060}', '\u{feff}'], "").trim().to_string()
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -125,6 +128,11 @@ impl Title {
             keywords: if keywords.is_empty() { names(&d["keywords"]["results"]) } else { keywords },
             status: text(&d["status"]),
             runtime: whole(&d["runtime"]),
+            episode_runtime: [&d["episode_run_time"][0], &d["last_episode_to_air"]["runtime"]]
+                .into_iter()
+                .map(whole)
+                .find(|m| *m > 0)
+                .unwrap_or(0),
             rating: d["vote_average"].as_f64().unwrap_or(0.0),
             votes: whole(&d["vote_count"]),
             popularity: d["popularity"].as_f64().unwrap_or(0.0),
@@ -209,7 +217,7 @@ impl Title {
             background: if self.background.is_empty() { String::new() } else { format!("{IMAGE}/w1280{}", self.background) },
             logo: self.logo.clone(),
             wide: if self.wide.is_empty() { String::new() } else { format!("{IMAGE}/w780{}", self.wide) },
-            runtime: Some(self.runtime).filter(|minutes| *minutes > 0 && !self.series),
+            runtime: Some(if self.series { self.episode_runtime } else { self.runtime }).filter(|minutes| *minutes > 0),
             cinema: false,
             release_info: self.year.to_string(),
             imdb_rating: Some((self.best_rating() * 10.0).round() / 10.0).filter(|r| *r > 0.0),
@@ -267,6 +275,13 @@ fn ages_by_country(kind: Kind, d: &Value) -> BTreeMap<String, u8> {
         }
     }
     ages
+}
+
+/// The age to show on a title's page: the Danish rating, else the one of the
+/// country most like Denmark.
+pub fn age_rating(kind: Kind, d: &Value) -> Option<u8> {
+    let ages = ages_by_country(kind, d);
+    AGE_COUNTRIES.iter().find_map(|country| ages.get(*country).copied())
 }
 
 fn british(value: &str) -> Option<u8> {

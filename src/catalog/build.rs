@@ -30,6 +30,7 @@ use available::Availability;
 use rows::Rows;
 use sources::{MdbList, Tmdb};
 use title::Title;
+pub use title::age_rating;
 
 /// Questions to TMDB at the same time.
 const AT_ONCE: usize = 8;

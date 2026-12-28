@@ -7,7 +7,7 @@ use futures::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 use tokio::time::{Instant, timeout_at};
 
-use super::{HOUR, imdb_of, list, not_found, number, picture, put, section, text, tmdb, word};
+use super::{HOUR, extras, genres, imdb_of, list, not_found, number, picture, put, section, text, tmdb, word};
 use crate::{app::App, model::Kind};
 
 /// A show with more seasons keeps its English episodes: fetching them all
@@ -18,7 +18,12 @@ pub const MOST_SEASONS: usize = 25;
 /// `known` is the catalog's TMDB id, which saves a request when it is right.
 pub async fn detail(app: &App, kind: Kind, imdb: &str, known: Option<u32>) -> Result<Option<Value>> {
     let ask = async |id: u64| {
-        let query = [("language", "da-DK"), ("append_to_response", "images,external_ids"), ("include_image_language", "da,en,null")];
+        let query = [
+            ("language", "da-DK"),
+            ("append_to_response", extras::parts(kind)),
+            ("include_image_language", "da,en,null"),
+            ("include_video_language", extras::TRAILER_LANGUAGES),
+        ];
         tmdb::get(app, &format!("/{}/{id}", section(kind)), &query, 24 * HOUR).await
     };
     if let Some(id) = known {
@@ -53,9 +58,9 @@ pub fn apply(meta: &mut Map<String, Value>, kind: Kind, detail: &Value) {
     put(meta, "description", word(&detail["overview"]));
     let mut genres: Vec<String> = list(&detail["genres"]).iter().map(|g| word(&g["name"]).to_string()).collect();
     if genres.is_empty() {
-        genres = list(meta.get("genres").unwrap_or(&Value::Null)).iter().map(|g| genre(word(g))).collect();
+        genres = list(meta.get("genres").unwrap_or(&Value::Null)).iter().map(|g| word(g).to_string()).collect();
     }
-    genres.retain(|g| !g.is_empty());
+    let genres = genres::danish(&genres);
     if !genres.is_empty() {
         meta.insert("genres".into(), json!(genres));
     }
@@ -126,13 +131,12 @@ pub fn apply_episodes(meta: &mut Map<String, Value>, danish: &HashMap<(i64, i64)
         let (Some(season), Some(episode)) = (at("season"), at("episode")) else { continue };
         let Some(ours) = danish.get(&(season, episode)) else { continue };
         let name = word(&ours["name"]);
-        if !only_a_number(name) {
+        let own = [text(video, "name"), text(video, "title")].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
+        if !only_a_number(name) || own.is_empty() || only_a_number(own) {
             put(video, "name", name);
             if video.contains_key("title") {
                 put(video, "title", name);
             }
-        } else if text(video, "name").is_empty() {
-            put(video, "name", name);
         }
         let overview = word(&ours["overview"]);
         put(video, "overview", overview);
@@ -142,46 +146,32 @@ pub fn apply_episodes(meta: &mut Map<String, Value>, danish: &HashMap<(i64, i64)
         if poor_picture(text(video, "thumbnail")) {
             put(video, "thumbnail", &picture("w780", &ours["still_path"]));
         }
+        numbers(video, ours);
+    }
+}
+
+/// The running time and the viewers' rating of an episode. Cinemeta writes
+/// "0" for a rating it does not have, which looks like a verdict.
+pub fn numbers(video: &mut Map<String, Value>, ours: &Value) {
+    if text(video, "runtime").is_empty()
+        && let Some(minutes) = number(&ours["runtime"]).filter(|m| *m > 0)
+    {
+        put(video, "runtime", &format!("{minutes} min"));
+    }
+    let given = |v: &Value| v.as_f64().or_else(|| word(v).parse().ok()).is_some_and(|r| r > 0.0);
+    if !video.get("rating").is_some_and(given) {
+        video.remove("rating");
+        // One or two votes say nothing.
+        if let Some(rating) = ours["vote_average"].as_f64().filter(|r| *r > 0.0 && ours["vote_count"].as_u64().unwrap_or(0) >= 5) {
+            put(video, "rating", &format!("{rating:.1}"));
+        }
     }
 }
 
 /// `Afsnit 2` is TMDB's stand-in for a name nobody has written.
-fn only_a_number(name: &str) -> bool {
+pub fn only_a_number(name: &str) -> bool {
     let name = name.to_lowercase();
     ["episode", "afsnit", "ep.", "ep"]
         .iter()
         .any(|word| name.strip_prefix(word).is_some_and(|rest| !rest.trim().is_empty() && rest.trim().bytes().all(|b| b.is_ascii_digit())))
-}
-
-/// Cinemeta's English genre in Danish; an unknown one stays as it is.
-pub fn genre(english: &str) -> String {
-    let danish = match english.trim().to_lowercase().as_str() {
-        "action & adventure" => "Action og eventyr",
-        "adventure" => "Eventyr",
-        "biography" => "Biografi",
-        "comedy" => "Komedie",
-        "crime" => "Krimi",
-        "documentary" => "Dokumentar",
-        "family" => "Familie",
-        "film-noir" => "Film noir",
-        "game-show" => "Quizshow",
-        "history" => "Historie",
-        "horror" => "Gyser",
-        "kids" => "Børn",
-        "music" => "Musik",
-        "mystery" => "Mysterium",
-        "news" => "Nyheder",
-        "reality-tv" => "Reality",
-        "romance" => "Romantik",
-        "sci-fi" | "science fiction" => "Science Fiction",
-        "sci-fi & fantasy" => "Sci-Fi og fantasy",
-        "short" => "Kortfilm",
-        "soap" => "Sæbeopera",
-        "talk" | "talk-show" => "Talkshow",
-        "tv movie" => "TV-Film",
-        "war" => "Krig",
-        "war & politics" => "Krig og politik",
-        _ => english.trim(),
-    };
-    danish.to_string()
 }

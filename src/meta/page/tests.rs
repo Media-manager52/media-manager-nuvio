@@ -43,6 +43,7 @@ fn tvdb_list() -> Vec<Episode> {
         overview: text(&e["overview"]),
         image: text(&e["image"]),
         runtime: small(&e["runtime"]).into(),
+        ..Default::default()
     };
     list(&hindsgavl_tvdb()).iter().map(read).collect()
 }
@@ -204,6 +205,91 @@ fn danish_episodes_keep_real_names_and_own_pictures() {
             {"id": "c", "season": 1, "episode": 3, "name": "Afsnit 3", "released": "2014-01-13T00:00:00.000Z"},
             {"id": "d", "season": 2, "episode": 1, "name": "Later"}])
     );
+}
+
+#[test]
+fn tvdb_fills_what_imdb_lacks() {
+    let mut meta = object(json!({"videos": [
+        {"id": "a", "season": 1, "episode": 1, "name": "Episode 1", "released": "2026-01-01T00:00:00.000Z"},
+        {"id": "b", "season": 1, "episode": 2, "name": "The Guests", "overview": "English.", "released": "2026-01-08T00:00:00.000Z", "runtime": "50 min"},
+        {"id": "c", "season": 1, "episode": 3, "name": "Own", "released": "2026-01-15T00:00:00.000Z"}]}));
+    let episode = |number, aired: &str, name: &str| Episode {
+        season: 1,
+        number,
+        aired: aired.into(),
+        name: name.into(),
+        overview: "TVDB.".into(),
+        image: "https://tvdb.test/1.jpg".into(),
+        runtime: 40,
+        ..Default::default()
+    };
+    let mut list = [episode(1, "2026-01-01", "Arrival"), episode(2, "2026-01-08", "Guests"), episode(3, "2026-01-15", "TBA")];
+    (list[1].danish_name, list[1].danish_overview) = ("Gæsterne".into(), "Dansk.".into());
+    list[2].overview = "TBA".into();
+    assert_eq!(episodes::add_missing(&mut meta, "tt1", &list, today()), 0);
+    assert_eq!(
+        meta["videos"],
+        json!([
+            {"id": "a", "season": 1, "episode": 1, "name": "Arrival", "overview": "TVDB.", "released": "2026-01-01T00:00:00.000Z", "thumbnail": "https://tvdb.test/1.jpg", "runtime": "40 min"},
+            {"id": "b", "season": 1, "episode": 2, "name": "Gæsterne", "overview": "Dansk.", "released": "2026-01-08T00:00:00.000Z", "thumbnail": "https://tvdb.test/1.jpg", "runtime": "50 min"},
+            {"id": "c", "season": 1, "episode": 3, "name": "Own", "released": "2026-01-15T00:00:00.000Z", "thumbnail": "https://tvdb.test/1.jpg", "runtime": "40 min"}])
+    );
+}
+
+#[test]
+fn a_danish_name_beats_an_english_one() {
+    let danish = Episode { season: 1, number: 1, danish_name: "Gæsterne".into(), ..Default::default() };
+    let mut tmdb = [((1, 1), json!({"name": "The Guests", "overview": ""})), ((1, 2), json!({"name": "Later", "overview": ""}))].into();
+    episodes::prefer_danish_names(&mut tmdb, std::slice::from_ref(&danish));
+    assert_eq!((&tmdb[&(1, 1)]["name"], &tmdb[&(1, 2)]["name"]), (&Value::Null, &json!("Later")));
+    let mut both = [((1, 1), json!({"name": "Gæster", "overview": "Dansk."}))].into();
+    episodes::prefer_danish_names(&mut both, &[danish]);
+    assert_eq!(both[&(1, 1)]["name"], "Gæster");
+}
+
+#[test]
+fn an_episode_without_votes_has_no_rating() {
+    for (own, average, votes, want) in [("0", 8.24, 9, Some("8.2")), ("0", 8.0, 1, None), ("7.5", 8.0, 9, Some("7.5"))] {
+        let mut video = object(json!({"rating": own}));
+        danish::numbers(&mut video, &json!({"vote_average": average, "vote_count": votes, "runtime": 45}));
+        assert_eq!((video.get("rating").and_then(Value::as_str), &video["runtime"]), (want, &json!("45 min")));
+    }
+}
+
+#[test]
+fn faces_age_and_trailers() {
+    let mut meta = object(json!({"country": "United States", "status": "Ended", "trailers": [{"source": "old"}]}));
+    let video = |key: &str, kind: &str, language: &str| json!({"site": "YouTube", "type": kind, "key": key, "name": key, "iso_639_1": language, "official": true});
+    let detail = json!({
+        "origin_country": ["DK"], "original_language": "da", "status": "Returning Series", "episode_run_time": [],
+        "last_episode_to_air": {"runtime": 44}, "created_by": [{"id": 3, "name": "Skaber"}],
+        "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "TV-MA"}, {"iso_3166_1": "SE", "rating": "Från 15 år"}]},
+        "seasons": [{"season_number": 1, "poster_path": "/s1.jpg"}, {"season_number": 2, "poster_path": null}],
+        "aggregate_credits": {"cast": [
+            {"id": 1, "name": "Ida", "profile_path": "/i.jpg", "roles": [{"character": "Amanda (voice)"}]}, {"id": 2, "name": "Bo", "roles": []}, {"name": " "}]},
+        "videos": {"results": [video("teaser", "Teaser", "da"), video("en", "Trailer", "en"), video("da", "Trailer", "da")]}});
+    extras::add(&mut meta, Kind::Series, &detail);
+    assert_eq!(
+        meta["app_extras"],
+        json!({"cast": [{"name": "Ida", "character": "Amanda (stemme)", "photo": "https://image.tmdb.org/t/p/w500/i.jpg", "tmdbId": 1}, {"name": "Bo", "tmdbId": 2}],
+            "writers": [{"name": "Skaber", "tmdbId": 3}], "certificationLocal": "15+",
+            "seasonPosterByNumber": {"1": "https://image.tmdb.org/t/p/w500/s1.jpg"}})
+    );
+    assert_eq!(
+        (&meta["country"], &meta["language"], &meta["status"], &meta["runtime"]),
+        (&json!("DK"), &json!("da"), &json!("Ended"), &json!("44 min"))
+    );
+    let trailers: Vec<&str> = list(&meta["trailers"]).iter().map(|t| word(&t["source"])).collect();
+    assert_eq!(trailers, ["da", "en"]);
+
+    // An empty answer leaves the page as it was; the card's words win.
+    let mut plain = object(json!({"name": "Stolthed og fordom", "trailers": [{"source": "old"}]}));
+    extras::add(&mut plain, Kind::Movie, &json!({}));
+    extras::like_the_card(&mut plain, &Item { name: "Pride and Prejudice".into(), imdb_rating: Some(7.0), ..Default::default() });
+    assert_eq!(plain, object(json!({"name": "Pride and Prejudice", "imdbRating": "7.0", "trailers": [{"source": "old"}]})));
+    let mut page = json!({ "meta": plain });
+    extras::without_trailers(&mut page);
+    assert!(page["meta"].get("trailers").is_none());
 }
 
 #[test]
