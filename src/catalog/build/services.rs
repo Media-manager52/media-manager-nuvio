@@ -2,12 +2,12 @@
 //! what each title looks like. A title is looked up again once a month.
 use std::collections::{HashMap, HashSet};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::{Datelike, NaiveDate};
 use futures::StreamExt;
 
 use super::{
-    AT_ONCE,
+    AT_ONCE, Busy,
     discover::Query,
     settings,
     sources::{MdbList, Tmdb},
@@ -44,6 +44,10 @@ fn query(provider: u32, kind: Kind, today: NaiveDate) -> Query {
 
 /// What went wrong. A service that does not answer keeps yesterday's titles.
 pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>> {
+    if app.config.keys.tmdb.is_empty() {
+        bail!("Der mangler en TMDB-nøgle i indstillingerne");
+    }
+    let _busy = Busy::new(app)?;
     let mut problems = Vec::new();
     let mut saved = services::read(app).unwrap_or_else(|error| {
         tracing::warn!("streaming services: starting again: {error:#}");
@@ -53,6 +57,10 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
     for shelf in services::lists() {
         let mut ids = Vec::new();
         match tmdb.discover_all(shelf.kind, &query(shelf.provider, shelf.kind, today), &mut ids).await {
+            // Nothing at all is a mistake at TMDB, not a service without titles.
+            Ok(()) if ids.is_empty() && saved.rows.get(&shelf.id).is_some_and(|old| !old.is_empty()) => {
+                problems.push(format!("{} beholder gårsdagens titler: TMDB gav en tom liste", shelf.name));
+            }
             Ok(()) => {
                 let mut seen = HashSet::new();
                 let keys = ids.into_iter().filter(|id| seen.insert(*id)).map(|id| key(shelf.kind, id)).collect();
@@ -88,6 +96,7 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
             wanted.push(name);
         }
     }
+    saved.unfinished = saved.unfinished || wanted.iter().any(|name| !saved.titles.contains_key(*name));
     save(app, &saved)?;
 
     let settings = settings::load(&settings::path(app, Profile::Main))?;
@@ -127,6 +136,9 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
             break;
         }
     }
+    // A few titles without an answer wait for the next night.
+    saved.unfinished = tmdb.down() || services::lists().any(|list| !saved.rows.contains_key(&list.id));
+    save(app, &saved)?;
     if unanswered > 0 {
         problems.push(format!("{unanswered} titler på streamingtjenesterne kunne ikke slås op"));
     }

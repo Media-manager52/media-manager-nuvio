@@ -371,3 +371,72 @@ async fn whole_streaming_services() {
     assert!(problems[0].starts_with("Alle film på DRTV beholder"), "{problems:?}");
     assert_eq!(row("alt-dr-film").len(), 3);
 }
+
+/// An app with both catalogs built, so only the streaming services are left.
+async fn with_catalogs(folder: &tempfile::TempDir, world: &Shared) -> App {
+    let app = app(folder, None, "", one_row());
+    build(&app, &tmdb(world), &PROFILES, today()).await.unwrap();
+    app
+}
+
+#[tokio::test]
+async fn a_restart_during_the_first_fill_goes_on_afterwards() {
+    let folder = tempfile::tempdir().unwrap();
+    let world = world(&[1, 2]);
+    let app = with_catalogs(&folder, &world).await;
+    world.lock().unwrap().found.push(3);
+    let hangs = move |path: String, _query: discover::Query| {
+        let list = path.starts_with("/discover/");
+        Box::pin(async move {
+            if !list {
+                std::future::pending::<()>().await;
+            }
+            Ok(json!({"results": [{"id": 1}, {"id": 3}], "total_pages": 1}))
+        }) as futures::future::BoxFuture<'static, Result<Value>>
+    };
+    let hangs = Tmdb::new(Box::new(hangs), Duration::ZERO, Duration::ZERO);
+    let stopped = tokio::time::timeout(Duration::from_millis(500), services::run(&app, &hangs, today())).await;
+    assert!(stopped.is_err() && crate::catalog::services::path(&app).exists());
+    assert!(wanted(&app).unwrap(), "most titles are missing");
+
+    // One title without an answer is not worth a new build at every start.
+    services::run(&app, &tmdb(&world), today()).await.unwrap();
+    assert!(!wanted(&app).unwrap());
+
+    // Nothing at all came: the file must not look like a finished one.
+    std::fs::remove_file(crate::catalog::services::path(&app)).unwrap();
+    world.lock().unwrap().broken.insert("/".into());
+    services::run(&app, &tmdb(&world), today()).await.unwrap();
+    assert!(wanted(&app).unwrap());
+}
+
+#[tokio::test]
+async fn an_empty_answer_does_not_empty_a_service() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = app(&folder, None, "", one_row());
+    let world = world(&[1, 2]);
+    services::run(&app, &tmdb(&world), today()).await.unwrap();
+    world.lock().unwrap().found.clear();
+    world.lock().unwrap().asked.clear();
+    let problems = services::run(&app, &tmdb(&world), today()).await.unwrap();
+    assert_eq!(crate::catalog::services::current(&app).row("alt-dr-film").map(|row| row.items.len()), Some(2));
+    assert!(problems.iter().any(|p| p.starts_with("Alle film på DRTV beholder")), "{problems:?}");
+}
+
+#[tokio::test]
+async fn a_broken_childrens_catalog_does_not_stop_the_services() {
+    let server = MockServer::start().await;
+    let list = json!({"results": [{"id": 1}], "total_pages": 1});
+    Mock::given(path("/discover/movie")).respond_with(ResponseTemplate::new(200).set_body_json(&list)).mount(&server).await;
+    Mock::given(path("/discover/tv")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": []}))).mount(&server).await;
+    Mock::given(path("/movie/1")).respond_with(ResponseTemplate::new(200).set_body_json(film("Film 1", 1, "7"))).mount(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |config, hosts| {
+        config.keys.tmdb = "tmdb-key".into();
+        hosts.tmdb = server.uri();
+    });
+    std::fs::write(settings::path(&app, Profile::Main), one_row().to_string()).unwrap();
+    std::fs::write(settings::path(&app, Profile::Kids), "{").unwrap();
+    assert!(run(&app).await.unwrap_err().to_string().contains("Børn"), "the failure is still told");
+    assert_eq!(crate::catalog::services::current(&app).row("alt-dr-film").map(|row| row.items.len()), Some(1));
+}

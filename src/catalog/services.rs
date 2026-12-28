@@ -158,6 +158,8 @@ pub struct Saved {
     /// Row to titles (`movie 603`), most popular first.
     pub rows: HashMap<String, Vec<String>>,
     pub titles: HashMap<String, Known>,
+    /// The first fill was stopped, or TMDB was down: go on at the next start.
+    pub unfinished: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -236,6 +238,16 @@ pub fn read(app: &App) -> Result<Option<Saved>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
     }
+}
+
+/// Are there no titles yet, or only some of them?
+pub fn unfinished(app: &App) -> bool {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Mark {
+        unfinished: bool,
+    }
+    std::fs::read(path(app)).ok().and_then(|raw| serde_json::from_slice::<Mark>(&raw).ok()).is_none_or(|mark| mark.unfinished)
 }
 
 /// The rows as they are now. One that cannot be read changes nothing.

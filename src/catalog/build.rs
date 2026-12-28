@@ -51,19 +51,23 @@ pub async fn run(app: &App) -> Result<Report> {
     let today = Utc::now().with_timezone(&chrono_tz::Europe::Copenhagen).date_naive();
     install_settings(app)?;
     let tmdb = Tmdb::live(app);
-    let mut report = build(app, &tmdb, &PROFILES, today).await?;
+    let built = build(app, &tmdb, &PROFILES, today).await;
     // Last: the first time it takes half an hour, and nobody waits for it.
-    match services::run(app, &tmdb, today).await {
-        Ok(problems) => report.problems.extend(problems),
-        Err(error) => report.problems.push(format!("Streamingtjenesternes titler: {error:#}")),
+    // Also when one catalog failed: these rows do not depend on it.
+    let filled = services::run(app, &tmdb, today).await;
+    let problems = filled.unwrap_or_else(|error| vec![format!("Streamingtjenesternes titler: {error:#}")]);
+    for problem in &problems {
+        tracing::warn!("streaming services: {problem}");
     }
+    let mut report = built?;
+    report.problems.extend(problems);
     Ok(report)
 }
 
 /// At the start of the program: should the catalogs be built before tonight?
 pub fn wanted(app: &App) -> Result<bool> {
     install_settings(app)?;
-    let no_services = !app.config.keys.tmdb.is_empty() && !super::services::path(app).exists();
+    let no_services = !app.config.keys.tmdb.is_empty() && super::services::unfinished(app);
     Ok(missing(app) || no_services || PROFILES.iter().any(|profile| settings_changed(app, *profile)))
 }
 
