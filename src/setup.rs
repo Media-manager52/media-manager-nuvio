@@ -71,7 +71,8 @@ fn first(path: &Path, public_url: String, altmount: String) -> Result<Config> {
         altmount: AltMount { url: altmount, mount: "/mnt/altmount".into(), category: "nuvio".into(), api_key: String::new() },
         backup_time: "03:30".into(),
         catalog_time: "03:45".into(),
-        measure_time: "04:15".into(),
+        // Off: nothing is asked for before somebody opens a title.
+        measure_time: String::new(),
         ..Default::default()
     })
 }

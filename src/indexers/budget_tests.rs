@@ -59,10 +59,9 @@ fn background_leaves_a_reserve_for_people() {
         (Use::Grab, 1, 0, false),
     ] {
         assert_eq!(used_up(use_, limit, used, 0, None, For::Night, 0), want, "{use_:?} {used}/{limit}");
-        assert!(!want || used_up(use_, limit, used, 0, None, For::Ahead, 0));
     }
     // A household needs no more searches because the indexer allows more.
-    for (for_, limit, most) in [(For::Night, 5000, 4000), (For::Ahead, 5000, 3500), (For::Ahead, 100, 40), (For::Ahead, 1, 1)] {
+    for (for_, limit, most) in [(For::Night, 5000, 4000), (For::Night, 100, 60), (For::Night, 1, 1)] {
         let full = |used| used_up(Use::Search, limit, used, 0, None, for_, 0);
         assert!(!full(most - 1) && full(most), "{for_:?} {limit}");
     }

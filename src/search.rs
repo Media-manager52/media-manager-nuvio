@@ -22,7 +22,6 @@ use futures::FutureExt;
 use tokio::{sync::watch, time::Instant};
 
 use merge::Upload;
-pub use saved::{count as saved_answers, fresh as fresh_answers};
 
 use crate::{
     app::App,

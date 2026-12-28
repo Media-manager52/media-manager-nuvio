@@ -15,7 +15,7 @@ use crate::{
     app::App,
     catalog, meta,
     model::{Target, Viewer},
-    nightly, people, playback, setup, streams, web,
+    people, playback, setup, streams, web,
 };
 
 /// Where a request really comes from.
@@ -72,9 +72,6 @@ async fn person_page(
     };
     let Some(viewer) = viewer(&app, &token, no_teen, &headers, peer) else { return not_found() };
     let parts: Vec<&str> = rest.split('/').collect();
-    if matches!(parts[0], "manifest.json" | "catalog" | "meta" | "stream") {
-        nightly::somebody_browses(&app);
-    }
     let mut answer = match parts.as_slice() {
         ["manifest.json"] => json_answer(catalog::serve::manifest(&app, &viewer).await, 60),
         ["configure"] => Redirect::temporary(&format!("{}/min-side", viewer.base_url)).into_response(),

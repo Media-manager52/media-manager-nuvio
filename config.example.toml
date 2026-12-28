@@ -13,7 +13,9 @@ admin_password = ""
 # Dansk tid, "TT:MM". Tom = slået fra. / Danish time, "HH:MM". Empty = off.
 backup_time = "03:30"
 catalog_time = "03:45"
-measure_time = "04:15"
+# Gør de øverste titler klar om natten; bruger opslag og hentninger hos dine
+# indexere. / Prepares the first titles at night; uses indexer searches and grabs.
+measure_time = ""
 
 [altmount]
 url = "http://altmount:8080"

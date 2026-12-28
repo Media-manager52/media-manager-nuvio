@@ -23,9 +23,6 @@ const FIRST_SCREEN: usize = 8;
 /// Of each front-page row, the titles made ready to start. In December 2026
 /// half of what people opened was among these, and a fifth on the first screen.
 pub(super) const PREPARED: usize = 20;
-/// Of every row, the titles searched for ahead: three quarters of what people
-/// opened.
-const SEARCHED: usize = 100;
 const NIGHT_ENDS_AT: u32 = 7;
 const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
@@ -70,14 +67,6 @@ pub fn front_page(settings: &Settings, snapshot: &Snapshot, profile: Profile, mo
         }
     }
     jobs
-}
-
-pub const SEARCH_PARTS: usize = 4;
-
-/// Titles to have a fresh search answer for, the likeliest first.
-pub fn to_search(settings: &Settings, snapshot: &Snapshot, month: u32) -> [Vec<Target>; SEARCH_PARTS] {
-    [(true, 0..PREPARED), (false, 0..PREPARED), (true, PREPARED..SEARCHED), (false, PREPARED..SEARCHED)]
-        .map(|(home, part)| rows(settings, home, month).flat_map(|(library, row)| titles(snapshot, library, row, part.clone())).collect())
 }
 
 /// The rows in use this month, on the front page or not.
@@ -136,21 +125,6 @@ pub fn budget_used(indexers: &[Indexer], usage: &[Usage]) -> Option<String> {
     let active = indexers.iter().filter(|i| !i.disabled).count();
     let empty = in_use(indexers, usage).filter(|(_, u)| u.grabs_kept).count();
     (active > 0 && empty == active).then(|| "Resten af dagens hentninger er gemt til seerne".into())
-}
-
-/// Can titles be searched for ahead now? Not while an indexer is only pausing
-/// for a while, because the answers would miss its uploads. One that is away
-/// for longer, or fails again and again, is not waited for.
-pub fn may_search_ahead(indexers: &[Indexer], usage: &[Usage], now: i64) -> bool {
-    let away = |u: &Usage| u.no_searches_until.map_or(0, |until| (until - now).max(0));
-    let mut any = false;
-    for (_, u) in in_use(indexers, usage).filter(|(_, u)| !u.people_only) {
-        if u.searches_ahead_kept || !u.failing && (1..=HOUR).contains(&away(u)) {
-            return false;
-        }
-        any = any || away(u) == 0;
-    }
-    any
 }
 
 /// Indexers nothing may be fetched from right now.
@@ -238,8 +212,6 @@ mod tests {
         );
         let second = front_page(&settings, &snapshot, Profile::Kids, 1, &parts(PREPARED)[1]);
         assert_eq!((second.len(), second[0].key().as_str()), (3 * (PREPARED - FIRST_SCREEN), "da tt108"));
-        let [front, others, front_rest, others_rest] = to_search(&settings, &snapshot, 1).map(|t| t.len());
-        assert_eq!((front, others, front_rest, others_rest), (3 * PREPARED, PREPARED, 0, 0), "the Christmas row is not on the front page");
     }
 
     #[test]
@@ -285,27 +257,6 @@ mod tests {
         assert_eq!(held_back(&indexers, std::slice::from_ref(&pausing), 49).len(), 1);
         assert!(held_back(&indexers, &[pausing], 50).is_empty());
         assert_eq!(budget_used(&[], &[]), None);
-    }
-
-    #[test]
-    fn when_to_search_ahead() {
-        let indexers = ["A", "B"].map(|name| Indexer { name: name.into(), ..Default::default() });
-        let usage = |name: &str, until: Option<i64>| Usage { indexer: name.into(), no_searches_until: until, ..Default::default() };
-        for (a, b, want) in [
-            (None, None, true),
-            (None, Some(50), false),
-            (None, Some(2 * HOUR), true),
-            (Some(2 * HOUR), Some(2 * HOUR), false),
-            (Some(-5), None, true),
-        ] {
-            assert_eq!(may_search_ahead(&indexers, &[usage("A", a), usage("B", b)], 0), want, "{a:?} {b:?}");
-        }
-        assert!(!may_search_ahead(&indexers, &[usage("A", None), Usage { searches_ahead_kept: true, ..usage("B", None) }], 0));
-        assert!(!may_search_ahead(&[], &[], 0));
-        let small = Usage { searches_ahead_kept: true, people_only: true, ..usage("B", Some(50)) };
-        assert!(may_search_ahead(&indexers, &[usage("A", None), small], 0), "a free account does not stop the rest");
-        let failing = Usage { failing: true, ..usage("B", Some(50)) };
-        assert!(may_search_ahead(&indexers, &[usage("A", None), failing], 0), "one broken key does not stop the rest");
     }
 
     #[test]

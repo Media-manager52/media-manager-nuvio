@@ -5,12 +5,10 @@ mod ahead;
 mod choose;
 mod plan;
 pub mod readiness;
-mod renew;
 pub mod scope;
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::atomic::AtomicI64,
     time::Duration,
 };
 
@@ -20,7 +18,6 @@ use chrono_tz::Europe::Copenhagen;
 use tokio::time::{sleep, timeout};
 
 pub use ahead::{list_opened, next_episode, play_pressed, well_into};
-pub use renew::{searches_forever, somebody_browses};
 
 use crate::{
     altmount,
@@ -52,8 +49,6 @@ const QUIET_CHECK: Duration = Duration::from_secs(15);
 pub struct State {
     running: tokio::sync::Mutex<()>,
     ahead: ahead::Ahead,
-    /// When a person last asked for anything, Unix seconds.
-    browsed_at: AtomicI64,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

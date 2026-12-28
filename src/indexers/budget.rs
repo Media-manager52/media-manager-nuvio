@@ -29,8 +29,6 @@ const LONGEST_BACK_OFF: i64 = 1800;
 /// Kept free of a day's searches. A household needs no more than this, however
 /// much the indexer allows.
 const SEARCHES_FOR_PEOPLE: u64 = 1000;
-/// Kept free by searching ahead, on top of that.
-const SEARCHES_FOR_THE_NIGHT: u32 = 500;
 /// An indexer that allows fewer searches a day is asked for people only, when
 /// there are larger ones: else a free account ends the night's work for all.
 const SMALL: u32 = 500;
@@ -72,8 +70,6 @@ impl Use {
 enum For {
     People,
     Night,
-    /// Searching ahead, which leaves something to the night's work.
-    Ahead,
 }
 
 /// The indexer cannot be asked now or does not answer. Nothing is known to be
@@ -238,9 +234,6 @@ fn used_up(use_: Use, own_limit: u32, used: u32, since: u32, stated: Option<Stat
             (Use::Search, n) => n - (u64::from(n) * 2 / 5).min(SEARCHES_FOR_PEOPLE) as u32,
             (Use::Grab, n) => (u64::from(n) * 3 / 4).max(1) as u32,
         };
-        if for_ == For::Ahead {
-            limit = (limit - (limit / 3).min(SEARCHES_FOR_THE_NIGHT)).max(1);
-        }
     }
     limit > 0 && used >= limit
 }
@@ -360,7 +353,6 @@ pub struct Usage {
     pub no_grabs: bool,
     /// What is left today is for people, not for the night's work.
     pub searches_kept: bool,
-    pub searches_ahead_kept: bool,
     /// It has refused or failed several times in a row.
     pub failing: bool,
     pub grabs_kept: bool,
@@ -397,7 +389,6 @@ pub fn usage(app: &App) -> Vec<Usage> {
                 no_grabs: saved.grabs_until > now || saved.until > now + 60 || no_grabs(For::People),
                 searches_kept: saved.searches_until > now || no_searches(For::Night),
                 failing: saved.failures >= 3,
-                searches_ahead_kept: no_searches(For::Ahead),
                 grabs_kept: saved.grabs_until > now || no_grabs(For::Night),
             }
         })

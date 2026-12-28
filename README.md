@@ -17,13 +17,14 @@ Usenet-server, TMDB og indexere, og du kan altid ændre dem der. Hver del bliver
 prøvet, før den gemmes, og virker med det samme uden genstart.
 
 Forsiden har få rækker, og hver har et formål: nye afsnit med dag og nummer på
-billedet og dine egne serier først, forslag ud fra det, hver person har set,
-en top 10, nye film, dansk lige nu og film, der starter med det samme.
+billedet og dine egne serier først, nye film, populære serier, nyt dansk og
+forslag ud fra det, hver person har set. Under hver streamingtjeneste finder du
+alt, hvad den viser i Danmark.
 
-**Lister klar på forhånd** · Programmet slår titlerne i dine rækker op i
-baggrunden, så listerne åbner med det samme. De første dage er det kun nogle af
-dem. Det bruger aldrig hele dagens antal opslag hos en indexer: nogle er altid
-gemt til dem, der ser tv. Skriv din grænse på siden Forbindelser.
+**Ingen opslag uden grund** · At bladre koster ikke noget hos dine indexere;
+billeder og tekst kommer fra TMDB. Der bliver først søgt, når nogen åbner en
+titel, og et svar bliver gemt en tid. Mens nogen ser en serie, bliver næste
+afsnit gjort klar.
 
 [Nuvio i hverdagen](NUVIO.md) viser, hvordan du redigerer forsiden, bruger
 QR-koder, følger starttider, gennemgår biblioteket og besvarer fejlmeldinger. Her finder du også

@@ -2,7 +2,7 @@
 //! night went through, opens at once. The list is then renewed behind the back
 //! of the person. Losing them costs only a slower list.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{Read, Write},
 };
 
@@ -119,19 +119,6 @@ pub fn read(app: &App, target: &Target) -> Option<Answer> {
 /// A partial answer is worth another try after this long.
 const PARTIAL: i64 = 6 * HOUR;
 
-/// The titles (kind and id) not worth asking for again yet: more than half of
-/// the time is left.
-pub fn fresh(app: &App) -> HashSet<(String, String)> {
-    let sql = "SELECT kind, id FROM searches WHERE until>?1 AND (at+until)/2>?1 AND (whole OR at>?1-?2)";
-    let rows = app.db.with(|c| c.prepare(sql)?.query_map([now(), PARTIAL], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
-    rows.unwrap_or_default()
-}
-
-/// Titles whose list opens at once.
-pub fn count(app: &App) -> u32 {
-    app.db.with(|c| c.query_row("SELECT count(*) FROM searches WHERE until>?1", [now()], |r| r.get(0))).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,8 +162,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let app = App::test(folder.path(), |_, _| {});
         let target = Target::parse("movie", "tt1").unwrap();
-        let is_fresh = || fresh(&app).contains(&("movie".into(), "tt1".into()));
-        assert!(read(&app, &target).is_none() && !is_fresh());
+        assert!(read(&app, &target).is_none());
         write(&app, &target, &film(1999), &[], true).unwrap();
         assert!(read(&app, &target).is_none(), "nothing found is not kept");
         let mut uploads: Vec<Upload> = ["A", "B", "C", "D"].iter().map(|i| upload(i, "Film.1999.NORDiC.ENG.1080p-X")).collect();
@@ -195,14 +181,14 @@ mod tests {
         write(&app, &other, &film(1999), &many, false).unwrap();
         let best = read(&app, &other).unwrap().uploads;
         assert!(best.len() == MOST + 1 && best[0].danish() && best[MOST].facts.resolution == Resolution::P720);
-        assert!(back[0].danish() && is_fresh());
+        assert!(back[0].danish());
         write(&app, &target, &film(1999), &many, false).unwrap();
         assert_eq!(read(&app, &target).unwrap().uploads.len(), 4, "half an answer does not replace a whole one");
         write(&app, &other, &film(1999), &uploads, false).unwrap();
         assert_eq!(read(&app, &other).unwrap().uploads.len(), 4, "but it replaces another half");
         let later = |by: i64| app.db.with(|c| c.execute("UPDATE searches SET at=at-?1, until=until-?1", [by])).unwrap();
         later(11 * DAY);
-        assert!(read(&app, &target).is_some() && !is_fresh());
+        assert!(read(&app, &target).is_some());
         later(11 * DAY);
         assert!(read(&app, &target).is_none());
     }
