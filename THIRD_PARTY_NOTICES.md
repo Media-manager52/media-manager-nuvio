@@ -6,6 +6,7 @@ components below keep their own licenses.
 - **Rust libraries** in the program: names, licenses and license texts are in
   `third_party/rust-crates.txt`.
 - **Fredoka** font: SIL Open Font License 1.1, `assets/Fredoka-OFL.txt`.
+- **Inter** font: SIL Open Font License 1.1, `assets/Inter-OFL.txt`.
 - **Alpine packages** in the image, among them `ffmpeg`
   (`GPL-2.0-or-later AND LGPL-2.1-or-later`; texts in `third_party/`). They are
   separate programs. Sources: <https://ffmpeg.org/releases/> and

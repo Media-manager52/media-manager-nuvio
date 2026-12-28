@@ -158,7 +158,7 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
         out.push(entry("series", COMING_EPISODES, "Kommende afsnit", on_front(COMING_EPISODES), &[&skip]));
     }
     let personal = [
-        ("movie", FOR_YOU, "Til dig"),
+        ("movie", FOR_YOU, "Anbefalet til dig"),
         ("movie", READY_FILMS, "Klar med det samme · Film"),
         ("series", READY_SERIES, "Klar med det samme · Serier"),
     ];
@@ -167,7 +167,7 @@ fn listed(view: &View, profile: Profile, tmdb: bool, month: u32, filled: &HashMa
             out.push(entry(kind, id, name, on_front(id), &[&skip, &genre]));
         }
     }
-    for (kind, id, name) in [("movie", TOP, "Top 10 lige nu"), (DANISH_SHELF, DANISH, "Dansk lige nu")] {
+    for (kind, id, name) in [("movie", TOP, "Top 10 lige nu"), (DANISH_SHELF, DANISH, "Nye danske film og serier")] {
         if front.iter().any(|front| front == id) && !titles(id).is_empty() {
             out.push(entry(kind, id, name, true, &[&skip]));
         }
