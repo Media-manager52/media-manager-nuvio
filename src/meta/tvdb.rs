@@ -65,26 +65,68 @@ pub struct Episode {
     pub overview: String,
     pub image: String,
     pub runtime: u32,
+    /// Empty when TVDB has no Danish text.
+    pub danish_name: String,
+    pub danish_overview: String,
+}
+
+const KEEP: i64 = 6 * 3600;
+
+/// The series entry behind an IMDb id: its number and the languages it has.
+async fn series(app: &App, imdb: &str) -> Result<Option<Value>> {
+    let found = match get(app, &format!("/search/remoteid/{imdb}"), KEEP).await {
+        Ok(found) => found,
+        Err(error) if super::not_found(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let hits = found["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(hits.iter().map(|hit| &hit["series"]).find(|s| s["id"].as_u64().is_some_and(|id| id > 0)).cloned())
+}
+
+fn in_danish(series: &Value, what: &str) -> bool {
+    series[what].as_array().is_some_and(|languages| languages.iter().any(|l| l == "dan"))
+}
+
+/// Empty when TVDB has none.
+pub async fn danish_overview(app: &App, imdb: &str) -> Result<String> {
+    let Some(series) = series(app, imdb).await?.filter(|s| in_danish(s, "overviewTranslations")) else { return Ok(String::new()) };
+    let answer = get(app, &format!("/series/{}/translations/dan", series["id"]), KEEP).await?;
+    Ok(answer["data"]["overview"].as_str().unwrap_or_default().trim().to_string())
 }
 
 /// All episodes in aired order; season 0 holds the specials. Empty when TVDB
 /// does not know the series.
 pub async fn episodes(app: &App, imdb: &str) -> Result<Vec<Episode>> {
-    const KEEP: i64 = 6 * 3600;
-    let unknown = |error: anyhow::Error| if super::not_found(&error) { Ok(Vec::new()) } else { Err(error) };
-    let found = match get(app, &format!("/search/remoteid/{imdb}"), KEEP).await {
-        Ok(found) => found,
-        Err(error) => return unknown(error),
+    let Some(series) = series(app, imdb).await? else { return Ok(Vec::new()) };
+    let id = &series["id"];
+    let danish = async {
+        if !in_danish(&series, "nameTranslations") && !in_danish(&series, "overviewTranslations") {
+            return Vec::new();
+        }
+        pages(app, &format!("/series/{id}/episodes/official/dan")).await.unwrap_or_else(|error| {
+            tracing::info!("TVDB's Danish episodes for {imdb}: {error:#}");
+            Vec::new()
+        })
     };
-    let hits = found["data"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let Some(series) = hits.iter().find_map(|hit| hit["series"]["id"].as_u64().filter(|id| *id > 0)) else {
-        return Ok(Vec::new());
-    };
+    let path = format!("/series/{id}/episodes/official");
+    let (all, danish) = tokio::join!(pages(app, &path), danish);
+    let mut all = all?;
+    let mut danish: HashMap<_, _> = danish.into_iter().map(|e| ((e.season, e.number), e)).collect();
+    for episode in &mut all {
+        if let Some(ours) = danish.remove(&(episode.season, episode.number)) {
+            (episode.danish_name, episode.danish_overview) = (ours.name, ours.overview);
+        }
+    }
+    Ok(all)
+}
+
+async fn pages(app: &App, path: &str) -> Result<Vec<Episode>> {
     let mut all = Vec::new();
     for page in 0..10 {
-        let answer = match get(app, &format!("/series/{series}/episodes/official?page={page}"), KEEP).await {
+        let answer = match get(app, &format!("{path}?page={page}"), KEEP).await {
             Ok(answer) => answer,
-            Err(error) => return unknown(error),
+            Err(error) if super::not_found(&error) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
         };
         all.extend(answer["data"]["episodes"].as_array().into_iter().flatten().filter_map(episode));
         if answer["links"]["next"].as_str().is_none_or(str::is_empty) {
@@ -105,5 +147,6 @@ fn episode(raw: &Value) -> Option<Episode> {
         overview: text("overview"),
         image: text("image"),
         runtime: number("runtime").unwrap_or(0).into(),
+        ..Default::default()
     })
 }

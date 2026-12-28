@@ -58,12 +58,21 @@ pub fn requests(target: &Target, title: &Title, modes: &Modes) -> Vec<Request> {
 
 /// Only what the indexer takes, or None when that leaves nothing to go by.
 fn supported(params: Vec<(&'static str, Option<String>)>, takes: &[String]) -> Option<Vec<(&'static str, String)>> {
-    let kept: Vec<_> = params
+    let mut kept: Vec<_> = params
         .into_iter()
         .filter(|(name, _)| takes.iter().any(|t| t == name))
         .filter_map(|(name, value)| Some((name, value.filter(|v| !v.is_empty())?)))
         .collect();
-    kept.iter().any(|(name, _)| matches!(*name, "q" | "imdbid" | "tmdbid" | "tvdbid")).then_some(kept)
+    let by_id = kept.iter().any(|(name, _)| matches!(*name, "imdbid" | "tmdbid" | "tvdbid"));
+    if by_id {
+        kept.retain(|(name, value)| *name != "q" || !too_short(value));
+    }
+    (by_id || kept.iter().any(|(name, _)| *name == "q")).then_some(kept)
+}
+
+/// Some indexers refuse a search for fewer than three characters.
+fn too_short(words: &str) -> bool {
+    words.chars().count() < 3
 }
 
 fn general(words: String, category: &str) -> Request {
@@ -84,7 +93,9 @@ fn year(title: &Title) -> Option<String> {
 }
 
 fn movie(target: &Target, title: &Title, words: &str, takes: &[String]) -> Request {
-    let params = vec![("q", Some(words.into())), ("imdbid", imdb(target, title)), ("tmdbid", tmdb(target, title)), ("year", year(title))];
+    // "It" alone is refused by some indexers, "It 2017" is not.
+    let q = if too_short(words) { with_year(words, title.year) } else { words.into() };
+    let params = vec![("q", Some(q)), ("imdbid", imdb(target, title)), ("tmdbid", tmdb(target, title)), ("year", year(title))];
     match supported(params, takes) {
         Some(params) => Request { mode: "movie", params, whole_season: None },
         None => general(with_year(words, title.year), "2000"),

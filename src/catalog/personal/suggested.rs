@@ -1,4 +1,4 @@
-//! "Til dig": films that go with what this person watched.
+//! "Anbefalet til dig": films that go with what this person watched.
 use std::{collections::HashMap, time::Duration};
 
 use crate::{
@@ -51,8 +51,8 @@ pub async fn row(app: &App, person: &Person) -> Vec<Item> {
 }
 
 /// `films`: for each watched film, newest first, what goes with it, best
-/// first. The best three of each film come before the next three, so one
-/// Spider-Man does not fill the screen.
+/// first. The best one of each film comes before the next one, so one Batman
+/// does not fill the screen.
 fn order<'a>(films: &[Vec<Option<&'a Item>>]) -> Vec<&'a Item> {
     struct Tally<'a> {
         item: &'a Item,
@@ -77,7 +77,7 @@ fn order<'a>(films: &[Vec<Option<&'a Item>>]) -> Vec<&'a Item> {
         .map(|tally| {
             let used = used.entry(tally.from).or_default();
             *used += 1;
-            ((*used - 1) / 3, tally.item)
+            (*used, tally.item)
         })
         .collect();
     placed.sort_by_key(|(round, _)| *round);
@@ -103,11 +103,11 @@ mod tests {
     }
 
     #[test]
-    fn three_from_each_film_first() {
+    fn one_from_each_film_first() {
         let films: Vec<Item> = (0..12).map(|n| film(n, if n == 3 { 5.9 } else { 7.0 })).collect();
         let pick = |ids: std::ops::Range<usize>| ids.map(|n| Some(&films[n])).collect::<Vec<_>>();
         let got = |lists: &[Vec<Option<&Item>>]| order(lists).iter().map(|item| item.tmdb_id).collect::<Vec<_>>();
-        assert_eq!(got(&[pick(0..6), pick(6..12)]), [0, 1, 2, 6, 7, 8, 4, 5, 9, 10, 11]);
+        assert_eq!(got(&[pick(0..6), pick(6..12)]), [0, 6, 1, 7, 2, 8, 4, 9, 5, 10, 11]);
         // Two watched films agree on number 11.
         assert_eq!(got(&[pick(0..3), pick(10..12), vec![Some(&films[11])]])[..1], [11]);
         assert_eq!(got(&[vec![Some(&films[0]), None, Some(&films[11])], vec![Some(&films[11])]]), [11, 0]);

@@ -354,7 +354,11 @@ async fn rows_put_together_from_others() {
 
     let home: Vec<String> =
         lines(manifest(&app, &viewer).await["catalogs"].as_array().unwrap()).into_iter().filter(|l| l.ends_with("/home")).collect();
-    assert_eq!(home, ["Danske film/mm-dansk/Dansk lige nu/home", "movie/mm-top-10/Top 10 lige nu/home"], "not the rows they are made of");
+    assert_eq!(
+        home,
+        ["Danske film/mm-dansk/Nye danske film og serier/home", "movie/mm-top-10/Top 10 lige nu/home"],
+        "not the rows they are made of"
+    );
     let metas = async |kind: &str, id: &str, extra: &str| {
         catalog(&app, &viewer, kind, id, extra).await.unwrap().unwrap()["metas"].as_array().unwrap().clone()
     };

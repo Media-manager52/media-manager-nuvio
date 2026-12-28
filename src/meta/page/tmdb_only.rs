@@ -4,7 +4,11 @@ use anyhow::{Context, Result, bail};
 use futures::{StreamExt, TryStreamExt, stream};
 use serde_json::{Map, Value, json};
 
-use super::{HOUR, danish::logo, list, not_found, number, picture, put, released, section, tmdb, tmdb_number, word, year};
+use super::{
+    HOUR,
+    danish::{self, logo},
+    extras, genres, list, not_found, number, picture, put, released, section, tmdb, tmdb_number, word, year,
+};
 use crate::{app::App, model::Kind};
 
 /// None when TMDB answered that it does not know the title.
@@ -28,8 +32,12 @@ async fn load(app: &App, kind: Kind, id: &str) -> Result<Option<Map<String, Valu
         }
     };
     let path = format!("/{}/{show}", section(kind));
-    let more = if kind == Kind::Movie { "images,release_dates" } else { "images" };
-    let query = [("language", "da-DK"), ("append_to_response", more), ("include_image_language", "da,null,en")];
+    let query = [
+        ("language", "da-DK"),
+        ("append_to_response", extras::parts(kind)),
+        ("include_image_language", "da,null,en"),
+        ("include_video_language", extras::TRAILER_LANGUAGES),
+    ];
     let detail = tmdb::get(app, &path, &query, HOUR).await?;
     let mut english = Value::Null;
     if word(&detail["overview"]).is_empty() {
@@ -62,7 +70,9 @@ async fn load(app: &App, kind: Kind, id: &str) -> Result<Option<Map<String, Valu
             .try_collect()
             .await?;
     }
-    build(kind, id, show, &detail, &english, &date, &seasons).context("TMDB has no name for the title").map(Some)
+    let mut meta = build(kind, id, show, &detail, &english, &date, &seasons).context("TMDB has no name for the title")?;
+    extras::add(&mut meta, kind, &detail);
+    Ok(Some(meta))
 }
 
 /// The search list can know a date the title itself lacks.
@@ -135,7 +145,7 @@ pub fn build(
     if let Some(minutes) = number(&detail["runtime"]).filter(|m| *m > 0) {
         put(&mut meta, "runtime", &format!("{minutes} min"));
     }
-    let genres: Vec<&str> = list(&detail["genres"]).iter().map(|g| word(&g["name"])).filter(|g| !g.is_empty()).collect();
+    let genres = genres::danish(&list(&detail["genres"]).iter().map(|g| word(&g["name"]).to_string()).collect::<Vec<_>>());
     if !genres.is_empty() {
         meta.insert("genres".into(), json!(genres));
     }
@@ -164,5 +174,6 @@ fn video(id: &str, season: i64, number: i64, episode: &Value) -> Value {
     put(&mut video, "overview", word(&episode["overview"]));
     put(&mut video, "released", &released(word(&episode["air_date"])));
     put(&mut video, "thumbnail", &picture("w780", &episode["still_path"]));
+    danish::numbers(&mut video, episode);
     Value::Object(video)
 }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Months, NaiveDate};
 use serde_json::{Map, Value, json};
 
-use super::{list, number, put, released, word};
+use super::{danish::only_a_number, list, number, put, released, text, word};
 use crate::meta::tvdb::Episode;
 
 /// The numbered seasons of a page, without specials.
@@ -26,6 +26,65 @@ fn day(text: &str) -> Option<NaiveDate> {
 /// Eight of ten.
 fn most(part: usize, whole: usize) -> bool {
     whole > 0 && part * 10 >= whole * 8
+}
+
+/// "TBA" is TVDB's word for not written yet.
+fn known(text: &str) -> &str {
+    if text.eq_ignore_ascii_case("TBA") { "" } else { text }
+}
+
+/// A name somebody wrote.
+fn real(name: &str) -> bool {
+    !known(name).is_empty() && !only_a_number(name)
+}
+
+/// TMDB gives the English name when it has no Danish one. Without a Danish
+/// text beside it, TVDB's Danish name is the better one.
+pub fn prefer_danish_names(tmdb: &mut HashMap<(i64, i64), Value>, tvdb: &[Episode]) {
+    for theirs in tvdb.iter().filter(|e| real(&e.danish_name)) {
+        if let Some(ours) = tmdb.get_mut(&(theirs.season.into(), theirs.number.into()))
+            && word(&ours["overview"]).is_empty()
+        {
+            ours["name"] = Value::Null;
+        }
+    }
+}
+
+/// Danish text from TVDB, and what Cinemeta lacks, for the seasons both
+/// number alike.
+fn fill(meta: &mut Map<String, Value>, tvdb: &[Episode], seasons: &HashSet<i64>) {
+    let theirs: HashMap<_, _> = tvdb.iter().map(|e| ((i64::from(e.season), i64::from(e.number)), e)).collect();
+    let Some(Value::Array(videos)) = meta.get_mut("videos") else { return };
+    for video in videos.iter_mut().filter_map(Value::as_object_mut) {
+        let at = |key: &str| video.get(key).and_then(number);
+        let (Some(season), Some(episode)) = (at("season"), at("episode")) else { continue };
+        let Some(theirs) = theirs.get(&(season, episode)).filter(|_| seasons.contains(&season)) else { continue };
+        let name = if real(&theirs.danish_name) {
+            &theirs.danish_name
+        } else if real(&theirs.name) && !real(text(video, "name")) && !real(text(video, "title")) {
+            &theirs.name
+        } else {
+            ""
+        };
+        let both = |video: &mut Map<String, Value>, first: &str, second: &str, value: &str| {
+            put(video, first, value);
+            if video.contains_key(second) {
+                put(video, second, value);
+            }
+        };
+        both(video, "name", "title", name);
+        let mut overview = known(&theirs.danish_overview);
+        if overview.is_empty() && text(video, "overview").is_empty() && text(video, "description").is_empty() {
+            overview = known(&theirs.overview);
+        }
+        both(video, "overview", "description", overview);
+        if text(video, "thumbnail").is_empty() {
+            put(video, "thumbnail", &theirs.image);
+        }
+        if theirs.runtime > 0 && text(video, "runtime").is_empty() {
+            put(video, "runtime", &format!("{} min", theirs.runtime));
+        }
+    }
 }
 
 /// Adds the TVDB episodes that come after the end of Cinemeta's list and
@@ -64,6 +123,8 @@ pub fn add_missing(meta: &mut Map<String, Value>, imdb: &str, tvdb: &[Episode], 
         .into_iter()
         .map(|s| (s, (last_episode(s).unwrap_or(0), ours.iter().filter(|(k, _)| k.0 == s).map(|(_, d)| *d).max(), agrees(Some(s)))))
         .collect();
+    let agreeing: HashSet<i64> = ends.iter().filter(|(_, end)| end.2).map(|(season, _)| *season).collect();
+    fill(meta, tvdb, &agreeing);
     let horizon = today + Months::new(12);
     let mut added = Vec::new();
     for episode in tvdb {
@@ -92,10 +153,9 @@ pub fn add_missing(meta: &mut Map<String, Value>, imdb: &str, tvdb: &[Episode], 
 
 fn video(imdb: &str, season: i64, number: i64, aired: NaiveDate, tvdb: &Episode) -> Value {
     let mut video = Map::new();
-    // "TBA" is TVDB's word for not written yet.
-    let known = |text: &str| if text.eq_ignore_ascii_case("TBA") { String::new() } else { text.to_string() };
-    let (name, overview) = (known(&tvdb.name), known(&tvdb.overview));
-    let name = if name.is_empty() { format!("Afsnit {number}") } else { name };
+    let first = |danish: &str, own: &str| known(if known(danish).is_empty() { own } else { danish }).to_string();
+    let name = [&tvdb.danish_name, &tvdb.name].into_iter().find(|n| real(n)).cloned().unwrap_or_else(|| format!("Afsnit {number}"));
+    let overview = first(&tvdb.danish_overview, &tvdb.overview);
     put(&mut video, "id", &format!("{imdb}:{season}:{number}"));
     for (key, value) in [("season", season), ("episode", number), ("number", number)] {
         video.insert(key.into(), json!(value));

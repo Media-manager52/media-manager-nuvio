@@ -21,12 +21,10 @@
   ],
   "front_page": [
     "new-episodes",
-    "mm-til-dig",
-    "mm-top-10",
     "english-movies-nye-engelske-film",
+    "english-series-populre-serier-lige-nu",
     "mm-dansk",
-    "christmas-movies-familiejulefilm",
-    "ready-movies"
+    "mm-til-dig"
   ],
   "libraries": [
     {
@@ -444,7 +442,6 @@
           "name": "Familiejulefilm",
           "prefix": false,
           "enabled": true,
-          "wide": true,
           "match": {
             "genres_any": [
               "Family",
@@ -821,8 +818,7 @@
             "US"
           ],
           "limit": 100,
-          "note": "Kendte film, senest kommet hjem først.",
-          "wide": true
+          "note": "Kendte film, senest kommet hjem først."
         },
         {
           "id": "english-movies-populre-film-lige-nu",
@@ -2449,8 +2445,7 @@
           "sort": "list",
           "limit": 50,
           "note": "Ejerens MDBList-liste populære-serier-lige-nu.",
-          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu",
-          "wide": true
+          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu"
         },
         {
           "id": "english-series-nye-serier-fra-2026",

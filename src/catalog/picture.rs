@@ -17,10 +17,10 @@ use tokio::process::Command;
 
 use crate::{app::App, catalog::data::Item};
 
-static FONT: &[u8] = include_bytes!("../../assets/Fredoka.ttf");
+static FONT: &[u8] = include_bytes!("../../assets/Inter-SemiBold.ttf");
 const TMDB: &str = "https://image.tmdb.org/t/p/";
 /// Part of a kept picture's name: a new look draws them all again.
-const LOOK: &str = "1";
+const LOOK: &str = "3";
 const LONGEST_TEXT: usize = 80;
 const LARGEST: usize = 8 << 20;
 const KEPT_DAYS: u64 = 30;
@@ -178,30 +178,31 @@ async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
             // No answer is not "no title": then nothing is kept, and the next time it is asked for again.
             let has_logo = has_logo?;
             ensure!(picture?, "TMDB no longer has the picture");
-            // Dark at the bottom, so any title can be read.
+            // Dark at the bottom, so any title can be read. The short text is a
+            // quiet line under the title.
+            let under = if badge.is_empty() { 26 } else { 70 };
             let mut graph = String::from(
                 "[0:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1[b];\
-                 [1:v]format=rgba,geq=r=4:g=10:b=7:a='235*pow(max(0,(Y-110)/250),1.3)',scale=640:360[s];[b][s]overlay",
+                 [1:v]format=rgba,geq=r=4:g=10:b=7:a='240*pow(max(0,(Y-120)/240),1.2)',scale=640:360[s];[b][s]overlay",
             );
             let mut inputs = vec!["back", "-f", "lavfi", "-i", "color=c=black:s=2x360"];
             if has_logo {
                 inputs.extend(["-i", "logo"]);
                 let white = if is_dark(work).await.unwrap_or(false) { ",lutrgb=r=255:g=255:b=255" } else { "" };
                 graph.push_str(&format!(
-                    "[c];[2:v]format=rgba{white},scale=310:112:force_original_aspect_ratio=decrease:flags=lanczos[l];[c][l]overlay=28:H-h-28"
+                    "[c];[2:v]format=rgba{white},scale=250:92:force_original_aspect_ratio=decrease:flags=lanczos[l];[c][l]overlay=28:H-h-{under}"
                 ));
             } else {
                 tokio::fs::write(work.join("name.txt"), name).await?;
-                let size = (1050 / name.chars().count().max(1)).clamp(20, 46);
+                let size = (1000 / name.chars().count().max(1)).clamp(20, 38);
                 graph.push_str(&format!(
-                    ",drawtext=fontfile=font.ttf:textfile=name.txt:expansion=none:fontcolor=0xf0f7f3:borderw=1:bordercolor=0xf0f7f3:fontsize={size}:x=28:y=h-text_h-30"
+                    ",drawtext=fontfile=font.ttf:textfile=name.txt:expansion=none:fontcolor=0xf5f8f6:fontsize={size}:x=28:y=h-text_h-{under}"
                 ));
             }
             if !badge.is_empty() {
                 tokio::fs::write(work.join("badge.txt"), badge).await?;
                 graph.push_str(
-                    ",drawtext=fontfile=font.ttf:textfile=badge.txt:expansion=none:fontcolor=0xa5f0c5:borderw=1:bordercolor=0xa5f0c5:fontsize=25:\
-                     box=1:boxcolor=0x04120b@0.86:boxborderw=9|14:x=w-text_w-30:y=25",
+                    ",drawtext=fontfile=font.ttf:textfile=badge.txt:expansion=none:fontcolor=white@0.9:fontsize=30:x=28:y=h-26-ascent",
                 );
             }
             ffmpeg(work, &inputs, &graph).await?;

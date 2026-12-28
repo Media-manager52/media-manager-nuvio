@@ -37,14 +37,14 @@ impl Front {
         for (id, name) in [
             (NEW_EPISODES, "Nye afsnit"),
             (COMING_EPISODES, "Kommende afsnit"),
-            (FOR_YOU, "Til dig"),
+            (FOR_YOU, "Anbefalet til dig"),
             (READY_FILMS, "Klar med det samme · Film"),
             (READY_SERIES, "Klar med det samme · Serier"),
         ] {
             names.insert(id.into(), name.into());
             defaults.push(id.into());
         }
-        for (id, name) in [(TOP, "Top 10 lige nu"), (DANISH, "Dansk lige nu")] {
+        for (id, name) in [(TOP, "Top 10 lige nu"), (DANISH, "Nye danske film og serier")] {
             if plan.front_page.iter().any(|v| v == id) {
                 names.insert(id.into(), name.into());
             }
