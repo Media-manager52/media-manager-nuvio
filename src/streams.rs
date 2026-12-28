@@ -225,10 +225,23 @@ async fn full_list(app: App, viewer: Viewer, target: Target, search: Arc<Search>
     if list.choices.is_empty() && !found.complete {
         return Err(list);
     }
-    if !found.loading {
+    if found.settled {
         nightly::list_opened(&app, &viewer, &list.choices);
+    } else if let Some(best) = list.choices.first() {
+        let best = names::same_upload_key(&best.candidate.release.name);
+        tokio::spawn(prepare_when_whole(app, viewer, target, title, best));
     }
     Ok(list)
+}
+
+/// A slow indexer has answered: prepare from the whole list, but only when the
+/// first card the person saw is still the best one. Another is not on their TV.
+async fn prepare_when_whole(app: App, viewer: Viewer, target: Target, title: Title, best: String) {
+    search::finish(&app, &target, &title).await;
+    let Ok(choices) = ranked(&app, &viewer, &target, true).await else { return };
+    if choices.first().is_some_and(|c| !best.is_empty() && names::same_upload_key(&c.candidate.release.name) == best) {
+        nightly::list_opened(&app, &viewer, &choices);
+    }
 }
 
 /// Ranked choices without cards, for the preparations: `ready` and `measured`
@@ -240,8 +253,9 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
         return Ok(Vec::new());
     }
     // A background search is slow on purpose, so a person must never wait for
-    // it: it uses a shared search but does not start one.
-    let shared = if background { app.streams.searches.open(target) } else { Some(start(app, target)) };
+    // it: it uses a shared search but does not start one. One that ended before
+    // every indexer had answered says less than what is known by now.
+    let shared = if background { app.streams.searches.open(target).filter(|s| !s.cut_short()) } else { Some(start(app, target)) };
     let local = local_files(app, target).await;
     let answer = match &shared {
         Some(search) => match (search.title().await, search.found().await) {
@@ -252,7 +266,7 @@ pub async fn ranked(app: &App, viewer: &Viewer, target: &Target, background: boo
             let (worker, wanted) = (app.clone(), target.clone());
             let saved = tokio::task::spawn_blocking(move || search::saved(&worker, &wanted)).await?;
             if let Some(search::Saved { title, candidates, .. }) = saved.filter(|s| s.whole) {
-                return Ok((title, Arc::new(search::Found { candidates, loading: false, complete: true })));
+                return Ok((title, Arc::new(search::Found { candidates, loading: false, settled: true, complete: true })));
             }
             let title = meta::title(app, target).await?;
             let found = search::find(app, target, &title, true).await?;
@@ -281,7 +295,7 @@ fn start(app: &App, target: &Target) -> Arc<Search> {
     app.streams.searches.start(target, async move { meta::title(&a, &t).await }, move |title| async move {
         let found = search::find(&b, &u, &title, false).await?;
         if found.loading {
-            search::finish_later(&b, &u, &title);
+            tokio::spawn(async move { search::finish(&b, &u, &title).await });
         }
         Ok(found)
     })

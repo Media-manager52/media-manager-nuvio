@@ -149,6 +149,9 @@ pub struct Found {
     pub candidates: Vec<Candidate>,
     /// An indexer is still answering: the next `find` has more.
     pub loading: bool,
+    /// All that is missing is older uploads of an episode, from indexers that
+    /// did answer: good enough to prepare the best one from.
+    pub settled: bool,
     /// Every indexer that can be asked these minutes has answered in full.
     pub complete: bool,
 }
@@ -206,23 +209,26 @@ pub fn saved(app: &App, target: &Target) -> Option<Saved> {
 /// Waits for the indexers that were too slow for a list, so that the whole
 /// answer is saved. As background work: what must be asked for again stands
 /// behind people.
-pub fn finish_later(app: &App, target: &Target, title: &Title) {
-    let (app, target, title) = (app.clone(), target.clone(), title.clone());
-    tokio::spawn(async move {
-        for _ in 0..LATER_LOOKS {
-            if !matches!(find(&app, &target, &title, true).await, Ok(Found { loading: true, .. })) {
-                return;
-            }
-            tokio::time::sleep(LATER).await;
+pub async fn finish(app: &App, target: &Target, title: &Title) {
+    for _ in 0..LATER_LOOKS {
+        if !matches!(look(app, target, title, true, true).await, Ok(Found { loading: true, .. })) {
+            return;
         }
-    });
+        tokio::time::sleep(LATER).await;
+    }
 }
 
 pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -> Result<Found> {
+    look(app, target, title, background, !background).await
+}
+
+/// `everyone`: also the indexers that are too small for background work. What
+/// they told a person must be in the answer that is saved.
+async fn look(app: &App, target: &Target, title: &Title, background: bool, everyone: bool) -> Result<Found> {
     let sport = merge::is_sport(target, title);
     let asked = |i: &&Indexer| !i.disabled && !(sport && (i.no_sport || i.kind == "oldboys"));
     let mut indexers: Vec<Indexer> = app.config.indexers.iter().filter(asked).cloned().collect();
-    if background {
+    if !everyone {
         let small: HashSet<String> = indexers::budget::usage(app).into_iter().filter(|u| u.people_only).map(|u| u.indexer).collect();
         if indexers.iter().any(|i| !small.contains(&i.name)) {
             indexers.retain(|i| !small.contains(&i.name));
@@ -232,20 +238,20 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
         bail!("no indexer is set up for this title");
     }
     let shown = Shown::load(app, target, title)?;
+    let oldboys: Vec<Indexer> = indexers.iter().filter(|i| i.kind == "oldboys").cloned().collect();
     let ask = {
         let (app, target, title) = (app.clone(), target.clone(), title.clone());
         move |indexer: Indexer| {
             let (app, target, title) = (app.clone(), target.clone(), title.clone());
             async move {
-                let releases = indexers::search(&app, &indexer, &target, &title, background).await?;
-                let more = indexer.kind == "oldboys" && indexers::oldboys::unfinished(&app, &indexer, &target, &title);
+                let (releases, more) = indexers::search(&app, &indexer, &target, &title, background).await?;
                 Ok((releases, !more))
             }
         }
     };
     let read = {
         let (target, title) = (target.clone(), title.clone());
-        let oldboys: HashSet<String> = indexers.iter().filter(|i| i.kind == "oldboys").map(|i| i.name.clone()).collect();
+        let oldboys: HashSet<String> = oldboys.iter().map(|i| i.name.clone()).collect();
         move |release: &Release| {
             let facts = names::parse(&release.name);
             let matches = if oldboys.contains(&release.indexer) { matching::matches_oldboys } else { matching::matches };
@@ -276,7 +282,8 @@ pub async fn find(app: &App, target: &Target, title: &Title, background: bool) -
             tracing::warn!("a search answer could not be saved: {error:#}");
         }
     }
-    Ok(Found { candidates: shown.merge(uploads), loading: gaps.loading, complete })
+    let settled = !gaps.running && !oldboys.iter().any(|i| indexers::oldboys::unfinished(app, i, target, title));
+    Ok(Found { candidates: shown.merge(uploads), loading: gaps.loading, settled, complete })
 }
 
 /// What to ask for, how to ask one indexer (its uploads, and whether that is
@@ -294,6 +301,8 @@ struct Search<A, R> {
 struct Gaps {
     /// An indexer is still answering or has more pages coming.
     loading: bool,
+    /// An indexer has not answered at all yet.
+    running: bool,
     /// Indexers that gave no answer.
     failed: Vec<String>,
 }
@@ -348,6 +357,7 @@ where
     }
     let gaps = Gaps {
         loading: statuses.iter().any(|s| matches!(s, Status::Running | Status::Found { whole: false, .. })),
+        running: statuses.iter().any(|s| matches!(s, Status::Running)),
         failed: indexers.iter().zip(&statuses).filter(|(_, s)| matches!(s, Status::Failed)).map(|(i, _)| i.name.clone()).collect(),
     };
     let mut all = Vec::new();

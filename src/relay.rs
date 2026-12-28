@@ -123,7 +123,9 @@ async fn forward(State(relay): State<Relay>, method: Method, uri: Uri, headers: 
     }
     if request.method != Method::HEAD {
         *answer.body_mut() = match span(&upstream) {
-            Some(part) => Body::from_stream(futures::stream::try_unfold(Transfer { request, upstream, part, retries: 0 }, Transfer::next)),
+            Some(part) => {
+                Body::from_stream(futures::stream::try_unfold(Transfer { request, upstream, part, retries: 0, cut_at: 0 }, Transfer::next))
+            }
             None => Body::from_stream(upstream.bytes_stream().map_err(|_| io::Error::from(io::ErrorKind::UnexpectedEof))),
         };
     }
@@ -158,11 +160,16 @@ fn span(response: &reqwest::Response) -> Option<Span> {
     Some(Span { next, end, total, source: h.get("x-mm-source")?.clone(), modified: h.get(LAST_MODIFIED)?.clone() })
 }
 
+/// After this much more of the film, earlier cuts no longer count.
+const RECOVERED: u64 = if cfg!(test) { 4 } else { 16 << 20 };
+
 struct Transfer {
     request: Request,
     upstream: reqwest::Response,
     part: Span,
+    /// Cuts in a row, and where the last one was.
     retries: u8,
+    cut_at: u64,
 }
 
 impl Transfer {
@@ -176,6 +183,10 @@ impl Transfer {
                 self.part.next += chunk.len() as u64;
                 return Ok(Some((chunk, self)));
             }
+            if self.part.next - self.cut_at >= RECOVERED {
+                self.retries = 0;
+            }
+            self.cut_at = self.part.next;
             if self.retries >= 3 {
                 return Err(cut());
             }

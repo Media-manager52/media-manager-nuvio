@@ -47,7 +47,7 @@ impl World {
     }
 
     async fn find(&self, target: &Target, title: &Title, want: &str) -> Result<Vec<String>> {
-        let found = search_until(&self.app, &self.one, target, title, false, |r| r.name == want).await?;
+        let found = search_until(&self.app, &self.one, target, title, false, |r| r.name == want).await?.0;
         Ok(found.into_iter().map(|r| r.name).collect())
     }
 
@@ -107,6 +107,32 @@ async fn the_season_answer_serves_the_next_episodes() {
     let (target, title) = episode(1);
     assert!(w.find(&Target { season: 2, ..target }, &title, "x").await.is_err());
     assert_eq!(w.sent().await.len(), 3);
+}
+
+/// Seven of ten popular seasons have more than the 100 uploads an answer holds.
+#[tokio::test]
+async fn a_cut_season_is_filled_up_behind_the_persons_back() {
+    let w = world().await;
+    let mut newest: Vec<String> = (0..99).map(|n| format!("Show.S01E09-{n}")).collect();
+    newest.push("Show.S01E01-New".into());
+    let newest: Vec<&str> = newest.iter().map(String::as_str).collect();
+    let season = Mock::given(query_param("season", "1")).and(query_param_is_missing("ep"));
+    season.respond_with(xml(items(&newest))).mount(&w.server).await;
+    w.on("ep", "1", xml(items(&["Show.S01E01-New", "Show.S01E01-Old"]))).await;
+    let old_row = |key: &str| w.app.db.cache(key, b"[]", -1).unwrap();
+    old_row("newznab-season:one:tt9:1");
+    old_row("tmdb /tv/9");
+    let (target, title) = episode(1);
+    // background, uploads, is there more, requests so far
+    for (background, uploads, more, requests) in [(false, 100, true, 1), (true, 101, false, 2), (false, 101, false, 2)] {
+        let wanted = |r: &Release| r.name.starts_with("Show.S01E01");
+        let (found, rest) = search_until(&w.app, &w.one, &target, &title, background, wanted).await.unwrap();
+        assert_eq!((found.len(), rest, w.sent().await.len()), (uploads, more, requests), "background {background}");
+    }
+    let left =
+        w.app.db.with(|c| c.prepare("SELECT key FROM cache WHERE expires_at<?1")?.query_map([crate::db::now()], |r| r.get(0))?.collect());
+    let left: Vec<String> = left.unwrap();
+    assert_eq!(left, ["tmdb /tv/9"], "old seasons go, old title pages stay");
 }
 
 #[tokio::test]

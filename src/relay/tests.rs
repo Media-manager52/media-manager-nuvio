@@ -76,3 +76,31 @@ async fn never_proxies_owner_or_normalized_paths() {
         assert_eq!(router(9, Duration::ZERO).unwrap().oneshot(request).await.unwrap().status(), 404);
     }
 }
+
+/// A long film can lose its connection many times; only cuts in a row end it.
+#[tokio::test]
+async fn cuts_far_apart_do_not_add_up() {
+    for (each, whole) in [(5, true), (1, false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = router(listener.local_addr().unwrap().port(), Duration::from_millis(5)).unwrap();
+        let server = tokio::spawn(async move {
+            // Every connection is cut after `each` bytes of a film of 30.
+            for start in (0..30).step_by(each) {
+                let Ok((mut stream, _)) = listener.accept().await else { return };
+                let _ = stream.read(&mut [0; 8192]).await;
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nLast-Modified: Sun, 06 Nov 1994 08:49:37 GMT\r\nx-mm-source: a\r\n\
+                     Content-Range: bytes {start}-29/30\r\nContent-Length: {}\r\n\r\n{}",
+                    30 - start,
+                    "x".repeat(each)
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+            }
+        });
+        let request = axum::http::Request::builder().uri("/person/usenet/file").header("range", "bytes=0-").body(Body::empty()).unwrap();
+        let body = relay.oneshot(request).await.unwrap().into_body();
+        let got = timeout(Duration::from_secs(5), axum::body::to_bytes(body, 64)).await.unwrap();
+        assert_eq!(got.is_ok_and(|bytes| bytes.len() == 30), whole, "{each} bytes each time");
+        server.abort();
+    }
+}

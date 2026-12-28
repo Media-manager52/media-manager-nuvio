@@ -168,11 +168,13 @@ async fn prepare_next(app: &App, viewer: &Viewer, playing: &Choice) {
     let Ok(Some(page)) = meta::page::page(app, viewer, "series", &playing.target.id).await else { return };
     let Some(next) = next_aired(&page, &playing.target, Utc::now()) else { return };
     // Usually the season pack being watched holds it already.
-    if ready(app, &next, false).await != Some(false) {
+    // A child who hears Danish now must not wait because an adult's file is here.
+    let danish = viewer.person.profile.children() && cards::danish_speech(&playing.title, &playing.candidate) == 2;
+    if ready(app, &next, danish).await != Some(false) {
         return;
     }
     let Ok(choices) = streams::ranked(app, viewer, &next, true).await else { return };
-    let order = for_next_episode(&choices, choose::resolution(&playing.candidate));
+    let order = for_next_episode(&choices, choose::resolution(&playing.candidate), danish);
     if order.is_empty() {
         return;
     }
@@ -209,7 +211,10 @@ fn starts_at_once(choices: &[Choice]) -> bool {
 
 /// The player goes on in the same picture quality, so that choice is first; else
 /// a season pack, else the best. Never sharper than what the person chose.
-fn for_next_episode(choices: &[Choice], playing: Resolution) -> Vec<Choice> {
+/// `danish`: only those with Danish speech count, when there are any.
+fn for_next_episode(choices: &[Choice], playing: Resolution, danish: bool) -> Vec<Choice> {
+    let spoken: Vec<Choice> = choices.iter().filter(|c| danish && cards::danish_speech(&c.title, &c.candidate) == 2).cloned().collect();
+    let choices = if spoken.is_empty() { choices } else { &spoken };
     if starts_at_once(choices) {
         return Vec::new();
     }
@@ -299,7 +304,7 @@ mod tests {
             (Resolution::P2160, &[hd, small_pack], &[small_pack, hd]),
             (Resolution::P1080, &["S.S01-S05.1080p-E"], &[]),
         ] {
-            assert_eq!(names(&for_next_episode(&list(choices), playing)), want, "{playing:?} {choices:?}");
+            assert_eq!(names(&for_next_episode(&list(choices), playing, false)), want, "{playing:?} {choices:?}");
         }
     }
 
@@ -331,7 +336,14 @@ mod tests {
         }
         adult.person.dolby_vision = Some(true);
         assert!(covered(&adult, &with(&|c| read(c, "da", Some(5)))));
-        assert!(for_next_episode(&with(&|c| c.library = true), Resolution::P1080).is_empty());
+        assert!(for_next_episode(&with(&|c| c.library = true), Resolution::P1080, false).is_empty());
+        // An English file that is ready does not help a child who hears Danish.
+        let mut english_ready = list(&["S.S01E02.1080p-A", "S.S01E02.DKDUB.1080p-B"]);
+        read(&mut english_ready[0].candidate, "en", None);
+        english_ready[1].candidate.release.audio = vec!["da".into()];
+        assert!(for_next_episode(&english_ready, Resolution::P1080, false).is_empty());
+        assert_eq!(names(&for_next_episode(&english_ready, Resolution::P1080, true)), ["S.S01E02.DKDUB.1080p-B"]);
+        assert!(for_next_episode(&english_ready[..1], Resolution::P1080, true).is_empty(), "nothing Danish: what is ready will do");
     }
 
     #[test]

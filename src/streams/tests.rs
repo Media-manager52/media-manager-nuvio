@@ -211,7 +211,7 @@ async fn everybody_shares_one_search_and_a_failed_one_is_forgotten() {
             answer.context("offline")
         })
     };
-    let found = |complete, count| Found { candidates: vec![upload("A", "Film"); count], complete, loading: false };
+    let found = |complete, count| Found { candidates: vec![upload("A", "Film"); count], complete, ..Default::default() };
     // The one who started it leaves; the others still get the answer.
     assert!(searches.open(&movie()).is_none());
     drop(start(&movie(), Some(found(true, 1))));
@@ -585,4 +585,47 @@ async fn the_last_answer_is_shown_while_the_search_runs() {
     assert_eq!(cards.len(), 2, "{cards:?}");
     let id = cards[0].url.rsplit('/').next().unwrap();
     assert_eq!(choice(&app, id).unwrap().title.name, "Film");
+}
+
+/// An indexer that is too slow for the list: what the person saw first is made
+/// ready when it has answered, and what a small indexer said is not lost.
+#[tokio::test]
+async fn a_slow_indexer_does_not_stop_the_first_card_from_being_prepared() {
+    let feed = |name: &str| {
+        let item = format!(r#"<item><title>{name}</title><guid>{name}</guid><newznab:attr name="size" value="9000000000"/></item>"#);
+        ResponseTemplate::new(200).set_body_string(format!(r#"<rss xmlns:newznab="x"><channel>{item}</channel></rss>"#))
+    };
+    for (late, grabs) in [("The.Matrix.1999.720p.BluRay.x264-L", 1), ("The.Matrix.1999.2160p.BluRay.x265-L", 0)] {
+        let (_unused, _folder, app) = world(&[]).await;
+        let (fast, slow) = (MockServer::start().await, MockServer::start().await);
+        Mock::given(any()).respond_with(feed("The.Matrix.1999.1080p.BluRay.x264-F")).mount(&fast).await;
+        Mock::given(any()).respond_with(feed(late).set_delay(Duration::from_millis(5500))).mount(&slow).await;
+        let mut config = (*app.config).clone();
+        let one = |name: &str, server: &MockServer, searches_per_day| Indexer {
+            name: name.into(),
+            kind: "newznab".into(),
+            url: format!("{}/api", server.uri()),
+            api_key: "key".into(),
+            searches_per_day,
+            ..Default::default()
+        };
+        config.indexers = vec![one("small", &fast, 100), one("slow", &slow, 0)];
+        app.use_config(config);
+        let app = app.current();
+        assert_eq!(list(&app, &Viewer::default(), &movie()).await.len(), 1);
+        let fetched = || async {
+            let sent = fast.received_requests().await.unwrap();
+            sent.iter().filter(|r| r.url.query().is_some_and(|q| q.contains("t=get"))).count()
+        };
+        assert_eq!(fetched().await, 0, "not before every indexer has answered");
+        for _ in 0..60 {
+            if search::saved(&app, &movie()).is_some() && fetched().await == grabs {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(fetched().await, grabs, "{late}");
+        assert_eq!(search::saved(&app, &movie()).unwrap().candidates.len(), 2, "the small indexer's upload is saved too");
+    }
 }

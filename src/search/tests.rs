@@ -169,7 +169,7 @@ async fn pages_that_come_later_are_in_the_next_list() {
 
 #[tokio::test]
 async fn failures() {
-    let b_failed = || Gaps { loading: false, failed: vec!["b".into()] };
+    let b_failed = || Gaps { failed: vec!["b".into()], ..Default::default() };
     static FORGETS: Limits = Limits { keep: Duration::ZERO, keep_failure: Duration::ZERO, ..FAST };
     for (working, limits, asked_twice, want) in [
         // One failed: a shorter list, and the broken indexer gets a pause.

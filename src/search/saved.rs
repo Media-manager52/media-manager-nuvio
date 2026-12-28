@@ -116,9 +116,6 @@ pub fn read(app: &App, target: &Target) -> Option<Answer> {
     Some(Answer { title, uploads: releases.into_iter().map(upload).collect(), whole })
 }
 
-/// A partial answer is worth another try after this long.
-const PARTIAL: i64 = 6 * HOUR;
-
 #[cfg(test)]
 mod tests {
     use super::*;

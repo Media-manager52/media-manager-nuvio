@@ -18,10 +18,14 @@ pub struct State {
 }
 
 /// Raw answers for one title from one indexer. Not matched or ranked.
-/// `background`: must leave room for people who are waiting.
-pub async fn search(app: &App, indexer: &Indexer, target: &Target, title: &Title, background: bool) -> Result<Vec<Release>> {
+/// `background`: must leave room for people who are waiting. The second value
+/// is true when the indexer has more, which the next call may bring.
+pub async fn search(app: &App, indexer: &Indexer, target: &Target, title: &Title, background: bool) -> Result<(Vec<Release>, bool)> {
     match indexer.kind.as_str() {
-        "oldboys" => oldboys::search(app, indexer, target, title, background).await,
+        "oldboys" => {
+            let releases = oldboys::search(app, indexer, target, title, background).await?;
+            Ok((releases, oldboys::unfinished(app, indexer, target, title)))
+        }
         _ => newznab::search(app, indexer, target, title, background).await,
     }
 }

@@ -95,6 +95,11 @@ impl Search {
         self.progress.borrow().end.as_ref().is_some_and(|end| end.found.as_ref().is_some_and(good))
     }
 
+    /// It ended while an indexer was still answering.
+    pub fn cut_short(&self) -> bool {
+        self.progress.borrow().end.as_ref().is_some_and(|end| end.found.as_ref().is_some_and(|found| found.loading))
+    }
+
     pub fn with_ids<T>(&self, viewer: &Viewer, use_ids: impl FnOnce(&mut Ids) -> T) -> T {
         let p = &viewer.person;
         let view = (p.id.clone(), p.profile, p.dolby_vision, p.device.clone(), p.language.clone());
