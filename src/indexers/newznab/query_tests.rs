@@ -98,3 +98,17 @@ fn weekly_wrestling_by_date_the_american_one_first() {
     title.original_name = None;
     assert_eq!(ask(&title), ["tvsearch&q=Raw&season=27", "tvsearch&q=Raw&season=27&ep=48"]);
 }
+
+#[test]
+fn a_very_short_name_is_not_searched_alone() {
+    let it = Title { name: "It".into(), year: 2017, tvdb: Some(5), ..Default::default() };
+    let ask = |kind, title: &Title, movie: &str, series: &str| {
+        let season = u16::from(kind == Kind::Series);
+        text(&requests(&target(kind, "tt1396484", season, season), title, &Modes { movie: takes(movie), series: takes(series) }))
+    };
+    assert_eq!(ask(Kind::Movie, &it, "q imdbid", ""), ["movie&q=It 2017&imdbid=1396484"]);
+    let no_year = Title { year: 0, ..it.clone() };
+    assert_eq!(ask(Kind::Movie, &no_year, "q imdbid", ""), ["movie&imdbid=1396484"]);
+    // Episodes carry no year, so the number of the series has to do.
+    assert_eq!(ask(Kind::Series, &it, "", "q tvdbid season ep"), ["tvsearch&tvdbid=5&season=1", "tvsearch&tvdbid=5&season=1&ep=1"]);
+}
