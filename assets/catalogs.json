@@ -55,14 +55,6 @@
       },
       "rows": [
         {
-          "id": "danish-movies-new",
-          "name": "Nyt og populært",
-          "match": {},
-          "sort": "created_desc",
-          "limit": 100,
-          "enabled": true
-        },
-        {
           "id": "danish-movies-nye-danske-film",
           "name": "Nye danske film",
           "prefix": false,
@@ -74,12 +66,12 @@
           "limit": 100
         },
         {
-          "id": "danish-movies-nyt-pa-streaming",
-          "name": "Nyt på streaming",
-          "enabled": false,
+          "id": "danish-movies-new",
+          "name": "Populært lige nu",
+          "match": {},
           "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+          "limit": 100,
+          "enabled": true
         },
         {
           "id": "danish-movies-bedst-bedmte",
@@ -100,12 +92,28 @@
           "note": "Bodil- og Robert-vindere for bedste danske film, nyeste først (MDBList)."
         },
         {
-          "id": "danish-movies-letterboxd-favoritter",
-          "name": "Letterboxd-favoritter",
-          "enabled": false,
-          "sort": "rating_desc",
-          "limit": 40,
-          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
+          "id": "danish-movies-komedier",
+          "name": "Komedier",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Comedy",
+              "Komedie"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-drama",
+          "name": "Drama",
+          "match": {
+            "genres_any": [
+              "Drama"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
         },
         {
           "id": "danish-movies-krimi-og-mystik",
@@ -123,13 +131,46 @@
           "limit": 100
         },
         {
-          "id": "danish-movies-komedier",
-          "name": "Komedier",
-          "enabled": true,
+          "id": "danish-movies-thriller-og-action",
+          "name": "Thriller og action",
           "match": {
             "genres_any": [
-              "Comedy",
-              "Komedie"
+              "Thriller",
+              "Action"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-romantik",
+          "name": "Romantik",
+          "match": {
+            "genres_any": [
+              "Romance"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-gyser",
+          "name": "Gyser",
+          "match": {
+            "genres_any": [
+              "Horror"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-historie-og-krig",
+          "name": "Historie og krig",
+          "match": {
+            "genres_any": [
+              "History",
+              "War"
             ]
           },
           "sort": "created_desc",
@@ -170,6 +211,37 @@
           "note": "Ejerens MDBList-liste stand-up-dansk."
         },
         {
+          "id": "danish-movies-00-erne",
+          "name": "00'erne",
+          "match": {
+            "year_min": 2000,
+            "year_max": 2009
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-90-erne",
+          "name": "90'erne",
+          "match": {
+            "year_min": 1990,
+            "year_max": 1999
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-movies-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
           "id": "danish-movies-top",
           "name": "Topfilm",
           "match": {
@@ -177,12 +249,28 @@
           },
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true,
+          "enabled": false,
           "tmdb": {
             "sort_by": "vote_count.desc",
             "vote_count.gte": "20"
           },
           "candidates": 400
+        },
+        {
+          "id": "danish-movies-nyt-pa-streaming",
+          "name": "Nyt på streaming",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "danish-movies-letterboxd-favoritter",
+          "name": "Letterboxd-favoritter",
+          "enabled": false,
+          "sort": "rating_desc",
+          "limit": 40,
+          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
         },
         {
           "id": "danish-movies-continue",
@@ -204,17 +292,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "danish-movies-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 1000,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -254,7 +331,7 @@
       "rows": [
         {
           "id": "classic-danish-movies-new",
-          "name": "Nyt og populært",
+          "name": "Populært lige nu",
           "match": {},
           "sort": "created_desc",
           "limit": 100,
@@ -262,21 +339,12 @@
         },
         {
           "id": "classic-danish-movies-hjest-bedmte",
-          "name": "Højest bedømte",
+          "name": "Bedst bedømte",
           "enabled": true,
           "sort": "list",
           "limit": 100,
           "mdblist": "mdblist-j6vvf1/danske-film-klassikere-før-1990",
           "note": "Ejerens MDBList-liste danske-film-klassikere-før-1990."
-        },
-        {
-          "id": "classic-danish-movies-filmserier",
-          "name": "Filmserier",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/danske-filmserier",
-          "sort": "list",
-          "limit": 40,
-          "note": "Olsen-banden, Far til fire, Min søsters børn, Soldaterkammerater i rækkefølge (MDBList)."
         },
         {
           "id": "classic-danish-movies-handplukkede",
@@ -288,8 +356,17 @@
           "note": "Ejerens MDBList-liste danske-film-handplukkede-klassikere."
         },
         {
+          "id": "classic-danish-movies-filmserier",
+          "name": "Filmserier",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/danske-filmserier",
+          "sort": "list",
+          "limit": 40,
+          "note": "Olsen-banden, Far til fire, Min søsters børn, Soldaterkammerater i rækkefølge (MDBList)."
+        },
+        {
           "id": "classic-danish-movies-komedieklassikere",
-          "name": "Komedieklassikere",
+          "name": "Komedier",
           "enabled": true,
           "match": {
             "genres_any": [
@@ -301,44 +378,36 @@
           "limit": 100
         },
         {
-          "id": "classic-danish-movies-film-fr-1950",
-          "name": "Film før 1950",
-          "enabled": true,
+          "id": "classic-danish-movies-krimi",
+          "name": "Krimi og spænding",
           "match": {
-            "year_max": 1949
+            "genres_any": [
+              "Crime",
+              "Thriller",
+              "Mystery"
+            ]
           },
           "sort": "created_desc",
           "limit": 100
         },
         {
-          "id": "classic-danish-movies-1950-erne",
-          "name": "1950'erne",
-          "enabled": true,
+          "id": "classic-danish-movies-drama",
+          "name": "Drama",
           "match": {
-            "year_min": 1950,
-            "year_max": 1959
+            "genres_any": [
+              "Drama"
+            ]
           },
           "sort": "created_desc",
           "limit": 100
         },
         {
-          "id": "classic-danish-movies-1960-erne",
-          "name": "1960'erne",
-          "enabled": true,
+          "id": "classic-danish-movies-familie",
+          "name": "For hele familien",
           "match": {
-            "year_min": 1960,
-            "year_max": 1969
-          },
-          "sort": "created_desc",
-          "limit": 100
-        },
-        {
-          "id": "classic-danish-movies-1970-erne",
-          "name": "1970'erne",
-          "enabled": true,
-          "match": {
-            "year_min": 1970,
-            "year_max": 1979
+            "genres_any": [
+              "Family"
+            ]
           },
           "sort": "created_desc",
           "limit": 100
@@ -355,6 +424,60 @@
           "limit": 100
         },
         {
+          "id": "classic-danish-movies-1970-erne",
+          "name": "1970'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 1970,
+            "year_max": 1979
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "classic-danish-movies-1960-erne",
+          "name": "1960'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 1960,
+            "year_max": 1969
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "classic-danish-movies-1950-erne",
+          "name": "1950'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 1950,
+            "year_max": 1959
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "classic-danish-movies-film-fr-1950",
+          "name": "Før 1950",
+          "enabled": true,
+          "match": {
+            "year_max": 1949
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "classic-danish-movies-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 600,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
           "id": "classic-danish-movies-top",
           "name": "Topfilm",
           "match": {
@@ -362,7 +485,7 @@
           },
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true,
+          "enabled": false,
           "tmdb": {
             "sort_by": "vote_count.desc",
             "vote_count.gte": "10"
@@ -389,17 +512,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "classic-danish-movies-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 600,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -431,15 +543,35 @@
       "rows": [
         {
           "id": "christmas-movies-new",
-          "name": "Nyt og populært",
+          "name": "Populært lige nu",
           "match": {},
           "sort": "created_desc",
           "limit": 100,
           "enabled": true
         },
         {
+          "id": "christmas-movies-top",
+          "name": "Top 100",
+          "sort": "list",
+          "limit": 100,
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/julefilm-top-100",
+          "note": "Ejerens MDBList-liste julefilm-top-100.",
+          "trust_list": true
+        },
+        {
+          "id": "christmas-movies-danske",
+          "name": "Danske julefilm",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/julefilm-danske",
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste julefilm-danske.",
+          "trust_list": true
+        },
+        {
           "id": "christmas-movies-familiejulefilm",
-          "name": "Familiejulefilm",
+          "name": "For hele familien",
           "prefix": false,
           "enabled": true,
           "match": {
@@ -470,7 +602,7 @@
         },
         {
           "id": "christmas-movies-julekomedier",
-          "name": "Julekomedier",
+          "name": "Komedier",
           "enabled": true,
           "match": {
             "genres_any": [
@@ -482,24 +614,29 @@
           "limit": 100
         },
         {
-          "id": "christmas-movies-fra-2000-og-frem",
-          "name": "Fra 2000 og frem",
-          "enabled": true,
+          "id": "christmas-movies-romantik",
+          "name": "Romantisk jul",
           "match": {
-            "year_min": 2000
+            "genres_any": [
+              "Romance"
+            ]
           },
           "sort": "created_desc",
           "limit": 100
         },
         {
-          "id": "christmas-movies-top",
-          "name": "Top 100",
-          "sort": "list",
-          "limit": 100,
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/julefilm-top-100",
-          "note": "Ejerens MDBList-liste julefilm-top-100.",
-          "trust_list": true
+          "id": "christmas-movies-spaending",
+          "name": "Gys og spænding til jul",
+          "match": {
+            "genres_any": [
+              "Horror",
+              "Thriller",
+              "Action",
+              "Crime"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
         },
         {
           "id": "christmas-movies-klassikere",
@@ -512,14 +649,25 @@
           "trust_list": true
         },
         {
-          "id": "christmas-movies-danske",
-          "name": "Danske julefilm",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/julefilm-danske",
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste julefilm-danske.",
-          "trust_list": true
+          "id": "christmas-movies-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 300,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
+          "id": "christmas-movies-fra-2000-og-frem",
+          "name": "Fra 2000 og frem",
+          "enabled": false,
+          "match": {
+            "year_min": 2000
+          },
+          "sort": "created_desc",
+          "limit": 100
         },
         {
           "id": "christmas-movies-continue",
@@ -541,17 +689,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "christmas-movies-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 300,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -576,16 +713,6 @@
       "candidates": 300,
       "rows": [
         {
-          "id": "kids-movies-new",
-          "name": "Nyt og populært",
-          "match": {
-            "year_min": 2022
-          },
-          "sort": "created_desc",
-          "limit": 100,
-          "enabled": true
-        },
-        {
           "id": "kids-movies-nye-brnefilm",
           "name": "Nye børnefilm",
           "prefix": false,
@@ -598,13 +725,14 @@
           "limit": 100
         },
         {
-          "id": "kids-movies-danske-klassikere",
-          "name": "Danske klassikere",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/danske-brnefilm-klassikere",
-          "sort": "list",
-          "limit": 30,
-          "note": "Håndplukkede danske børnefilm fra 1953-2002 (MDBList)."
+          "id": "kids-movies-new",
+          "name": "Nyt og populært",
+          "match": {
+            "year_min": 2022
+          },
+          "sort": "created_desc",
+          "limit": 100,
+          "enabled": true
         },
         {
           "id": "kids-movies-dansk-tale",
@@ -614,23 +742,6 @@
           "sort": "list",
           "limit": 300,
           "note": "Ejerens MDBList-liste familiefilm-dansk-tale."
-        },
-        {
-          "id": "kids-movies-hele-familien",
-          "name": "Hele familien",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/familiefilm-hele-familien",
-          "sort": "list",
-          "limit": 250,
-          "note": "Ejerens MDBList-liste familiefilm-hele-familien."
-        },
-        {
-          "id": "kids-movies-nyt-pa-streaming",
-          "name": "Nyt på streaming",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
         },
         {
           "id": "kids-movies-for-de-mindste-06-ar",
@@ -651,25 +762,22 @@
           "mdblist": "mdblist-j6vvf1/børnefilm-710-år"
         },
         {
+          "id": "kids-movies-hele-familien",
+          "name": "Hele familien",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/familiefilm-hele-familien",
+          "sort": "list",
+          "limit": 250,
+          "note": "Ejerens MDBList-liste familiefilm-hele-familien."
+        },
+        {
           "id": "kids-movies-tegnefilm",
-          "name": "Tegnefilm",
+          "name": "Tegnefilm med dansk tale",
           "enabled": true,
           "sort": "list",
           "limit": 300,
           "mdblist": "mdblist-j6vvf1/tegnefilm-med-dansk-tale",
           "note": "Ejerens MDBList-liste tegnefilm-med-dansk-tale."
-        },
-        {
-          "id": "kids-movies-animationsfilm",
-          "name": "Animationsfilm",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Animation"
-            ]
-          },
-          "sort": "created_desc",
-          "limit": 100
         },
         {
           "id": "kids-movies-eventyr-og-fantasy",
@@ -698,6 +806,47 @@
           "limit": 100
         },
         {
+          "id": "kids-movies-danske-klassikere",
+          "name": "Danske klassikere",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/danske-brnefilm-klassikere",
+          "sort": "list",
+          "limit": 30,
+          "note": "Håndplukkede danske børnefilm fra 1953-2002 (MDBList)."
+        },
+        {
+          "id": "kids-movies-klassikere",
+          "name": "Klassikere",
+          "match": {
+            "year_max": 1999
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "kids-movies-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
+          "id": "kids-movies-animationsfilm",
+          "name": "Animationsfilm",
+          "enabled": false,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
           "id": "kids-movies-top",
           "name": "Topfilm",
           "match": {
@@ -705,11 +854,19 @@
           },
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true,
+          "enabled": false,
           "tmdb": {
             "sort_by": "vote_count.desc"
           },
           "candidates": 400
+        },
+        {
+          "id": "kids-movies-nyt-pa-streaming",
+          "name": "Nyt på streaming",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
         },
         {
           "id": "kids-movies-continue",
@@ -731,17 +888,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "kids-movies-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 500,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -794,14 +940,14 @@
       "candidates": 300,
       "rows": [
         {
-          "id": "english-movies-new",
-          "name": "Nyt og populært",
-          "match": {
-            "year_min": 2024
-          },
-          "sort": "created_desc",
-          "limit": 100,
-          "enabled": true
+          "id": "english-movies-populre-film-lige-nu",
+          "name": "Populære film lige nu",
+          "prefix": false,
+          "enabled": true,
+          "sort": "list",
+          "limit": 50,
+          "note": "Ejerens MDBList-liste populære-film-lige-nu.",
+          "mdblist": "mdblist-j6vvf1/populære-film-lige-nu"
         },
         {
           "id": "english-movies-nye-engelske-film",
@@ -819,35 +965,6 @@
           ],
           "limit": 100,
           "note": "Kendte film, senest kommet hjem først."
-        },
-        {
-          "id": "english-movies-populre-film-lige-nu",
-          "name": "Populære film lige nu",
-          "prefix": false,
-          "enabled": true,
-          "sort": "list",
-          "limit": 50,
-          "note": "Ejerens MDBList-liste populære-film-lige-nu.",
-          "mdblist": "mdblist-j6vvf1/populære-film-lige-nu"
-        },
-        {
-          "id": "english-movies-nye-film-fra-2026",
-          "name": "Nye film",
-          "enabled": true,
-          "sort": "list",
-          "limit": 150,
-          "mdblist": "mdblist-j6vvf1/nye-film-engelsk-tale",
-          "note": "Ejerens MDBList-liste nye-film-engelsk-tale."
-        },
-        {
-          "id": "english-movies-film-fra-2026",
-          "name": "Film fra 2026",
-          "enabled": true,
-          "match": {
-            "year": 2026
-          },
-          "sort": "votes_desc",
-          "limit": 100
         },
         {
           "id": "english-movies-nye-film-pa-streaming",
@@ -884,6 +1001,368 @@
           "limit": 100,
           "note": "Ejerens MDBList-liste nyt-på-hbo-max-film.",
           "mdblist": "mdblist-j6vvf1/nyt-på-hbo-max-film"
+        },
+        {
+          "id": "english-movies-action",
+          "name": "Action",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Action"
+            ],
+            "original_language_any": [
+              "en"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 600,
+          "candidates": 660,
+          "extend_from_snapshot": true
+        },
+        {
+          "id": "english-movies-komedie",
+          "name": "Komedier",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Comedy"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-thriller",
+          "name": "Thriller",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Thriller"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-krimi",
+          "name": "Krimi",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Crime"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-drama",
+          "name": "Drama",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Drama"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-science-fiction",
+          "name": "Science fiction",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Science Fiction"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-eventyr",
+          "name": "Eventyr",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Adventure"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-superhelte",
+          "name": "Superhelte",
+          "match": {
+            "keywords_any": [
+              "superhero"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-gyser",
+          "name": "Gyser",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Horror"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-romantik",
+          "name": "Romantik",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Romance"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-animation-og-familie",
+          "name": "Animation og familie",
+          "enabled": true,
+          "match": {
+            "genres_any": [
+              "Animation",
+              "Family"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-virkelige-haendelser",
+          "name": "Baseret på virkelige hændelser",
+          "match": {
+            "keywords_any": [
+              "based on true story"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_keywords": "9672"
+          }
+        },
+        {
+          "id": "english-movies-historie-og-krig",
+          "name": "Historie og krig",
+          "match": {
+            "genres_any": [
+              "History",
+              "War"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-musik",
+          "name": "Musik og musicals",
+          "match": {
+            "genres_any": [
+              "Music"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-western",
+          "name": "Western",
+          "match": {
+            "genres_any": [
+              "Western"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-britiske",
+          "name": "Britiske film",
+          "match": {
+            "countries_any": [
+              "GB"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_origin_country": "GB"
+          }
+        },
+        {
+          "id": "english-movies-dokumentar",
+          "name": "Dokumentarfilm",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-dokumentarfilm",
+          "sort": "list",
+          "limit": 150,
+          "note": "Ejerens MDBList-liste bedst-bedømt-dokumentarfilm."
+        },
+        {
+          "id": "english-movies-oscarvindere",
+          "name": "Oscarvindere",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-oscarvindere",
+          "sort": "list",
+          "limit": 250,
+          "note": "Ejerens MDBList-liste bedst-bedømt-oscarvindere."
+        },
+        {
+          "id": "english-movies-kritikerroste",
+          "name": "Kritikerroste",
+          "enabled": true,
+          "sort": "list",
+          "limit": 300,
+          "note": "Ejerens MDBList-liste bedst-bedømt-kritikerroste-film.",
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-kritikerroste-film"
+        },
+        {
+          "id": "english-movies-publikumsfavoritter",
+          "name": "Publikumsfavoritter",
+          "enabled": true,
+          "sort": "list",
+          "limit": 300,
+          "note": "Ejerens MDBList-liste bedst-bedømt-publikumsfavoritter.",
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-publikumsfavoritter"
+        },
+        {
+          "id": "english-movies-letterboxd-favoritter",
+          "name": "Letterboxds top 250",
+          "enabled": true,
+          "sort": "list",
+          "limit": 250,
+          "note": "Ejerens MDBList-liste bedst-bedømt-letterboxd-top-250.",
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-letterboxd-top-250"
+        },
+        {
+          "id": "english-movies-mest-populre",
+          "name": "De mest kendte",
+          "enabled": true,
+          "sort": "most_voted",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-2010-erne",
+          "name": "10'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 2010,
+            "year_max": 2019
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-2000-erne",
+          "name": "00'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 2000,
+            "year_max": 2009
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-90-erne",
+          "name": "90'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 1990,
+            "year_max": 1999
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-80-erne",
+          "name": "80'erne",
+          "enabled": true,
+          "match": {
+            "year_min": 1980,
+            "year_max": 1989
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-70-erne",
+          "name": "70'erne og før",
+          "match": {
+            "year_max": 1979
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
+          "id": "english-movies-new",
+          "name": "Nyt og populært",
+          "match": {
+            "year_min": 2024
+          },
+          "sort": "created_desc",
+          "limit": 100,
+          "enabled": false
+        },
+        {
+          "id": "english-movies-nye-film-fra-2026",
+          "name": "Nye film",
+          "enabled": false,
+          "sort": "list",
+          "limit": 150,
+          "mdblist": "mdblist-j6vvf1/nye-film-engelsk-tale",
+          "note": "Ejerens MDBList-liste nye-film-engelsk-tale."
+        },
+        {
+          "id": "english-movies-film-fra-2026",
+          "name": "Film fra 2026",
+          "enabled": false,
+          "match": {
+            "year": 2026
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-movies-top",
+          "name": "Topfilm",
+          "match": {
+            "votes_min": 100000,
+            "genres_none": [
+              "Music",
+              "Documentary"
+            ]
+          },
+          "sort": "rating_desc",
+          "limit": 100,
+          "enabled": false,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          },
+          "candidates": 400
         },
         {
           "id": "english-movies-nyt-pa-prime-video",
@@ -945,49 +1424,6 @@
           "note": "Slukket: samme titler som Topfilm/Top 250 efter stemmekravet."
         },
         {
-          "id": "english-movies-oscarvindere",
-          "name": "Oscarvindere",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-oscarvindere",
-          "sort": "list",
-          "limit": 250,
-          "note": "Ejerens MDBList-liste bedst-bedømt-oscarvindere."
-        },
-        {
-          "id": "english-movies-mest-populre",
-          "name": "Mest populære",
-          "enabled": true,
-          "sort": "most_voted",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-kritikerroste",
-          "name": "Kritikerroste",
-          "enabled": true,
-          "sort": "list",
-          "limit": 300,
-          "note": "Ejerens MDBList-liste bedst-bedømt-kritikerroste-film.",
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-kritikerroste-film"
-        },
-        {
-          "id": "english-movies-publikumsfavoritter",
-          "name": "Publikumsfavoritter",
-          "enabled": true,
-          "sort": "list",
-          "limit": 300,
-          "note": "Ejerens MDBList-liste bedst-bedømt-publikumsfavoritter.",
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-publikumsfavoritter"
-        },
-        {
-          "id": "english-movies-letterboxd-favoritter",
-          "name": "Letterboxd top 250",
-          "enabled": true,
-          "sort": "list",
-          "limit": 250,
-          "note": "Ejerens MDBList-liste bedst-bedømt-letterboxd-top-250.",
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-letterboxd-top-250"
-        },
-        {
           "id": "english-movies-ulsete-topfilm",
           "name": "Ulsete topfilm",
           "enabled": false,
@@ -999,209 +1435,12 @@
           "note": "Kræver Plex watch-state."
         },
         {
-          "id": "english-movies-action",
-          "name": "Action",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Action"
-            ],
-            "original_language_any": [
-              "en"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 600,
-          "candidates": 660,
-          "extend_from_snapshot": true
-        },
-        {
-          "id": "english-movies-komedie",
-          "name": "Komedie",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Comedy"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-thriller",
-          "name": "Thriller",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Thriller"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-krimi",
-          "name": "Krimi",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Crime"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-science-fiction",
-          "name": "Science fiction",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Science Fiction"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-eventyr",
-          "name": "Eventyr",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Adventure"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-drama",
-          "name": "Drama",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Drama"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-romantik",
-          "name": "Romantik",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Romance"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-gyser",
-          "name": "Gyser",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Horror"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-animation-og-familie",
-          "name": "Animation og familie",
-          "enabled": true,
-          "match": {
-            "genres_any": [
-              "Animation",
-              "Family"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-dokumentar",
-          "name": "Dokumentarfilm",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-dokumentarfilm",
-          "sort": "list",
-          "limit": 150,
-          "note": "Ejerens MDBList-liste bedst-bedømt-dokumentarfilm."
-        },
-        {
           "id": "english-movies-familiefilm-op-til-9-ar",
           "name": "Familiefilm (op til 9 år)",
           "enabled": false,
           "sort": "votes_desc",
           "limit": 40,
           "note": "Kræver Common Sense Media-alder."
-        },
-        {
-          "id": "english-movies-2010-erne",
-          "name": "2010'erne",
-          "enabled": true,
-          "match": {
-            "year_min": 2010,
-            "year_max": 2019
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-2000-erne",
-          "name": "2000'erne",
-          "enabled": true,
-          "match": {
-            "year_min": 2000,
-            "year_max": 2009
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-90-erne",
-          "name": "90'erne",
-          "enabled": true,
-          "match": {
-            "year_min": 1990,
-            "year_max": 1999
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-80-erne",
-          "name": "80'erne",
-          "enabled": true,
-          "match": {
-            "year_min": 1980,
-            "year_max": 1989
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-movies-top",
-          "name": "Topfilm",
-          "match": {
-            "votes_min": 100000,
-            "genres_none": [
-              "Music",
-              "Documentary"
-            ]
-          },
-          "sort": "rating_desc",
-          "limit": 100,
-          "enabled": true,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          },
-          "candidates": 400
         },
         {
           "id": "english-movies-continue",
@@ -1223,17 +1462,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "english-movies-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 1000,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -1244,28 +1472,6 @@
       "prefix": true,
       "candidates": 20,
       "rows": [
-        {
-          "id": "filmserier-star-wars",
-          "name": "Star Wars",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              10
-            ]
-          }
-        },
-        {
-          "id": "filmserier-james-bond",
-          "name": "James Bond",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              645
-            ]
-          }
-        },
         {
           "id": "filmserier-harry-potter",
           "name": "Harry Potter og Fantastiske skabninger",
@@ -1291,6 +1497,28 @@
           }
         },
         {
+          "id": "filmserier-star-wars",
+          "name": "Star Wars",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              10
+            ]
+          }
+        },
+        {
+          "id": "filmserier-james-bond",
+          "name": "James Bond",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              645
+            ]
+          }
+        },
+        {
           "id": "filmserier-avengers",
           "name": "Avengers",
           "sort": "year_asc",
@@ -1308,29 +1536,44 @@
           "limit": 40,
           "match": {
             "collections_any": [
-              531241
+              556,
+              125574,
+              531241,
+              573436
             ]
           }
+        },
+        {
+          "id": "filmserier-x-men",
+          "name": "X-Men",
+          "match": {
+            "collections_any": [
+              748
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-deadpool",
+          "name": "Deadpool",
+          "match": {
+            "collections_any": [
+              448150
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
         },
         {
           "id": "filmserier-batman",
-          "name": "The Dark Knight",
+          "name": "Batman",
           "sort": "year_asc",
           "limit": 40,
           "match": {
             "collections_any": [
+              120794,
               263
-            ]
-          }
-        },
-        {
-          "id": "filmserier-mission-impossible",
-          "name": "Mission: Impossible",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              87359
             ]
           }
         },
@@ -1346,35 +1589,13 @@
           }
         },
         {
-          "id": "filmserier-jurassic-park",
-          "name": "Jurassic Park",
+          "id": "filmserier-mission-impossible",
+          "name": "Mission: Impossible",
           "sort": "year_asc",
           "limit": 40,
           "match": {
             "collections_any": [
-              328
-            ]
-          }
-        },
-        {
-          "id": "filmserier-indiana-jones",
-          "name": "Indiana Jones",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              84
-            ]
-          }
-        },
-        {
-          "id": "filmserier-pirates",
-          "name": "Pirates of the Caribbean",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              295
+              87359
             ]
           }
         },
@@ -1390,107 +1611,6 @@
           }
         },
         {
-          "id": "filmserier-hunger-games",
-          "name": "The Hunger Games",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              131635
-            ]
-          }
-        },
-        {
-          "id": "filmserier-matrix",
-          "name": "The Matrix",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              2344
-            ]
-          }
-        },
-        {
-          "id": "filmserier-alien",
-          "name": "Alien",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              8091
-            ]
-          }
-        },
-        {
-          "id": "filmserier-terminator",
-          "name": "Terminator",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              528
-            ]
-          }
-        },
-        {
-          "id": "filmserier-rocky-creed",
-          "name": "Rocky og Creed",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              1575,
-              553717
-            ]
-          }
-        },
-        {
-          "id": "filmserier-abernes-planet",
-          "name": "Abernes planet",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              173710,
-              1709
-            ]
-          }
-        },
-        {
-          "id": "filmserier-avatar",
-          "name": "Avatar",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              87096
-            ]
-          }
-        },
-        {
-          "id": "filmserier-mad-max",
-          "name": "Mad Max",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              8945
-            ]
-          }
-        },
-        {
-          "id": "filmserier-tilbage-til-fremtiden",
-          "name": "Tilbage til fremtiden",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              264
-            ]
-          }
-        },
-        {
           "id": "filmserier-bourne",
           "name": "Bourne",
           "sort": "year_asc",
@@ -1502,37 +1622,26 @@
           }
         },
         {
-          "id": "filmserier-oceans",
-          "name": "Ocean's",
-          "sort": "year_asc",
-          "limit": 40,
+          "id": "filmserier-equalizer",
+          "name": "The Equalizer",
           "match": {
             "collections_any": [
-              304
+              523855
             ]
-          }
+          },
+          "sort": "year_asc",
+          "limit": 40
         },
         {
-          "id": "filmserier-dune",
-          "name": "Dune",
-          "sort": "year_asc",
-          "limit": 40,
+          "id": "filmserier-taken",
+          "name": "Taken",
           "match": {
             "collections_any": [
-              726871
+              135483
             ]
-          }
-        },
-        {
-          "id": "filmserier-kingsman",
-          "name": "Kingsman",
+          },
           "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "collections_any": [
-              391860
-            ]
-          }
+          "limit": 40
         },
         {
           "id": "filmserier-die-hard",
@@ -1557,13 +1666,268 @@
           }
         },
         {
-          "id": "filmserier-jaws",
-          "name": "Dødens gab",
+          "id": "filmserier-bad-boys",
+          "name": "Bad Boys",
+          "match": {
+            "collections_any": [
+              14890
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-beverly-hills-cop",
+          "name": "Beverly Hills Cop",
+          "match": {
+            "collections_any": [
+              85861
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-rambo",
+          "name": "Rambo",
+          "match": {
+            "collections_any": [
+              5039
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-rocky-creed",
+          "name": "Rocky og Creed",
           "sort": "year_asc",
           "limit": 40,
           "match": {
             "collections_any": [
-              2366
+              1575,
+              553717
+            ]
+          }
+        },
+        {
+          "id": "filmserier-kingsman",
+          "name": "Kingsman",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              391860
+            ]
+          }
+        },
+        {
+          "id": "filmserier-oceans",
+          "name": "Ocean's",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              304
+            ]
+          }
+        },
+        {
+          "id": "filmserier-knives-out",
+          "name": "Knives Out",
+          "match": {
+            "collections_any": [
+              722971
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-jurassic-park",
+          "name": "Jurassic Park og World",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              328
+            ]
+          }
+        },
+        {
+          "id": "filmserier-pirates",
+          "name": "Pirates of the Caribbean",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              295
+            ]
+          }
+        },
+        {
+          "id": "filmserier-indiana-jones",
+          "name": "Indiana Jones",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              84
+            ]
+          }
+        },
+        {
+          "id": "filmserier-jumanji",
+          "name": "Jumanji",
+          "match": {
+            "collections_any": [
+              495527
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-narnia",
+          "name": "Narnia",
+          "match": {
+            "collections_any": [
+              420
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-museum",
+          "name": "Nat på museet",
+          "match": {
+            "collections_any": [
+              85943
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-hunger-games",
+          "name": "The Hunger Games",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              131635
+            ]
+          }
+        },
+        {
+          "id": "filmserier-maze-runner",
+          "name": "The Maze Runner",
+          "match": {
+            "collections_any": [
+              295130
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-twilight",
+          "name": "Twilight",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              33514
+            ]
+          }
+        },
+        {
+          "id": "filmserier-avatar",
+          "name": "Avatar",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              87096
+            ]
+          }
+        },
+        {
+          "id": "filmserier-dune",
+          "name": "Dune",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              726871
+            ]
+          }
+        },
+        {
+          "id": "filmserier-matrix",
+          "name": "The Matrix",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              2344
+            ]
+          }
+        },
+        {
+          "id": "filmserier-mad-max",
+          "name": "Mad Max",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              8945
+            ]
+          }
+        },
+        {
+          "id": "filmserier-terminator",
+          "name": "Terminator",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              528
+            ]
+          }
+        },
+        {
+          "id": "filmserier-abernes-planet",
+          "name": "Abernes planet",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              173710,
+              1709
+            ]
+          }
+        },
+        {
+          "id": "filmserier-transformers",
+          "name": "Transformers",
+          "match": {
+            "collections_any": [
+              8650
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-men-in-black",
+          "name": "Men in Black",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              86055
             ]
           }
         },
@@ -1579,15 +1943,103 @@
           }
         },
         {
-          "id": "filmserier-men-in-black",
-          "name": "Men in Black",
+          "id": "filmserier-tilbage-til-fremtiden",
+          "name": "Tilbage til fremtiden",
           "sort": "year_asc",
           "limit": 40,
           "match": {
             "collections_any": [
-              86055
+              264
             ]
           }
+        },
+        {
+          "id": "filmserier-alien",
+          "name": "Alien",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              8091
+            ]
+          }
+        },
+        {
+          "id": "filmserier-predator",
+          "name": "Predator",
+          "match": {
+            "collections_any": [
+              399
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-jaws",
+          "name": "Dødens gab",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "collections_any": [
+              2366
+            ]
+          }
+        },
+        {
+          "id": "filmserier-scream",
+          "name": "Scream",
+          "match": {
+            "collections_any": [
+              2602
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-halloween",
+          "name": "Halloween",
+          "match": {
+            "collections_any": [
+              91361
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-conjuring",
+          "name": "The Conjuring",
+          "match": {
+            "collections_any": [
+              313086
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-saw",
+          "name": "Saw",
+          "match": {
+            "collections_any": [
+              656
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-final-destination",
+          "name": "Final Destination",
+          "match": {
+            "collections_any": [
+              8864
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
         },
         {
           "id": "filmserier-gudfaderen",
@@ -1601,15 +2053,70 @@
           }
         },
         {
-          "id": "filmserier-twilight",
-          "name": "Twilight",
-          "sort": "year_asc",
-          "limit": 40,
+          "id": "filmserier-hangover",
+          "name": "Tømmermænd i Vegas",
           "match": {
             "collections_any": [
-              33514
+              86119
             ]
-          }
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-american-pie",
+          "name": "American Pie",
+          "match": {
+            "collections_any": [
+              2806
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-rush-hour",
+          "name": "Rush Hour",
+          "match": {
+            "collections_any": [
+              90863
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-noegne-pistol",
+          "name": "Høj pistolføring",
+          "match": {
+            "collections_any": [
+              37139
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-politiskolen",
+          "name": "Politiskolen",
+          "match": {
+            "collections_any": [
+              9338
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-bridget-jones",
+          "name": "Bridget Jones",
+          "match": {
+            "collections_any": [
+              8936
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
         },
         {
           "id": "filmserier-mamma-mia",
@@ -1678,6 +2185,29 @@
           }
         },
         {
+          "id": "filmserier-far-til-fire",
+          "name": "Far til fire",
+          "match": {
+            "collections_any": [
+              256548
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
+          "id": "filmserier-min-soesters-boern",
+          "name": "Min søsters børn",
+          "match": {
+            "collections_any": [
+              710288,
+              151149
+            ]
+          },
+          "sort": "year_asc",
+          "limit": 40
+        },
+        {
           "id": "filmserier-forste-film",
           "name": "Første film i serien",
           "enabled": true,
@@ -1709,6 +2239,30 @@
       "candidates": 300,
       "rows": [
         {
+          "id": "studier-disney",
+          "name": "Disney",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "Walt Disney Pictures",
+              "Walt Disney Animation Studios",
+              "Walt Disney Productions"
+            ]
+          }
+        },
+        {
+          "id": "studier-pixar",
+          "name": "Pixar",
+          "sort": "year_asc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "Pixar"
+            ]
+          }
+        },
+        {
           "id": "studier-marvel",
           "name": "Marvel",
           "sort": "year_asc",
@@ -1732,6 +2286,22 @@
           }
         },
         {
+          "id": "studier-dc",
+          "name": "DC",
+          "match": {
+            "companies_any": [
+              "DC Films",
+              "DC Entertainment",
+              "DC Studios"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "128064|9993|429"
+          }
+        },
+        {
           "id": "studier-lucasfilm",
           "name": "Lucasfilm",
           "sort": "votes_desc",
@@ -1739,30 +2309,6 @@
           "match": {
             "companies_any": [
               "Lucasfilm"
-            ]
-          }
-        },
-        {
-          "id": "studier-pixar",
-          "name": "Pixar",
-          "sort": "year_asc",
-          "limit": 100,
-          "match": {
-            "companies_any": [
-              "Pixar"
-            ]
-          }
-        },
-        {
-          "id": "studier-disney",
-          "name": "Disney",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "companies_any": [
-              "Walt Disney Pictures",
-              "Walt Disney Animation Studios",
-              "Walt Disney Productions"
             ]
           }
         },
@@ -1779,14 +2325,17 @@
           }
         },
         {
-          "id": "studier-warner-bros",
-          "name": "Warner Bros.",
-          "sort": "votes_desc",
-          "limit": 100,
+          "id": "studier-illumination",
+          "name": "Illumination",
           "match": {
             "companies_any": [
-              "Warner Bros. Pictures"
+              "Illumination"
             ]
+          },
+          "sort": "year_asc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "6704"
           }
         },
         {
@@ -1802,48 +2351,71 @@
           }
         },
         {
-          "id": "studier-a24",
-          "name": "A24",
+          "id": "studier-warner-bros",
+          "name": "Warner Bros.",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
             "companies_any": [
-              "A24"
+              "Warner Bros. Pictures"
             ]
           }
         },
         {
-          "id": "studier-neon",
-          "name": "Neon",
-          "sort": "votes_desc",
-          "limit": 100,
+          "id": "studier-universal",
+          "name": "Universal",
           "match": {
             "companies_any": [
-              "NEON"
+              "Universal Pictures"
             ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "33"
           }
         },
         {
-          "id": "studier-searchlight",
-          "name": "Searchlight",
-          "sort": "votes_desc",
-          "limit": 100,
+          "id": "studier-paramount",
+          "name": "Paramount",
           "match": {
             "companies_any": [
-              "Searchlight Pictures",
-              "Fox Searchlight Pictures"
+              "Paramount Pictures"
             ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "4"
           }
         },
         {
-          "id": "studier-blumhouse",
-          "name": "Blumhouse (gys)",
-          "sort": "votes_desc",
-          "limit": 100,
+          "id": "studier-sony",
+          "name": "Columbia",
           "match": {
             "companies_any": [
-              "Blumhouse Productions"
+              "Columbia Pictures"
             ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "5"
+          }
+        },
+        {
+          "id": "studier-20th-century",
+          "name": "20th Century",
+          "match": {
+            "companies_any": [
+              "20th Century Fox",
+              "20th Century Studios"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "25|127928"
           }
         },
         {
@@ -1878,6 +2450,65 @@
             "companies_any": [
               "Amazon MGM Studios",
               "Amazon Studios"
+            ]
+          }
+        },
+        {
+          "id": "studier-a24",
+          "name": "A24",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "A24"
+            ]
+          }
+        },
+        {
+          "id": "studier-searchlight",
+          "name": "Searchlight",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "Searchlight Pictures",
+              "Fox Searchlight Pictures"
+            ]
+          }
+        },
+        {
+          "id": "studier-neon",
+          "name": "Neon",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "NEON"
+            ]
+          }
+        },
+        {
+          "id": "studier-working-title",
+          "name": "Working Title (britisk)",
+          "match": {
+            "companies_any": [
+              "Working Title"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_companies": "10163"
+          }
+        },
+        {
+          "id": "studier-blumhouse",
+          "name": "Blumhouse (gys)",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "companies_any": [
+              "Blumhouse Productions"
             ]
           }
         },
@@ -1940,12 +2571,12 @@
       },
       "rows": [
         {
-          "id": "danish-series-new",
-          "name": "Nyt og populært",
-          "match": {},
-          "sort": "created_desc",
-          "limit": 100,
-          "enabled": true
+          "id": "danish-series-nyeste-danske-serier",
+          "name": "Nye danske serier",
+          "prefix": false,
+          "enabled": true,
+          "sort": "year_desc",
+          "limit": 100
         },
         {
           "id": "danish-series-new-episodes",
@@ -1962,21 +2593,12 @@
           "limit": 100
         },
         {
-          "id": "danish-series-nyeste-danske-serier",
-          "name": "Nyeste danske serier",
-          "prefix": false,
-          "enabled": true,
-          "sort": "year_desc",
-          "limit": 100
-        },
-        {
-          "id": "danish-series-mest-populre",
-          "name": "Mest populære",
-          "enabled": true,
-          "sort": "list",
+          "id": "danish-series-new",
+          "name": "Populært lige nu",
+          "match": {},
+          "sort": "created_desc",
           "limit": 100,
-          "mdblist": "mdblist-j6vvf1/danske-serier-mest-populære",
-          "note": "Ejerens MDBList-liste danske-serier-mest-populære."
+          "enabled": true
         },
         {
           "id": "danish-series-bedst-bedomte-imdb",
@@ -1987,51 +2609,13 @@
           "limit": 30
         },
         {
-          "id": "danish-series-nyt-pa-tv-2-play",
-          "name": "Nyt på TV 2 Play",
+          "id": "danish-series-mest-populre",
+          "name": "De mest kendte",
           "enabled": true,
           "sort": "list",
           "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-tv-2-play-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-tv-2-play-serier"
-        },
-        {
-          "id": "danish-series-nyt-pa-drtv",
-          "name": "Nyt på DRTV",
-          "enabled": true,
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-drtv-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-drtv-serier"
-        },
-        {
-          "id": "danish-series-nyt-pa-viaplay",
-          "name": "Nyt på Viaplay",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "danish-series-nyt-pa-netflix",
-          "name": "Nyt på Netflix",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "danish-series-dr",
-          "name": "DR",
-          "enabled": true,
-          "match": {
-            "networks_any": [
-              "DR",
-              "Danmarks Radio (DR)"
-            ]
-          },
-          "sort": "created_desc",
-          "limit": 100
+          "mdblist": "mdblist-j6vvf1/danske-serier-mest-populære",
+          "note": "Ejerens MDBList-liste danske-serier-mest-populære."
         },
         {
           "id": "danish-series-krimi-og-mystik",
@@ -2047,12 +2631,11 @@
           "limit": 100
         },
         {
-          "id": "danish-series-tv-2",
-          "name": "TV 2",
-          "enabled": true,
+          "id": "danish-series-drama",
+          "name": "Drama",
           "match": {
-            "networks_any": [
-              "TV 2"
+            "genres_any": [
+              "Drama"
             ]
           },
           "sort": "created_desc",
@@ -2060,7 +2643,7 @@
         },
         {
           "id": "danish-series-komedie",
-          "name": "Komedie",
+          "name": "Komedier",
           "enabled": true,
           "match": {
             "genres_any": [
@@ -2110,8 +2693,42 @@
           "limit": 100
         },
         {
+          "id": "danish-series-klassikere",
+          "name": "Klassikere",
+          "match": {
+            "year_max": 2005
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-series-dr",
+          "name": "Fra DR",
+          "enabled": true,
+          "match": {
+            "networks_any": [
+              "DR",
+              "Danmarks Radio (DR)"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
+          "id": "danish-series-tv-2",
+          "name": "Fra TV 2",
+          "enabled": true,
+          "match": {
+            "networks_any": [
+              "TV 2"
+            ]
+          },
+          "sort": "created_desc",
+          "limit": 100
+        },
+        {
           "id": "danish-series-viaplay",
-          "name": "Viaplay",
+          "name": "Fra Viaplay",
           "enabled": true,
           "match": {
             "networks_any": [
@@ -2122,6 +2739,35 @@
           "limit": 100
         },
         {
+          "id": "danish-series-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 500,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
+          "id": "danish-series-nyt-pa-tv-2-play",
+          "name": "Nyt på TV 2 Play",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-tv-2-play-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-tv-2-play-serier"
+        },
+        {
+          "id": "danish-series-nyt-pa-drtv",
+          "name": "Nyt på DRTV",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-drtv-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-drtv-serier"
+        },
+        {
           "id": "danish-series-top",
           "name": "Topserier",
           "match": {
@@ -2129,12 +2775,28 @@
           },
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true,
+          "enabled": false,
           "tmdb": {
             "sort_by": "vote_count.desc",
             "vote_count.gte": "10"
           },
           "candidates": 300
+        },
+        {
+          "id": "danish-series-nyt-pa-viaplay",
+          "name": "Nyt på Viaplay",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "danish-series-nyt-pa-netflix",
+          "name": "Nyt på Netflix",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
         },
         {
           "id": "danish-series-continue",
@@ -2170,17 +2832,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "danish-series-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 500,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -2206,7 +2857,38 @@
               {
                 "tmdb_ids_any": [
                   337425,
-                  335841
+                  335841,
+                  117980,
+                  54104,
+                  54068,
+                  74929,
+                  69304,
+                  136352,
+                  68357,
+                  54297,
+                  54296,
+                  51761,
+                  92172,
+                  43795,
+                  42725,
+                  51760,
+                  42669,
+                  45391,
+                  14537,
+                  42857,
+                  136425,
+                  40662,
+                  72934,
+                  116100,
+                  95535,
+                  68822,
+                  114005,
+                  75505,
+                  84630,
+                  95549,
+                  136449,
+                  213036,
+                  293752
                 ]
               }
             ]
@@ -2232,21 +2914,44 @@
       "prefix": true,
       "curated": [
         335841,
-        337425
+        337425,
+        117980,
+        54104,
+        54068,
+        74929,
+        69304,
+        136352,
+        68357,
+        54297,
+        54296,
+        51761,
+        92172,
+        43795,
+        42725,
+        51760,
+        42669,
+        45391,
+        14537,
+        42857,
+        136425,
+        40662,
+        72934,
+        116100,
+        95535,
+        68822,
+        114005,
+        75505,
+        84630,
+        95549,
+        136449,
+        213036,
+        293752
       ],
       "candidates": 300,
       "tmdb": {
         "vote_count.gte": "2"
       },
       "rows": [
-        {
-          "id": "christmas-calendars-new",
-          "name": "Nyt og populært",
-          "match": {},
-          "sort": "year_desc",
-          "limit": 100,
-          "enabled": true
-        },
         {
           "id": "christmas-calendars-new-episodes",
           "name": "Nye afsnit",
@@ -2262,8 +2967,28 @@
           "limit": 100
         },
         {
+          "id": "christmas-calendars-fra-2000-og-frem",
+          "name": "Fra 2000 og frem",
+          "enabled": true,
+          "match": {
+            "year_min": 2000
+          },
+          "sort": "year_desc",
+          "limit": 100
+        },
+        {
+          "id": "christmas-calendars-klassikere-fr-2000",
+          "name": "Før 2000",
+          "enabled": true,
+          "match": {
+            "year_max": 1999
+          },
+          "sort": "year_desc",
+          "limit": 100
+        },
+        {
           "id": "christmas-calendars-dr",
-          "name": "DR",
+          "name": "Fra DR",
           "enabled": true,
           "match": {
             "networks_any": [
@@ -2276,7 +3001,7 @@
         },
         {
           "id": "christmas-calendars-tv-2",
-          "name": "TV 2",
+          "name": "Fra TV 2",
           "enabled": true,
           "match": {
             "networks_any": [
@@ -2287,24 +3012,19 @@
           "limit": 100
         },
         {
-          "id": "christmas-calendars-klassikere-fr-2000",
-          "name": "Klassikere før 2000",
-          "enabled": true,
-          "match": {
-            "year_max": 1999
-          },
-          "sort": "created_desc",
-          "limit": 100
+          "id": "christmas-calendars-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
         },
         {
-          "id": "christmas-calendars-fra-2000-og-frem",
-          "name": "Fra 2000 og frem",
-          "enabled": true,
-          "match": {
-            "year_min": 2000
-          },
-          "sort": "created_desc",
-          "limit": 100
+          "id": "christmas-calendars-new",
+          "name": "Nyt og populært",
+          "match": {},
+          "sort": "year_desc",
+          "limit": 100,
+          "enabled": false
         },
         {
           "id": "christmas-calendars-top",
@@ -2312,7 +3032,7 @@
           "match": {},
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true
+          "enabled": false
         },
         {
           "id": "christmas-calendars-continue",
@@ -2348,13 +3068,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "christmas-calendars-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true
         }
       ]
     },
@@ -2414,14 +3127,14 @@
       "candidates": 300,
       "rows": [
         {
-          "id": "english-series-new",
-          "name": "Nyt og populært",
-          "match": {
-            "year_min": 2024
-          },
-          "sort": "created_desc",
-          "limit": 100,
-          "enabled": true
+          "id": "english-series-populre-serier-lige-nu",
+          "name": "Populære serier lige nu",
+          "prefix": false,
+          "enabled": true,
+          "sort": "list",
+          "limit": 50,
+          "note": "Ejerens MDBList-liste populære-serier-lige-nu.",
+          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu"
         },
         {
           "id": "english-series-new-episodes",
@@ -2438,16 +3151,6 @@
           "limit": 100
         },
         {
-          "id": "english-series-populre-serier-lige-nu",
-          "name": "Populære serier lige nu",
-          "prefix": false,
-          "enabled": true,
-          "sort": "list",
-          "limit": 50,
-          "note": "Ejerens MDBList-liste populære-serier-lige-nu.",
-          "mdblist": "mdblist-j6vvf1/populære-serier-lige-nu"
-        },
-        {
           "id": "english-series-nye-serier-fra-2026",
           "name": "Nye serier",
           "enabled": true,
@@ -2458,163 +3161,14 @@
           "limit": 100
         },
         {
-          "id": "english-series-nye-serier-pa-streaming",
-          "name": "Nye serier på streaming",
-          "enabled": false,
-          "sort": "year_desc",
-          "limit": 40,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "english-series-nyt-pa-netflix",
-          "name": "Nyt på Netflix",
-          "enabled": true,
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-netflix-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-netflix-serier"
-        },
-        {
-          "id": "english-series-nyt-pa-disney",
-          "name": "Nyt på Disney+",
-          "enabled": true,
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-disney-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-disney-serier"
-        },
-        {
-          "id": "english-series-nyt-pa-hbo-max",
-          "name": "Nyt på HBO Max",
-          "enabled": true,
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-hbo-max-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-hbo-max-serier"
-        },
-        {
-          "id": "english-series-nyt-pa-prime-video",
-          "name": "Nyt på Prime Video",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "english-series-nyt-pa-apple-tv",
-          "name": "Nyt på Apple TV+",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "english-series-nyt-pa-paramount",
-          "name": "Nyt på Paramount+",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "english-series-nyt-pa-skyshowtime",
-          "name": "Nyt på SkyShowtime",
-          "enabled": false,
-          "sort": "created_desc",
-          "limit": 30,
-          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
-        },
-        {
-          "id": "english-series-nyt-pa-viaplay",
-          "name": "Nyt på Viaplay",
-          "enabled": true,
-          "sort": "list",
-          "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-viaplay-serier.",
-          "mdblist": "mdblist-j6vvf1/nyt-på-viaplay-serier"
-        },
-        {
-          "id": "english-series-top-250",
-          "name": "Top 250",
-          "enabled": true,
-          "sort": "list",
-          "limit": 250,
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-serier-top-250",
-          "note": "Ejerens MDBList-liste bedst-bedømt-serier-top-250."
-        },
-        {
-          "id": "english-series-bedst-bedmte",
-          "name": "Bedst bedømte",
-          "enabled": false,
+          "id": "english-series-new",
+          "name": "Nyt og populært",
           "match": {
-            "votes_min": 25000
+            "year_min": 2024
           },
-          "sort": "rating_desc",
+          "sort": "created_desc",
           "limit": 100,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          },
-          "candidates": 400,
-          "note": "Slukket: samme titler som Topfilm/Top 250 efter stemmekravet."
-        },
-        {
-          "id": "english-series-mest-populre",
-          "name": "Mest populære",
-          "enabled": true,
-          "sort": "most_voted",
-          "limit": 100
-        },
-        {
-          "id": "english-series-kritikerroste-serier",
-          "name": "Kritikerroste serier",
-          "enabled": false,
-          "sort": "rating_desc",
-          "limit": 40,
-          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
-        },
-        {
-          "id": "english-series-publikumsfavoritter",
-          "name": "Publikumsfavoritter",
-          "enabled": false,
-          "match": {
-            "votes_min": 30000
-          },
-          "sort": "rating_desc",
-          "limit": 40,
-          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
-        },
-        {
-          "id": "english-series-ulsete-topserier",
-          "name": "Ulsete topserier",
-          "enabled": false,
-          "match": {
-            "votes_min": 25000
-          },
-          "sort": "rating_desc",
-          "limit": 40,
-          "note": "Kræver Plex watch-state."
-        },
-        {
-          "id": "english-series-igangvrende-serier",
-          "name": "Igangværende serier",
-          "enabled": true,
-          "match": {
-            "status_any": [
-              "Returning Series",
-              "In Production"
-            ]
-          },
-          "sort": "votes_desc",
-          "limit": 100
-        },
-        {
-          "id": "english-series-afsluttede-serier",
-          "name": "Afsluttede serier",
-          "enabled": true,
-          "sort": "list",
-          "limit": 250,
-          "mdblist": "mdblist-j6vvf1/bedst-bedømt-afsluttede-serier",
-          "note": "Ejerens MDBList-liste bedst-bedømt-afsluttede-serier."
+          "enabled": true
         },
         {
           "id": "english-series-miniserier",
@@ -2651,7 +3205,7 @@
         },
         {
           "id": "english-series-komedie",
-          "name": "Komedie",
+          "name": "Komedier",
           "enabled": true,
           "match": {
             "genres_any": [
@@ -2691,12 +3245,70 @@
           "extend_from_snapshot": true
         },
         {
+          "id": "english-series-mystik",
+          "name": "Mystik",
+          "match": {
+            "genres_any": [
+              "Mystery"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
           "id": "english-series-gyser",
           "name": "Gyser",
           "enabled": true,
           "match": {
             "keywords_any": [
               "horror"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-historie-og-krig",
+          "name": "Krig og politik",
+          "match": {
+            "genres_any": [
+              "War & Politics"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-britiske",
+          "name": "Britiske serier",
+          "match": {
+            "countries_any": [
+              "GB"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "tmdb": {
+            "with_origin_country": "GB"
+          }
+        },
+        {
+          "id": "english-series-dokumentar",
+          "name": "Dokumentar",
+          "match": {
+            "genres_any": [
+              "Documentary"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-reality",
+          "name": "Reality",
+          "match": {
+            "genres_any": [
+              "Reality"
             ]
           },
           "sort": "votes_desc",
@@ -2715,6 +3327,131 @@
           "limit": 100
         },
         {
+          "id": "english-series-familie",
+          "name": "For hele familien",
+          "match": {
+            "genres_any": [
+              "Family"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-top-250",
+          "name": "Top 250",
+          "enabled": true,
+          "sort": "list",
+          "limit": 250,
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-serier-top-250",
+          "note": "Ejerens MDBList-liste bedst-bedømt-serier-top-250."
+        },
+        {
+          "id": "english-series-mest-populre",
+          "name": "De mest kendte",
+          "enabled": true,
+          "sort": "most_voted",
+          "limit": 100
+        },
+        {
+          "id": "english-series-igangvrende-serier",
+          "name": "Stadig i gang",
+          "enabled": true,
+          "match": {
+            "status_any": [
+              "Returning Series",
+              "In Production"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-afsluttede-serier",
+          "name": "Færdige serier",
+          "enabled": true,
+          "sort": "list",
+          "limit": 250,
+          "mdblist": "mdblist-j6vvf1/bedst-bedømt-afsluttede-serier",
+          "note": "Ejerens MDBList-liste bedst-bedømt-afsluttede-serier."
+        },
+        {
+          "id": "english-series-10-erne",
+          "name": "10'erne",
+          "match": {
+            "year_min": 2010,
+            "year_max": 2019
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-00-erne",
+          "name": "00'erne",
+          "match": {
+            "year_min": 2000,
+            "year_max": 2009
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-klassikere",
+          "name": "90'erne og før",
+          "match": {
+            "year_max": 1999
+          },
+          "sort": "votes_desc",
+          "limit": 100
+        },
+        {
+          "id": "english-series-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true,
+          "candidates": 1000,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          }
+        },
+        {
+          "id": "english-series-nyt-pa-netflix",
+          "name": "Nyt på Netflix",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-netflix-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-netflix-serier"
+        },
+        {
+          "id": "english-series-nyt-pa-disney",
+          "name": "Nyt på Disney+",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-disney-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-disney-serier"
+        },
+        {
+          "id": "english-series-nyt-pa-hbo-max",
+          "name": "Nyt på HBO Max",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-hbo-max-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-hbo-max-serier"
+        },
+        {
+          "id": "english-series-nyt-pa-viaplay",
+          "name": "Nyt på Viaplay",
+          "enabled": false,
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-viaplay-serier.",
+          "mdblist": "mdblist-j6vvf1/nyt-på-viaplay-serier"
+        },
+        {
           "id": "english-series-top",
           "name": "Topserier",
           "match": {
@@ -2722,11 +3459,96 @@
           },
           "sort": "rating_desc",
           "limit": 100,
-          "enabled": true,
+          "enabled": false,
           "tmdb": {
             "sort_by": "vote_count.desc"
           },
           "candidates": 400
+        },
+        {
+          "id": "english-series-nye-serier-pa-streaming",
+          "name": "Nye serier på streaming",
+          "enabled": false,
+          "sort": "year_desc",
+          "limit": 40,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "english-series-nyt-pa-prime-video",
+          "name": "Nyt på Prime Video",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "english-series-nyt-pa-apple-tv",
+          "name": "Nyt på Apple TV+",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "english-series-nyt-pa-paramount",
+          "name": "Nyt på Paramount+",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "english-series-nyt-pa-skyshowtime",
+          "name": "Nyt på SkyShowtime",
+          "enabled": false,
+          "sort": "created_desc",
+          "limit": 30,
+          "note": "Kræver streaming-udbudsdata, som Media Manager ikke har."
+        },
+        {
+          "id": "english-series-bedst-bedmte",
+          "name": "Bedst bedømte",
+          "enabled": false,
+          "match": {
+            "votes_min": 25000
+          },
+          "sort": "rating_desc",
+          "limit": 100,
+          "tmdb": {
+            "sort_by": "vote_count.desc"
+          },
+          "candidates": 400,
+          "note": "Slukket: samme titler som Topfilm/Top 250 efter stemmekravet."
+        },
+        {
+          "id": "english-series-kritikerroste-serier",
+          "name": "Kritikerroste serier",
+          "enabled": false,
+          "sort": "rating_desc",
+          "limit": 40,
+          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
+        },
+        {
+          "id": "english-series-publikumsfavoritter",
+          "name": "Publikumsfavoritter",
+          "enabled": false,
+          "match": {
+            "votes_min": 30000
+          },
+          "sort": "rating_desc",
+          "limit": 40,
+          "note": "Kræver Rotten Tomatoes/Letterboxd/MDBList-scores."
+        },
+        {
+          "id": "english-series-ulsete-topserier",
+          "name": "Ulsete topserier",
+          "enabled": false,
+          "match": {
+            "votes_min": 25000
+          },
+          "sort": "rating_desc",
+          "limit": 40,
+          "note": "Kræver Plex watch-state."
         },
         {
           "id": "english-series-continue",
@@ -2762,17 +3584,6 @@
           "enabled": false,
           "note": "Kræver Plex watch-state.",
           "limit": 30
-        },
-        {
-          "id": "english-series-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true,
-          "candidates": 1000,
-          "tmdb": {
-            "sort_by": "vote_count.desc"
-          }
         }
       ]
     },
@@ -2804,6 +3615,24 @@
           "episodes": "upcoming",
           "days": 365,
           "limit": 100
+        },
+        {
+          "id": "streaming-nyt-pa-drtv",
+          "name": "Nyt på DRTV",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/nyt-på-drtv-serier",
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-drtv-serier."
+        },
+        {
+          "id": "streaming-nyt-pa-tv-2-play",
+          "name": "Nyt på TV 2 Play",
+          "enabled": true,
+          "mdblist": "mdblist-j6vvf1/nyt-på-tv-2-play-serier",
+          "sort": "list",
+          "limit": 100,
+          "note": "Ejerens MDBList-liste nyt-på-tv-2-play-serier."
         },
         {
           "id": "streaming-nyt-pa-netflix",
@@ -2842,22 +3671,33 @@
           "note": "Ejerens MDBList-liste nyt-på-viaplay-serier."
         },
         {
-          "id": "streaming-nyt-pa-tv-2-play",
-          "name": "Nyt på TV 2 Play",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/nyt-på-tv-2-play-serier",
-          "sort": "list",
+          "id": "streaming-dr",
+          "name": "Serier fra DR",
+          "sort": "votes_desc",
           "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-tv-2-play-serier."
+          "match": {
+            "networks_any": [
+              "DR",
+              "Danmarks Radio (DR)"
+            ]
+          },
+          "tmdb": {
+            "vote_count.gte": "1"
+          }
         },
         {
-          "id": "streaming-nyt-pa-drtv",
-          "name": "Nyt på DRTV",
-          "enabled": true,
-          "mdblist": "mdblist-j6vvf1/nyt-på-drtv-serier",
-          "sort": "list",
+          "id": "streaming-tv-2",
+          "name": "Serier fra TV 2",
+          "sort": "votes_desc",
           "limit": 100,
-          "note": "Ejerens MDBList-liste nyt-på-drtv-serier."
+          "match": {
+            "networks_any": [
+              "TV 2"
+            ]
+          },
+          "tmdb": {
+            "vote_count.gte": "1"
+          }
         },
         {
           "id": "streaming-netflix",
@@ -2978,35 +3818,6 @@
           }
         },
         {
-          "id": "streaming-dr",
-          "name": "Serier fra DR",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "networks_any": [
-              "DR",
-              "Danmarks Radio (DR)"
-            ]
-          },
-          "tmdb": {
-            "vote_count.gte": "1"
-          }
-        },
-        {
-          "id": "streaming-tv-2",
-          "name": "Serier fra TV 2",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "networks_any": [
-              "TV 2"
-            ]
-          },
-          "tmdb": {
-            "vote_count.gte": "1"
-          }
-        },
-        {
           "id": "streaming-paramount",
           "name": "Serier fra Paramount+",
           "sort": "votes_desc",
@@ -3016,88 +3827,6 @@
               {
                 "networks_any": [
                   "Paramount+"
-                ]
-              },
-              {
-                "genres_none": [
-                  "Reality"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "id": "streaming-hulu",
-          "name": "Hulu",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "all": [
-              {
-                "networks_any": [
-                  "Hulu"
-                ]
-              },
-              {
-                "genres_none": [
-                  "Reality"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "id": "streaming-showtime",
-          "name": "Showtime",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "all": [
-              {
-                "networks_any": [
-                  "Showtime"
-                ]
-              },
-              {
-                "genres_none": [
-                  "Reality"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "id": "streaming-fx",
-          "name": "FX",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "all": [
-              {
-                "networks_any": [
-                  "FX",
-                  "FXX"
-                ]
-              },
-              {
-                "genres_none": [
-                  "Reality"
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "id": "streaming-amc",
-          "name": "AMC",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "all": [
-              {
-                "networks_any": [
-                  "AMC",
-                  "AMC+"
                 ]
               },
               {
@@ -3132,8 +3861,90 @@
           }
         },
         {
+          "id": "streaming-hulu",
+          "name": "Serier fra Hulu",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "all": [
+              {
+                "networks_any": [
+                  "Hulu"
+                ]
+              },
+              {
+                "genres_none": [
+                  "Reality"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "streaming-showtime",
+          "name": "Serier fra Showtime",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "all": [
+              {
+                "networks_any": [
+                  "Showtime"
+                ]
+              },
+              {
+                "genres_none": [
+                  "Reality"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "streaming-fx",
+          "name": "Serier fra FX",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "all": [
+              {
+                "networks_any": [
+                  "FX",
+                  "FXX"
+                ]
+              },
+              {
+                "genres_none": [
+                  "Reality"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "streaming-amc",
+          "name": "Serier fra AMC",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "all": [
+              {
+                "networks_any": [
+                  "AMC",
+                  "AMC+"
+                ]
+              },
+              {
+                "genres_none": [
+                  "Reality"
+                ]
+              }
+            ]
+          }
+        },
+        {
           "id": "streaming-amerikansk-tv",
-          "name": "Amerikansk tv (ABC, NBC, CBS, FOX)",
+          "name": "ABC, NBC, CBS og FOX",
           "sort": "votes_desc",
           "limit": 100,
           "match": {

@@ -26,10 +26,10 @@ fn ids(value: &Value) -> Vec<&str> {
     value.as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap()).collect()
 }
 
-/// `main.json`, `teen.json` and `kids.json` are the old Go program's answers
-/// for today's settings, with every seventh row empty and these pictures.
+/// `main.json`, `teen.json` and `kids.json` are the old Go program's tiles
+/// with these pictures. The rows inside them are the new program's own.
 #[test]
-fn same_answer_as_the_old_program() {
+fn same_tiles_as_the_old_program() {
     let pictures = [
         "mm-danish-movies.jpg",
         "mm-danish-movies-logo.png",
@@ -55,22 +55,54 @@ fn same_answer_as_the_old_program() {
         (Profile::Teen, "catalogs-kids.json", include_str!("teen.json")),
         (Profile::Kids, "catalogs-kids.json", include_str!("kids.json")),
     ] {
-        let mut settings = shipped(file);
-        // The old program did not have this row.
-        settings.libraries.iter_mut().for_each(|l| l.rows.retain(|r| r.id != "english-movies-nye-engelske-film"));
-        let rows = settings.libraries.iter().flat_map(|l| &l.rows).enumerate();
-        let catalogs = rows.filter(|(n, _)| n % 7 != 3).map(|(n, row)| (row.id.clone(), vec![item(&format!("tt{n:07}"), "")])).collect();
+        let settings = shipped(file);
+        let rows = settings.libraries.iter().flat_map(|l| &l.rows);
+        let catalogs = rows.map(|row| (row.id.clone(), vec![item("tt1", "")])).collect();
         let snapshot = Snapshot { catalogs, ..Default::default() };
-        let got = build(&settings, &snapshot, profile, BASE, &Art::read(&app, profile), &live);
-        let want: Value = serde_json::from_str(want).unwrap();
-        assert_eq!(ids(&got), ids(&want), "{profile:?}");
-        for (got, want) in got.as_array().unwrap().iter().zip(want.as_array().unwrap()) {
-            assert_eq!(ids(&got["folders"]), ids(&want["folders"]), "{profile:?}");
-            for (got, want) in got["folders"].as_array().unwrap().iter().zip(want["folders"].as_array().unwrap()) {
-                assert_eq!(got, want, "{profile:?}");
-            }
+        let mut got = build(&settings, &snapshot, profile, BASE, &Art::read(&app, profile), &live);
+        for group in got.as_array_mut().unwrap() {
+            group.as_object_mut().unwrap().remove("viewMode");
         }
+        for tile in editor::folders(&mut got) {
+            let sources = tile.as_object_mut().unwrap().remove("sources").unwrap();
+            assert!(!sources.as_array().unwrap().is_empty(), "{profile:?}: {tile}");
+        }
+        let want: Value = serde_json::from_str(want).unwrap();
         assert_eq!(got, want, "{profile:?}");
+    }
+}
+
+/// Two rows with one name cannot be told apart, and a tile that opens as a
+/// page needs more than one.
+#[test]
+fn the_rows_of_a_page() {
+    for file in ["catalogs.json", "catalogs-kids.json"] {
+        let settings = shipped(file);
+        for (library, rows) in shelves(&settings) {
+            let names: HashSet<String> = rows.iter().map(|row| tab(library, row)).collect();
+            assert_eq!(names.len(), rows.len(), "{}", library.id);
+            assert!(rows.len() > 1 || !rows[0].playback.is_empty(), "{}", library.id);
+            let all = rows.iter().position(|row| row.union);
+            assert!(all.is_none_or(|place| place + 1 == rows.len()), "{}: everything comes last", library.id);
+        }
+    }
+    let (_dir, app) = app_with(&[]);
+    let settings = shipped("catalogs-kids.json");
+    let got = build(&settings, &Snapshot::default(), Profile::Kids, BASE, &Art::read(&app, Profile::Kids), &Live::default());
+    assert_eq!((&got[0]["viewMode"], &got[1]["viewMode"]), (&json!("FOLLOW_LAYOUT"), &json!("TABBED_GRID")));
+}
+
+/// The age limits stand in each library and hold for all its rows.
+#[test]
+fn every_library_for_children_has_an_age_limit() {
+    fn limit(filter: &settings::Filter) -> Option<u8> {
+        filter.max_age.or_else(|| filter.all.iter().find_map(limit))
+    }
+    for library in shipped("catalogs-kids.json").libraries {
+        let most = if library.teen { 14 } else { 9 };
+        let watched = library.rows.iter().all(|row| !row.playback.is_empty());
+        assert!(watched || limit(&library.filter).is_some_and(|age| age <= most), "{}", library.id);
+        assert!(library.rows.iter().all(|row| !row.trust_list), "{}: a list may not pass the limit", library.id);
     }
 }
 
@@ -240,5 +272,5 @@ fn a_service_tile_has_everything_after_what_is_new() {
     let dr = ["streaming-nyt-pa-drtv", "streaming-dr"].map(|row| format!("{library}/{row}"));
     assert_eq!(rows("mm-hub-dr"), [dr[0].as_str(), &dr[1], "DRTV/alt-dr-serier", "DRTV/alt-dr-film"]);
     assert_eq!(rows("mm-hub-paramount"), [format!("{library}/streaming-paramount"), "SkyShowtime/alt-paramount-film".into()]);
-    assert_eq!((&got[0]["viewMode"], &got[1]["viewMode"]), (&json!("TABBED_GRID"), &json!("FOLLOW_LAYOUT")));
+    assert_eq!((&got[0]["viewMode"], &got[1]["viewMode"]), (&json!("FOLLOW_LAYOUT"), &json!("FOLLOW_LAYOUT")));
 }

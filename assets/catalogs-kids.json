@@ -70,21 +70,12 @@
         },
         {
           "id": "kids-film-nye",
-          "name": "Nye",
+          "name": "Nye film",
           "sort": "available_desc",
           "limit": 100,
           "home": true,
           "match": {
             "year_min": 2018
-          }
-        },
-        {
-          "id": "kids-film-common-sense",
-          "name": "Anbefalet af Common Sense",
-          "sort": "most_voted",
-          "limit": 100,
-          "match": {
-            "commonsense": true
           }
         },
         {
@@ -100,13 +91,25 @@
         {
           "id": "kids-film-tegnefilm",
           "name": "Tegnefilm",
-          "sort": "votes_desc",
+          "sort": "most_voted",
           "limit": 100,
           "match": {
             "genres_any": [
               "Animation"
             ]
           }
+        },
+        {
+          "id": "kids-film-spillefilm",
+          "name": "Med rigtige mennesker",
+          "match": {
+            "genres_none": [
+              "Animation"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
         },
         {
           "id": "kids-film-eventyr",
@@ -132,17 +135,6 @@
           }
         },
         {
-          "id": "kids-film-syng-med",
-          "name": "Syng med",
-          "sort": "votes_desc",
-          "limit": 60,
-          "match": {
-            "keywords_any": [
-              "musical"
-            ]
-          }
-        },
-        {
           "id": "kids-film-dyr",
           "name": "Dyr",
           "sort": "votes_desc",
@@ -157,7 +149,7 @@
         },
         {
           "id": "kids-film-prinsesser",
-          "name": "Prinsesser og eventyr",
+          "name": "Prinsesser",
           "sort": "votes_desc",
           "limit": 60,
           "match": {
@@ -203,23 +195,32 @@
           }
         },
         {
-          "id": "kids-film-90erne",
-          "name": "80'erne og 90'erne",
+          "id": "kids-film-syng-med",
+          "name": "Syng med",
           "sort": "votes_desc",
           "limit": 60,
           "match": {
-            "year_min": 1980,
-            "year_max": 1999
+            "keywords_any": [
+              "musical"
+            ]
           }
         },
         {
-          "id": "kids-film-00erne",
-          "name": "00'erne",
-          "sort": "votes_desc",
-          "limit": 60,
+          "id": "kids-film-common-sense",
+          "name": "Anbefalet til børn",
+          "sort": "most_voted",
+          "limit": 100,
           "match": {
-            "year_min": 2000,
-            "year_max": 2009
+            "commonsense": true
+          }
+        },
+        {
+          "id": "kids-film-bedst",
+          "name": "Bedst bedømte",
+          "sort": "rating_desc",
+          "limit": 100,
+          "match": {
+            "votes_min": 1000
           }
         },
         {
@@ -233,21 +234,32 @@
           }
         },
         {
-          "id": "kids-film-bedst",
-          "name": "Bedst bedømte",
-          "sort": "rating_desc",
-          "limit": 100,
+          "id": "kids-film-00erne",
+          "name": "00'erne",
+          "sort": "votes_desc",
+          "limit": 60,
           "match": {
-            "votes_min": 1000
+            "year_min": 2000,
+            "year_max": 2009
+          }
+        },
+        {
+          "id": "kids-film-90erne",
+          "name": "80'erne og 90'erne",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "year_min": 1980,
+            "year_max": 1999
           }
         },
         {
           "id": "kids-film-klassikere",
-          "name": "Klassikere",
+          "name": "Gamle klassikere",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
-            "year_max": 1999
+            "year_max": 1979
           }
         },
         {
@@ -309,17 +321,43 @@
           "id": "kids-dk-film-populaere",
           "name": "Populære",
           "sort": "votes_desc",
-          "limit": 40,
+          "limit": 100,
           "home": true
         },
         {
           "id": "kids-dk-film-nye",
-          "name": "Nye",
+          "name": "Nye film",
           "sort": "available_desc",
-          "limit": 40,
+          "limit": 100,
           "match": {
             "year_min": 2010
-          }
+          },
+          "candidates": 400
+        },
+        {
+          "id": "kids-dk-film-komedier",
+          "name": "Komedier",
+          "match": {
+            "genres_any": [
+              "Comedy"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "kids-dk-film-eventyr",
+          "name": "Eventyr og fantasy",
+          "match": {
+            "genres_any": [
+              "Adventure",
+              "Fantasy"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
         },
         {
           "id": "kids-dk-film-tegnefilm",
@@ -336,10 +374,11 @@
           "id": "kids-dk-film-klassikere",
           "name": "Klassikere",
           "sort": "votes_desc",
-          "limit": 40,
+          "limit": 100,
           "match": {
             "year_max": 1999
-          }
+          },
+          "candidates": 400
         },
         {
           "id": "kids-dk-film-alle",
@@ -449,12 +488,12 @@
           "limit": 100
         },
         {
-          "id": "kids-serier-common-sense",
-          "name": "Anbefalet af Common Sense",
-          "sort": "most_voted",
+          "id": "kids-serier-nye",
+          "name": "Nye serier",
+          "sort": "year_desc",
           "limit": 100,
           "match": {
-            "commonsense": true
+            "year_min": 2018
           }
         },
         {
@@ -469,7 +508,7 @@
         {
           "id": "kids-serier-tegnefilm",
           "name": "Tegnefilm",
-          "sort": "votes_desc",
+          "sort": "most_voted",
           "limit": 100,
           "match": {
             "genres_any": [
@@ -478,22 +517,52 @@
           }
         },
         {
-          "id": "kids-serier-nye",
-          "name": "Nye",
-          "sort": "year_desc",
-          "limit": 100,
+          "id": "kids-serier-spilleserier",
+          "name": "Med rigtige mennesker",
           "match": {
-            "year_min": 2018
-          }
+            "genres_none": [
+              "Animation"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
         },
         {
-          "id": "kids-serier-bedst",
-          "name": "Bedst bedømte",
-          "sort": "rating_desc",
-          "limit": 100,
+          "id": "kids-serier-komedier",
+          "name": "Sjove serier",
           "match": {
-            "votes_min": 200
-          }
+            "genres_any": [
+              "Comedy"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "kids-serier-eventyr",
+          "name": "Eventyr og action",
+          "match": {
+            "genres_any": [
+              "Action & Adventure"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "kids-serier-fantasy",
+          "name": "Magi og fantasy",
+          "match": {
+            "genres_any": [
+              "Sci-Fi & Fantasy"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
         },
         {
           "id": "kids-serier-natur",
@@ -526,6 +595,34 @@
               }
             ]
           }
+        },
+        {
+          "id": "kids-serier-common-sense",
+          "name": "Anbefalet til børn",
+          "sort": "most_voted",
+          "limit": 100,
+          "match": {
+            "commonsense": true
+          }
+        },
+        {
+          "id": "kids-serier-bedst",
+          "name": "Bedst bedømte",
+          "sort": "rating_desc",
+          "limit": 100,
+          "match": {
+            "votes_min": 200
+          }
+        },
+        {
+          "id": "kids-serier-klassikere",
+          "name": "Klassikere",
+          "match": {
+            "year_max": 2005
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
         },
         {
           "id": "kids-serier-alle",
@@ -621,6 +718,16 @@
           "limit": 100
         },
         {
+          "id": "kids-dk-serier-nyere",
+          "name": "Nyere serier",
+          "match": {
+            "year_min": 2010
+          },
+          "sort": "year_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
           "id": "kids-dk-serier-tegnefilm",
           "name": "Tegnefilm",
           "sort": "votes_desc",
@@ -708,18 +815,6 @@
           }
         },
         {
-          "id": "kids-filmserier-frost",
-          "name": "Frost",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              386382
-            ]
-          }
-        },
-        {
           "id": "kids-filmserier-shrek",
           "name": "Shrek",
           "sort": "year_asc",
@@ -758,78 +853,6 @@
           }
         },
         {
-          "id": "kids-filmserier-biler",
-          "name": "Biler",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              87118
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-nemo",
-          "name": "Find Nemo og Doris",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              137697
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-monsters",
-          "name": "Monsters",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              137696
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-inderst-inde",
-          "name": "Inderst inde",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              1022790
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-vaiana",
-          "name": "Vaiana",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              1241984
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-madagascar",
-          "name": "Madagascar",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              14740
-            ]
-          }
-        },
-        {
           "id": "kids-filmserier-ice-age",
           "name": "Ice Age",
           "sort": "year_asc",
@@ -854,38 +877,14 @@
           }
         },
         {
-          "id": "kids-filmserier-trolls",
-          "name": "Trolls",
+          "id": "kids-filmserier-madagascar",
+          "name": "Madagascar",
           "sort": "year_asc",
           "limit": 30,
           "candidates": 20,
           "match": {
             "collections_any": [
-              489724
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-kaeledyr",
-          "name": "Kæledyrenes hemmelige liv",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              427084
-            ]
-          }
-        },
-        {
-          "id": "kids-filmserier-sing",
-          "name": "Sing",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              544670
+              14740
             ]
           }
         },
@@ -902,14 +901,14 @@
           }
         },
         {
-          "id": "kids-filmserier-lego",
-          "name": "LEGO",
+          "id": "kids-filmserier-trolls",
+          "name": "Trolls",
           "sort": "year_asc",
           "limit": 30,
           "candidates": 20,
           "match": {
             "collections_any": [
-              325470
+              489724
             ]
           }
         },
@@ -926,16 +925,34 @@
           }
         },
         {
-          "id": "kids-filmserier-frikadeller",
-          "name": "Det regner med frikadeller",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
+          "id": "kids-filmserier-disney-pixar",
+          "name": "Flere fra Disney og Pixar",
           "match": {
             "collections_any": [
+              386382,
+              87118,
+              137697,
+              137696,
+              1022790,
+              1241984
+            ]
+          },
+          "sort": "title",
+          "limit": 40
+        },
+        {
+          "id": "kids-filmserier-flere",
+          "name": "Flere tegnefilm",
+          "match": {
+            "collections_any": [
+              427084,
+              544670,
+              325470,
               177467
             ]
-          }
+          },
+          "sort": "title",
+          "limit": 40
         },
         {
           "id": "kids-filmserier-far-til-fire",
@@ -975,6 +992,155 @@
           }
         },
         {
+          "id": "kids-filmserier-danske-tegnefilm",
+          "name": "Cirkeline og Hugo",
+          "match": {
+            "collections_any": [
+              746130,
+              206449
+            ]
+          },
+          "sort": "title",
+          "limit": 40
+        },
+        {
+          "id": "kids-filmserier-alle",
+          "name": "Alle A–Å",
+          "sort": "title",
+          "limit": 3000,
+          "union": true
+        },
+        {
+          "id": "kids-filmserier-frost",
+          "name": "Frost",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              386382
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-biler",
+          "name": "Biler",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              87118
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-nemo",
+          "name": "Find Nemo og Doris",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              137697
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-monsters",
+          "name": "Monsters",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              137696
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-inderst-inde",
+          "name": "Inderst inde",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1022790
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-vaiana",
+          "name": "Vaiana",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1241984
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-kaeledyr",
+          "name": "Kæledyrenes hemmelige liv",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              427084
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-sing",
+          "name": "Sing",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              544670
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-lego",
+          "name": "LEGO",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              325470
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "kids-filmserier-frikadeller",
+          "name": "Det regner med frikadeller",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              177467
+            ]
+          },
+          "enabled": false
+        },
+        {
           "id": "kids-filmserier-cirkeline",
           "name": "Cirkeline",
           "sort": "year_asc",
@@ -984,7 +1150,8 @@
             "collections_any": [
               746130
             ]
-          }
+          },
+          "enabled": false
         },
         {
           "id": "kids-filmserier-hugo",
@@ -996,14 +1163,8 @@
             "collections_any": [
               206449
             ]
-          }
-        },
-        {
-          "id": "kids-filmserier-alle",
-          "name": "Alle A–Å",
-          "sort": "title",
-          "limit": 3000,
-          "union": true
+          },
+          "enabled": false
         }
       ],
       "curated": [
@@ -1069,6 +1230,20 @@
           }
         },
         {
+          "id": "kids-studier-disney-klassikere",
+          "name": "Disney-klassikere",
+          "match": {
+            "companies_any": [
+              "Walt Disney Pictures",
+              "Walt Disney Animation Studios",
+              "Walt Disney Productions"
+            ],
+            "year_max": 1989
+          },
+          "sort": "year_desc",
+          "limit": 100
+        },
+        {
           "id": "kids-studier-pixar",
           "name": "Pixar",
           "sort": "year_asc",
@@ -1102,6 +1277,17 @@
           }
         },
         {
+          "id": "kids-studier-sony",
+          "name": "Sony",
+          "sort": "votes_desc",
+          "limit": 40,
+          "match": {
+            "companies_any": [
+              "Sony Pictures Animation"
+            ]
+          }
+        },
+        {
           "id": "kids-studier-ghibli",
           "name": "Studio Ghibli",
           "sort": "year_asc",
@@ -1113,19 +1299,8 @@
           }
         },
         {
-          "id": "kids-studier-sony",
-          "name": "Sony Pictures Animation",
-          "sort": "votes_desc",
-          "limit": 40,
-          "match": {
-            "companies_any": [
-              "Sony Pictures Animation"
-            ]
-          }
-        },
-        {
           "id": "kids-studier-aardman",
-          "name": "Aardman (Wallace & Gromit)",
+          "name": "Wallace & Gromit og Aardman",
           "sort": "year_asc",
           "limit": 40,
           "match": {
@@ -1136,7 +1311,7 @@
         },
         {
           "id": "kids-studier-blue-sky",
-          "name": "Blue Sky",
+          "name": "Blue Sky (Ice Age)",
           "sort": "votes_desc",
           "limit": 40,
           "match": {
@@ -1246,6 +1421,42 @@
           }
         },
         {
+          "id": "kids-kanaler-nickelodeon",
+          "name": "Nickelodeon",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Nickelodeon"
+            ]
+          }
+        },
+        {
+          "id": "kids-kanaler-nick-jr",
+          "name": "Nick Jr.",
+          "match": {
+            "networks_any": [
+              "Nick Jr."
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 60,
+          "tmdb": {
+            "with_networks": "35"
+          }
+        },
+        {
+          "id": "kids-kanaler-cartoon-network",
+          "name": "Cartoon Network",
+          "sort": "votes_desc",
+          "limit": 60,
+          "match": {
+            "networks_any": [
+              "Cartoon Network"
+            ]
+          }
+        },
+        {
           "id": "kids-kanaler-disney-channel",
           "name": "Disney Channel",
           "sort": "votes_desc",
@@ -1258,24 +1469,13 @@
           }
         },
         {
-          "id": "kids-kanaler-nickelodeon",
-          "name": "Nickelodeon",
+          "id": "kids-kanaler-disney-plus",
+          "name": "Disney+",
           "sort": "votes_desc",
           "limit": 60,
           "match": {
             "networks_any": [
-              "Nickelodeon"
-            ]
-          }
-        },
-        {
-          "id": "kids-kanaler-cartoon-network",
-          "name": "Cartoon Network",
-          "sort": "votes_desc",
-          "limit": 60,
-          "match": {
-            "networks_any": [
-              "Cartoon Network"
+              "Disney+"
             ]
           }
         },
@@ -1291,14 +1491,18 @@
           }
         },
         {
-          "id": "kids-kanaler-disney-plus",
-          "name": "Disney+",
-          "sort": "votes_desc",
-          "limit": 60,
+          "id": "kids-kanaler-bbc",
+          "name": "CBeebies og CBBC",
           "match": {
             "networks_any": [
-              "Disney+"
+              "CBeebies",
+              "CBBC"
             ]
+          },
+          "sort": "votes_desc",
+          "limit": 60,
+          "tmdb": {
+            "with_networks": "166|15"
           }
         },
         {
@@ -1384,6 +1588,17 @@
               "Animation"
             ]
           }
+        },
+        {
+          "id": "kids-jul-spillefilm",
+          "name": "Med rigtige mennesker",
+          "match": {
+            "genres_none": [
+              "Animation"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100
         }
       ]
     },
@@ -1450,7 +1665,7 @@
       "rows": [
         {
           "id": "kids-julekalendere-alle",
-          "name": "Alle",
+          "name": "Alle julekalendere",
           "sort": "year_desc",
           "limit": 40,
           "home": true,
@@ -1467,21 +1682,21 @@
           "limit": 100
         },
         {
-          "id": "kids-julekalendere-klassikere",
-          "name": "Før 2000",
-          "sort": "year_asc",
-          "limit": 40,
-          "match": {
-            "year_max": 1999
-          }
-        },
-        {
           "id": "kids-julekalendere-nyere",
           "name": "Fra 2000",
           "sort": "year_desc",
           "limit": 40,
           "match": {
             "year_min": 2000
+          }
+        },
+        {
+          "id": "kids-julekalendere-klassikere",
+          "name": "Før 2000",
+          "sort": "year_asc",
+          "limit": 40,
+          "match": {
+            "year_max": 1999
           }
         }
       ],
@@ -1588,9 +1803,12 @@
         },
         {
           "id": "unge-film-nye",
-          "name": "Nye",
+          "name": "Nye film",
           "sort": "available_desc",
-          "available_in": ["DK", "US"],
+          "available_in": [
+            "DK",
+            "US"
+          ],
           "limit": 100,
           "home": true,
           "match": {
@@ -1631,87 +1849,38 @@
           "limit": 80,
           "home": true,
           "match": {
-            "title_contains_any": [
-              "Harry Potter",
-              "Percy Jackson",
-              "Narnia",
-              "Star Wars",
-              "Jumanji",
-              "Indiana Jones",
-              "Spider-Man",
-              "Back to the Future",
-              "Pirates of the Caribbean",
-              "Night at the Museum"
-            ]
-          }
-        },
-        {
-          "id": "unge-film-utrolige",
-          "name": "De Utrolige",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              468222
-            ]
-          }
-        },
-        {
-          "id": "unge-film-zootropolis",
-          "name": "Zootropolis",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              1084247
-            ]
-          }
-        },
-        {
-          "id": "unge-film-croods",
-          "name": "The Croods",
-          "sort": "year_asc",
-          "limit": 30,
-          "candidates": 20,
-          "match": {
-            "collections_any": [
-              464577
-            ]
-          }
-        },
-        {
-          "id": "unge-film-laika",
-          "name": "LAIKA",
-          "sort": "year_asc",
-          "limit": 20,
-          "match": {
-            "companies_any": [
-              "LAIKA"
-            ]
-          }
-        },
-        {
-          "id": "unge-film-eventyr",
-          "name": "Eventyr og fantasy",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "genres_any": [
-              "Adventure",
-              "Fantasy"
-            ]
-          }
-        },
-        {
-          "id": "unge-film-scifi",
-          "name": "Science fiction",
-          "sort": "votes_desc",
-          "limit": 100,
-          "match": {
-            "genres_any": [
-              "Science Fiction"
+            "any": [
+              {
+                "title_contains_any": [
+                  "Harry Potter",
+                  "Percy Jackson",
+                  "Narnia",
+                  "Star Wars",
+                  "Jumanji",
+                  "Indiana Jones",
+                  "Spider-Man",
+                  "Back to the Future",
+                  "Pirates of the Caribbean",
+                  "Night at the Museum"
+                ]
+              },
+              {
+                "collections_any": [
+                  1241,
+                  435259,
+                  420,
+                  10,
+                  495527,
+                  84,
+                  264,
+                  295,
+                  85943,
+                  131635,
+                  468222,
+                  1084247,
+                  464577
+                ]
+              }
             ]
           }
         },
@@ -1728,6 +1897,41 @@
           }
         },
         {
+          "id": "unge-film-eventyr",
+          "name": "Eventyr og fantasy",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Adventure",
+              "Fantasy"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-action",
+          "name": "Action",
+          "match": {
+            "genres_any": [
+              "Action"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "unge-film-scifi",
+          "name": "Science fiction",
+          "sort": "votes_desc",
+          "limit": 100,
+          "match": {
+            "genres_any": [
+              "Science Fiction"
+            ]
+          }
+        },
+        {
           "id": "unge-film-tegnefilm",
           "name": "Tegnefilm",
           "sort": "votes_desc",
@@ -1735,6 +1939,41 @@
           "match": {
             "genres_any": [
               "Animation"
+            ]
+          }
+        },
+        {
+          "id": "unge-film-drama",
+          "name": "Drama",
+          "match": {
+            "genres_any": [
+              "Drama"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "unge-film-romantik",
+          "name": "Romantik",
+          "match": {
+            "genres_any": [
+              "Romance"
+            ]
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
+          "id": "unge-film-laika",
+          "name": "Dukkefilm fra LAIKA",
+          "sort": "year_asc",
+          "limit": 20,
+          "match": {
+            "companies_any": [
+              "LAIKA"
             ]
           }
         },
@@ -1748,11 +1987,60 @@
           }
         },
         {
+          "id": "unge-film-klassikere",
+          "name": "90'erne og før",
+          "match": {
+            "year_max": 1999
+          },
+          "sort": "votes_desc",
+          "limit": 100,
+          "candidates": 400
+        },
+        {
           "id": "unge-film-alle",
           "name": "Alle A–Å",
           "sort": "title",
           "limit": 3000,
           "union": true
+        },
+        {
+          "id": "unge-film-utrolige",
+          "name": "De Utrolige",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              468222
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "unge-film-zootropolis",
+          "name": "Zootropolis",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              1084247
+            ]
+          },
+          "enabled": false
+        },
+        {
+          "id": "unge-film-croods",
+          "name": "The Croods",
+          "sort": "year_asc",
+          "limit": 30,
+          "candidates": 20,
+          "match": {
+            "collections_any": [
+              464577
+            ]
+          },
+          "enabled": false
         }
       ]
     },
@@ -1885,6 +2173,18 @@
           "limit": 100
         },
         {
+          "id": "unge-serier-tegnefilm",
+          "name": "Tegnefilm og anime",
+          "sort": "votes_desc",
+          "limit": 100,
+          "home": true,
+          "match": {
+            "genres_any": [
+              "Animation"
+            ]
+          }
+        },
+        {
           "id": "unge-serier-eventyr",
           "name": "Eventyr og fantasy",
           "sort": "votes_desc",
@@ -1908,16 +2208,15 @@
           }
         },
         {
-          "id": "unge-serier-tegnefilm",
-          "name": "Tegnefilm og anime",
-          "sort": "votes_desc",
-          "limit": 100,
-          "home": true,
+          "id": "unge-serier-drama",
+          "name": "Drama",
           "match": {
             "genres_any": [
-              "Animation"
+              "Drama"
             ]
-          }
+          },
+          "sort": "votes_desc",
+          "limit": 100
         },
         {
           "id": "unge-serier-alle",

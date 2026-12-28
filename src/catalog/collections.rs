@@ -40,8 +40,10 @@ const FAMILY_ROW_MIN: usize = 5;
 
 type Hub = (&'static str, &'static str, &'static [&'static str]);
 
-/// Its tiles open as a page like the front page, with a row for each theme.
 const STREAMING_ID: &str = "media-manager-streaming";
+/// The tiles of these open as a page like the front page, a row for each
+/// theme. The rest have one or two rows each and stay a grid with tabs.
+const PAGES: &[&str] = &["media-manager-libraries", "media-manager-kids", STREAMING_ID];
 
 const STREAMING: &[Hub] = &[
     ("mm-hub-dr", "DR", &["streaming-nyt-pa-drtv", "streaming-dr"]),
@@ -65,13 +67,19 @@ const KIDS_HUBS: &[Hub] = &[
     (
         "mm-kidshub-disney",
         "Disney",
-        &["kids-studier-disney", "kids-kanaler-disney-plus", "kids-kanaler-disney-junior", "kids-kanaler-disney-channel"],
+        &[
+            "kids-studier-disney",
+            "kids-studier-disney-klassikere",
+            "kids-kanaler-disney-plus",
+            "kids-kanaler-disney-junior",
+            "kids-kanaler-disney-channel",
+        ],
     ),
     ("mm-kidshub-pixar", "Pixar", &["kids-studier-pixar"]),
     ("mm-kidshub-dreamworks", "DreamWorks", &["kids-studier-dreamworks"]),
     ("mm-kidshub-illumination", "Illumination", &["kids-studier-illumination"]),
     ("mm-kidshub-ghibli", "Studio Ghibli", &["kids-studier-ghibli"]),
-    ("mm-kidshub-nickelodeon", "Nickelodeon", &["kids-kanaler-nickelodeon"]),
+    ("mm-kidshub-nickelodeon", "Nickelodeon", &["kids-kanaler-nickelodeon", "kids-kanaler-nick-jr"]),
     ("mm-kidshub-cartoon-network", "Cartoon Network", &["kids-kanaler-cartoon-network"]),
     ("mm-kidshub-dr-ultra", "DR Ultra", &["unge-serier-dr-ultra"]),
 ];
@@ -238,9 +246,11 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
             folders.retain(|f| !f.sources.is_empty());
         }
         let folders: Vec<Value> = folders.iter().map(|f| tile(f, profile, base, art)).collect();
+        // Without everything on each service its tiles have few rows too.
+        let page = PAGES.contains(&id) && (id != STREAMING_ID || live.services_shown());
         out.push(json!({
             "id": id, "title": title, "pinToTop": pinned, "focusGlowEnabled": true,
-            "viewMode": if id == STREAMING_ID && live.services_shown() { "FOLLOW_LAYOUT" } else { "TABBED_GRID" }, "showAllTab": false, "folders": folders,
+            "viewMode": if page { "FOLLOW_LAYOUT" } else { "TABBED_GRID" }, "showAllTab": false, "folders": folders,
         }));
     };
     if profile.children() {
