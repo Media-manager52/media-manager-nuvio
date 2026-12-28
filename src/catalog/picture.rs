@@ -20,7 +20,7 @@ use crate::{app::App, catalog::data::Item};
 static FONT: &[u8] = include_bytes!("../../assets/Inter-SemiBold.ttf");
 const TMDB: &str = "https://image.tmdb.org/t/p/";
 /// Part of a kept picture's name: a new look draws them all again.
-const LOOK: &str = "2";
+const LOOK: &str = "3";
 const LONGEST_TEXT: usize = 80;
 const LARGEST: usize = 8 << 20;
 const KEPT_DAYS: u64 = 30;
@@ -180,7 +180,7 @@ async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
             ensure!(picture?, "TMDB no longer has the picture");
             // Dark at the bottom, so any title can be read. The short text is a
             // quiet line under the title.
-            let under = if badge.is_empty() { 26 } else { 58 };
+            let under = if badge.is_empty() { 26 } else { 70 };
             let mut graph = String::from(
                 "[0:v]scale=640:360:force_original_aspect_ratio=increase,crop=640:360,setsar=1[b];\
                  [1:v]format=rgba,geq=r=4:g=10:b=7:a='240*pow(max(0,(Y-120)/240),1.2)',scale=640:360[s];[b][s]overlay",
@@ -202,7 +202,7 @@ async fn draw(app: &App, work: &Path, drawing: &Drawing<'_>) -> Result<()> {
             if !badge.is_empty() {
                 tokio::fs::write(work.join("badge.txt"), badge).await?;
                 graph.push_str(
-                    ",drawtext=fontfile=font.ttf:textfile=badge.txt:expansion=none:fontcolor=white@0.82:fontsize=22:x=28:y=h-24-ascent",
+                    ",drawtext=fontfile=font.ttf:textfile=badge.txt:expansion=none:fontcolor=white@0.9:fontsize=30:x=28:y=h-26-ascent",
                 );
             }
             ffmpeg(work, &inputs, &graph).await?;
