@@ -42,6 +42,9 @@ fn query(provider: u32, kind: Kind, today: NaiveDate) -> Query {
     .into()
 }
 
+/// So many titles without an answer are left for the next night.
+const A_FEW: usize = 50;
+
 /// What went wrong. A service that does not answer keeps yesterday's titles.
 pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>> {
     if app.config.keys.tmdb.is_empty() {
@@ -58,7 +61,7 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
         let mut ids = Vec::new();
         match tmdb.discover_all(shelf.kind, &query(shelf.provider, shelf.kind, today), &mut ids).await {
             // Nothing at all is a mistake at TMDB, not a service without titles.
-            Ok(()) if ids.is_empty() && saved.rows.get(&shelf.id).is_some_and(|old| !old.is_empty()) => {
+            Ok(()) if ids.is_empty() => {
                 problems.push(format!("{} beholder gårsdagens titler: TMDB gav en tom liste", shelf.name));
             }
             Ok(()) => {
@@ -96,7 +99,7 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
             wanted.push(name);
         }
     }
-    saved.unfinished = saved.unfinished || wanted.iter().any(|name| !saved.titles.contains_key(*name));
+    saved.unfinished = saved.unfinished || unknown(&saved) > 0;
     save(app, &saved)?;
 
     let settings = settings::load(&settings::path(app, Profile::Main))?;
@@ -137,12 +140,22 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
         }
     }
     // A few titles without an answer wait for the next night.
-    saved.unfinished = tmdb.down() || services::lists().any(|list| !saved.rows.contains_key(&list.id));
+    saved.unfinished = tmdb.down() || unknown(&saved) > A_FEW;
     save(app, &saved)?;
     if unanswered > 0 {
         problems.push(format!("{unanswered} titler på streamingtjenesterne kunne ikke slås op"));
     }
     Ok(problems)
+}
+
+/// Titles that have never been looked up. A list that has never been fetched
+/// counts as many.
+fn unknown(saved: &Saved) -> usize {
+    let list = |id: &String| match saved.rows.get(id).filter(|keys| !keys.is_empty()) {
+        Some(keys) => keys.iter().filter(|key| !saved.titles.contains_key(*key)).count(),
+        None => A_FEW + 1,
+    };
+    services::lists().map(|shelf| list(&shelf.id)).sum()
 }
 
 fn save(app: &App, saved: &Saved) -> Result<()> {
