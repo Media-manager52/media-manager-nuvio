@@ -356,7 +356,8 @@ async fn whole_streaming_services() {
     // DR has much that IMDb does not know.
     world.lock().unwrap().films.insert(3, json!({"title": "Kun hos DR", "release_date": "2020-01-01"}));
     world.lock().unwrap().found.push(3);
-    let row = |id: &str| crate::catalog::services::current(&app).row(id).iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    let row =
+        |id: &str| crate::catalog::services::current(&app).row(id).unwrap().items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert!(services::run(&app, &tmdb(&world), today()).await.unwrap().is_empty());
     assert_eq!(row("alt-dr-film"), ["tt1", "tt2", "tmdb:3"]);
 

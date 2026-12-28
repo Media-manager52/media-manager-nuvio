@@ -2861,7 +2861,7 @@
         },
         {
           "id": "streaming-netflix",
-          "name": "Netflix",
+          "name": "Serier fra Netflix",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2881,7 +2881,7 @@
         },
         {
           "id": "streaming-hbo-max",
-          "name": "HBO Max",
+          "name": "Serier fra HBO Max",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2903,7 +2903,7 @@
         },
         {
           "id": "streaming-disney",
-          "name": "Disney+",
+          "name": "Serier fra Disney+",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2923,7 +2923,7 @@
         },
         {
           "id": "streaming-prime-video",
-          "name": "Prime Video",
+          "name": "Serier fra Prime Video",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2944,7 +2944,7 @@
         },
         {
           "id": "streaming-apple-tv",
-          "name": "Apple TV+",
+          "name": "Serier fra Apple TV+",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2965,7 +2965,7 @@
         },
         {
           "id": "streaming-viaplay",
-          "name": "Viaplay",
+          "name": "Serier fra Viaplay",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2979,7 +2979,7 @@
         },
         {
           "id": "streaming-dr",
-          "name": "DR",
+          "name": "Serier fra DR",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -2994,7 +2994,7 @@
         },
         {
           "id": "streaming-tv-2",
-          "name": "TV 2",
+          "name": "Serier fra TV 2",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -3008,7 +3008,7 @@
         },
         {
           "id": "streaming-paramount",
-          "name": "Paramount+",
+          "name": "Serier fra Paramount+",
           "sort": "votes_desc",
           "limit": 100,
           "match": {
@@ -3110,7 +3110,7 @@
         },
         {
           "id": "streaming-bbc",
-          "name": "BBC",
+          "name": "Serier fra BBC",
           "sort": "votes_desc",
           "limit": 100,
           "match": {

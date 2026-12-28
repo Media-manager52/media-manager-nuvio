@@ -67,7 +67,7 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
     let mut catalogs = listed(&view, viewer.person.profile, !app.config.keys.tmdb.is_empty(), month, &filled);
     if viewer.person.profile == Profile::Main {
         let services = services::current(app);
-        catalogs.extend(services::rows().filter(|shelf| !services.row(&shelf.id).is_empty()).map(|shelf| {
+        catalogs.extend(services.shelves.iter().map(|shelf| {
             let mut extra = vec![json!({ "name": "skip", "isRequired": false })];
             extra.extend(
                 services
@@ -76,7 +76,7 @@ pub async fn manifest(app: &App, viewer: &Viewer) -> Value {
                     .filter(|g| !g.is_empty())
                     .map(|g| json!({ "name": "genre", "isRequired": false, "options": g })),
             );
-            json!({ "type": services::SHELF, "id": shelf.id, "name": shelf.name, "showInHome": false, "extra": extra })
+            json!({ "type": shelf.service, "id": shelf.id, "name": shelf.name, "showInHome": false, "extra": extra })
         }));
     }
     front::apply(app, viewer.person.profile, &view, month, &mut catalogs);
@@ -304,18 +304,13 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
     let view = data::view(app, profile);
     let first_page = extra.is_empty();
     let extra = Extra::parse(extra);
-    if let Some(shelf) = services::rows().find(|shelf| shelf.id == id) {
-        // Children only see what their own catalog holds.
-        if profile.children() || (kind != services::SHELF && kind != shelf.kind.as_str()) {
-            return Ok(None);
-        }
-        let services = services::current(app);
-        let items = services.row(id).iter().map(AsRef::as_ref).filter(|item| extra.has_genre(item));
-        let metas = page(items, Some(shelf.kind), extra.skip);
-        if first_page {
-            warm(app, viewer, &metas);
-        }
-        return Ok(Some(json!({ "metas": metas })));
+    // Children only see what their own catalog holds. A page has many rows, so
+    // no title pages are fetched ahead for them.
+    if !profile.children()
+        && let Some(shelf) = services::current(app).row(id)
+    {
+        let items = shelf.items.iter().map(AsRef::as_ref).filter(|item| extra.has_genre(item));
+        return Ok(Some(json!({ "metas": page(items, None, extra.skip) })));
     }
     let Some(source) = source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id) else { return Ok(None) };
     let metas = match source {

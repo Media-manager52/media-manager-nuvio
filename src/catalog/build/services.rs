@@ -50,9 +50,9 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
         None
     });
     let mut saved = saved.take().unwrap_or_default();
-    for shelf in services::rows() {
+    for shelf in services::lists() {
         let mut ids = Vec::new();
-        match tmdb.discover_all(shelf.kind, &query(shelf.service.provider, shelf.kind, today), &mut ids).await {
+        match tmdb.discover_all(shelf.kind, &query(shelf.provider, shelf.kind, today), &mut ids).await {
             Ok(()) => {
                 let mut seen = HashSet::new();
                 let keys = ids.into_iter().filter(|id| seen.insert(*id)).map(|id| key(shelf.kind, id)).collect();
@@ -76,7 +76,7 @@ pub async fn run(app: &App, tmdb: &Tmdb, today: NaiveDate) -> Result<Vec<String>
     let mut wanted = Vec::new();
     // In row order: what people see first is there first.
     let longest = saved.rows.values().map(Vec::len).max().unwrap_or(0);
-    let lists: Vec<Vec<String>> = services::rows().filter_map(|shelf| saved.rows.get(&shelf.id).cloned()).collect();
+    let lists: Vec<Vec<String>> = services::lists().filter_map(|shelf| saved.rows.get(&shelf.id).cloned()).collect();
     for name in (0..longest).flat_map(|place| lists.iter().filter_map(move |list| list.get(place))) {
         if !seen.insert(name) {
             continue;

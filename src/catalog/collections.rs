@@ -40,6 +40,9 @@ const FAMILY_ROW_MIN: usize = 5;
 
 type Hub = (&'static str, &'static str, &'static [&'static str]);
 
+/// Its tiles open as a page like the front page, with a row for each theme.
+const STREAMING_ID: &str = "media-manager-streaming";
+
 const STREAMING: &[Hub] = &[
     ("mm-hub-dr", "DR", &["streaming-nyt-pa-drtv", "streaming-dr"]),
     ("mm-hub-tv2", "TV 2", &["streaming-nyt-pa-tv-2-play", "streaming-tv-2"]),
@@ -199,10 +202,13 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
                     .filter(|(library, row)| shown(row) && tabs.insert(tab(library, row)))
                     .map(|(library, row)| source(library, row))
                     .collect();
-                // After what is new there, before the channel's own.
+                // What is new there first, then the themes, the channel's own
+                // and at last everything.
                 let place = usize::from(rows[0].starts_with("streaming-nyt-") && sources.first().is_some_and(|s| s.row == rows[0]));
-                let whole = live.services.of_tile(id).into_iter();
-                sources.splice(place..place, whole.map(|s| Source { shelf: services::SHELF.into(), row: s.id, teen: false }));
+                let source = |s: &services::Shelf| Source { shelf: s.service.into(), row: s.id.clone(), teen: false };
+                let (whole, themes): (Vec<_>, Vec<_>) = live.services.of_tile(id).partition(|s| s.whole());
+                sources.splice(place..place, themes.into_iter().map(source));
+                sources.extend(whole.into_iter().map(source));
                 Folder { id: id.to_string(), title: title.to_string(), emoji: "📺", sources, ..Default::default() }
             })
             .collect()
@@ -234,7 +240,7 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
         let folders: Vec<Value> = folders.iter().map(|f| tile(f, profile, base, art)).collect();
         out.push(json!({
             "id": id, "title": title, "pinToTop": pinned, "focusGlowEnabled": true,
-            "viewMode": "TABBED_GRID", "showAllTab": false, "folders": folders,
+            "viewMode": if id == STREAMING_ID && live.services_shown() { "FOLLOW_LAYOUT" } else { "TABBED_GRID" }, "showAllTab": false, "folders": folders,
         }));
     };
     if profile.children() {
@@ -242,13 +248,17 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
         add("media-manager-kids-hubs", "Kanaler & Studier", false, hubs(KIDS_HUBS));
     } else {
         add("media-manager-libraries", "Biblioteker", true, libraries);
-        add("media-manager-streaming", "Streaming", false, hubs(STREAMING));
+        add(STREAMING_ID, "Streaming", false, hubs(STREAMING));
         add("media-manager-wrestling", "Kampsport", false, sports());
     }
     Value::Array(out)
 }
 
 impl Live {
+    fn services_shown(&self) -> bool {
+        !self.services.shelves.is_empty()
+    }
+
     fn sports_tile(&self, tile: &str) -> bool {
         self.tmdb || !tile.starts_with("mm-wrestling-")
     }

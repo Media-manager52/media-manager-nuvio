@@ -223,7 +223,7 @@ fn a_service_tile_has_everything_after_what_is_new() {
     let snapshot = Snapshot { catalogs, ..Default::default() };
     let saved = json!({"rows": {"alt-dr-serier": ["series 1"], "alt-dr-film": ["movie 2"], "alt-paramount-film": ["movie 2"]},
         "titles": {"series 1": {"item": {"id": "tt1"}}, "movie 2": {"item": {"id": "tt2"}}}});
-    let services = Arc::new(Services::new(serde_json::from_value(saved).unwrap()));
+    let services = Arc::new(Services::new(serde_json::from_value(saved).unwrap(), 2026));
     let (_dir, app) = app_with(&[]);
     let got = build(&settings, &snapshot, Profile::Main, BASE, &Art::read(&app, Profile::Main), &Live { services, ..Default::default() });
     let rows = |tile: &str| -> Vec<String> {
@@ -237,14 +237,8 @@ fn a_service_tile_has_everything_after_what_is_new() {
             .collect()
     };
     let library = "Streaming og kanaler";
-    assert_eq!(
-        rows("mm-hub-dr"),
-        [
-            format!("{library}/streaming-nyt-pa-drtv"),
-            "Alt på streaming/alt-dr-serier".into(),
-            "Alt på streaming/alt-dr-film".into(),
-            format!("{library}/streaming-dr")
-        ]
-    );
-    assert_eq!(rows("mm-hub-paramount"), ["Alt på streaming/alt-paramount-film".to_string(), format!("{library}/streaming-paramount")]);
+    let dr = ["streaming-nyt-pa-drtv", "streaming-dr"].map(|row| format!("{library}/{row}"));
+    assert_eq!(rows("mm-hub-dr"), [dr[0].as_str(), &dr[1], "DRTV/alt-dr-serier", "DRTV/alt-dr-film"]);
+    assert_eq!(rows("mm-hub-paramount"), [format!("{library}/streaming-paramount"), "SkyShowtime/alt-paramount-film".into()]);
+    assert_eq!((&got[0]["viewMode"], &got[1]["viewMode"]), (&json!("TABBED_GRID"), &json!("FOLLOW_LAYOUT")));
 }
