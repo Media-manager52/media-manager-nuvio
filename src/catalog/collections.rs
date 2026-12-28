@@ -206,7 +206,7 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
                 // and at last everything.
                 let place = usize::from(rows[0].starts_with("streaming-nyt-") && sources.first().is_some_and(|s| s.row == rows[0]));
                 let source = |s: &services::Shelf| Source { shelf: s.service.into(), row: s.id.clone(), teen: false };
-                let (whole, themes): (Vec<_>, Vec<_>) = live.services.of_tile(id).partition(|s| s.whole());
+                let (whole, themes): (Vec<_>, Vec<_>) = live.services.of_tile(id).partition(|s| s.whole);
                 sources.splice(place..place, themes.into_iter().map(source));
                 sources.extend(whole.into_iter().map(source));
                 Folder { id: id.to_string(), title: title.to_string(), emoji: "📺", sources, ..Default::default() }

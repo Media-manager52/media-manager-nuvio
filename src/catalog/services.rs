@@ -1,6 +1,6 @@
 //! Everything a streaming service shows in Denmark. These rows are kept apart
 //! from the catalogs: there are tens of thousands of titles, and the night
-//! job, the children's rules and the search ahead must not work through them.
+//! job and the children's rules must not work through them.
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -21,19 +21,21 @@ pub struct Service {
     pub name: &'static str,
     /// TMDB's number for the service in Denmark.
     pub provider: u32,
+    /// The themes it is known for. They come right after what is new.
+    known_for: &'static [&'static str],
 }
 
 pub const ALL: [Service; 9] = [
-    Service { tile: "mm-hub-dr", name: "DRTV", provider: 620 },
-    Service { tile: "mm-hub-tv2", name: "TV 2", provider: 383 },
-    Service { tile: "mm-hub-netflix", name: "Netflix", provider: 8 },
-    Service { tile: "mm-hub-disney", name: "Disney+", provider: 337 },
-    Service { tile: "mm-hub-hbo-max", name: "HBO Max", provider: 1899 },
-    Service { tile: "mm-hub-apple-tv", name: "Apple TV+", provider: 350 },
-    Service { tile: "mm-hub-prime", name: "Prime Video", provider: 119 },
-    Service { tile: "mm-hub-viaplay", name: "Viaplay", provider: 76 },
+    Service { tile: "mm-hub-dr", name: "DRTV", provider: 620, known_for: &["dansk", "krimi", "dokumentar", "norden", "familie"] },
+    Service { tile: "mm-hub-tv2", name: "TV 2", provider: 383, known_for: &["dansk", "krimi", "reality", "norden"] },
+    Service { tile: "mm-hub-netflix", name: "Netflix", provider: 8, known_for: &["bedst", "krimi", "korea", "virkelig", "anime"] },
+    Service { tile: "mm-hub-disney", name: "Disney+", provider: 337, known_for: &["familie", "action", "scifi", "bedst"] },
+    Service { tile: "mm-hub-hbo-max", name: "HBO Max", provider: 1899, known_for: &["bedst", "drama", "scifi", "krimi"] },
+    Service { tile: "mm-hub-apple-tv", name: "Apple TV+", provider: 350, known_for: &["bedst", "scifi", "drama", "komedie"] },
+    Service { tile: "mm-hub-prime", name: "Prime Video", provider: 119, known_for: &["action", "krimi", "bedst", "komedie"] },
+    Service { tile: "mm-hub-viaplay", name: "Viaplay", provider: 76, known_for: &["norden", "dansk", "krimi", "action"] },
     // Paramount's own service in Denmark.
-    Service { tile: "mm-hub-paramount", name: "SkyShowtime", provider: 1773 },
+    Service { tile: "mm-hub-paramount", name: "SkyShowtime", provider: 1773, known_for: &["krimi", "action", "bedst", "drama"] },
 ];
 
 /// One of the two lists TMDB gives for each service.
@@ -65,22 +67,51 @@ const LONGEST: usize = 500;
 /// can have a perfect rating.
 const BEST_KNOWN: usize = 400;
 
+/// So many titles at the start of a row are on the screen at once. What an
+/// earlier row starts with comes after them in the genre rows, so the page does
+/// not show the same ten titles all the way down.
+const ON_SCREEN: usize = 8;
+
 /// The rows with a theme, in order: the end of the id, the name and TMDB's genres.
-const THEMES: [(&str, &str, &[&str]); 13] = [
+const THEMES: [(&str, &str, &[&str]); 21] = [
     ("populaert", "Populært lige nu", &[]),
+    ("nye-serier", "Nye serier", &[]),
     ("nye-film", "Nye film", &[]),
-    ("dansk", "Dansk", &[]),
+    ("dansk", "Danske film og serier", &[]),
     ("bedst", "Højest vurderet", &[]),
     ("krimi", "Krimi og thriller", &["Crime", "Mystery", "Thriller"]),
     ("komedie", "Komedie", &["Comedy"]),
     ("drama", "Drama", &["Drama"]),
     ("action", "Action og eventyr", &["Action", "Adventure", "Action & Adventure"]),
     ("scifi", "Science fiction og fantasy", &["Science Fiction", "Fantasy", "Sci-Fi & Fantasy"]),
+    ("norden", "Fra resten af Norden", &[]),
+    ("romantik", "Romantik", &["Romance"]),
     ("gyser", "Gyser", &["Horror"]),
+    ("historie", "Krig og historie", &["War", "History", "War & Politics"]),
     ("dokumentar", "Dokumentar", &["Documentary"]),
+    ("virkelig", "Virkelige forbrydelser", &["Crime"]),
     ("reality", "Reality og talkshow", &["Reality", "Talk"]),
-    ("familie", "Børn og familie", &["Kids", "Family"]),
+    ("korea", "Fra Korea", &[]),
+    ("anime", "Anime", &["Animation"]),
+    ("korte", "Film på højst halvanden time", &[]),
+    ("klassikere", "Klassikere", &[]),
 ];
+const FAMILY: (&str, &str, &[&str]) = ("familie", "Børn og familie", &["Kids", "Family"]);
+/// These start every page.
+const FIRST: [&str; 3] = ["populaert", "nye-serier", "nye-film"];
+/// Rows of wide pictures.
+const WIDE: [&str; 2] = ["populaert", "bedst"];
+
+/// The themes in the order of one service's page.
+fn themes(service: &Service) -> Vec<(&'static str, &'static str, &'static [&'static str])> {
+    let mut all: Vec<_> = THEMES.into_iter().chain([FAMILY]).collect();
+    // Stable: the others keep their order.
+    all.sort_by_key(|(word, ..)| {
+        let place = |list: &[&str]| list.iter().position(|w| w == word);
+        place(&FIRST).or(place(service.known_for).map(|n| FIRST.len() + n)).unwrap_or(usize::MAX)
+    });
+    all
+}
 
 /// A row on a service's page.
 #[derive(Clone)]
@@ -90,61 +121,85 @@ pub struct Shelf {
     /// What it is listed under in Discover.
     pub service: &'static str,
     pub tile: &'static str,
-    pub items: Vec<Arc<Item>>,
-}
-
-impl Shelf {
     /// "Alle serier" and "Alle film" come last on the page.
-    pub fn whole(&self) -> bool {
-        self.id.ends_with("-serier") || self.id.ends_with("-film") && !self.id.ends_with("-nye-film")
-    }
+    pub whole: bool,
+    /// Its cards are wide pictures.
+    pub wide: bool,
+    pub items: Vec<Arc<Item>>,
 }
 
 /// The rows of one service, from its series and films, both most
 /// popular first.
 fn shelves(service: &'static Service, series: Vec<Arc<Item>>, films: Vec<Arc<Item>>, year: i32) -> Vec<Shelf> {
-    let shelf = |word: &str, name: &str, items| Shelf {
+    let shelf = |word: &str, name: &str, whole, items| Shelf {
         id: row_id(service, word),
         name: name.into(),
         service: service.name,
         tile: service.tile,
+        whole,
+        wide: !whole && WIDE.contains(&word),
         items,
     };
-    let mixed = in_turn(&series, &films);
-    let has = |item: &Item, any: &[&str]| item.genres.iter().any(|g| any.contains(&g.as_str()));
-    let small_children = |item: &Item| has(item, &["Kids"]) || has(item, &["Animation"]) && has(item, &["Family"]);
-    let from = |item: &Item| item.release_info.get(..4).and_then(|y| y.parse::<i32>().ok()).unwrap_or(0);
+    // A card without a picture is only for the rows with everything.
+    let mixed: Vec<_> = in_turn(&series, &films).into_iter().filter(|item| !item.poster.is_empty()).collect();
+    let mut on_screen: HashSet<(String, String)> = HashSet::new();
+    let own = |item: &Item| (item.r#type.clone(), item.id.clone());
     let mut out = Vec::new();
-    for (word, name, genres) in THEMES {
-        let mut items: Vec<Arc<Item>> = match word {
-            "populaert" => mixed.clone(),
-            "nye-film" => films.iter().filter(|item| from(item) >= year - 1).cloned().collect(),
-            "dansk" => mixed.iter().filter(|item| item.language == "da").cloned().collect(),
-            "bedst" => {
-                let mut best: Vec<_> =
-                    mixed.iter().take(BEST_KNOWN).filter(|item| item.imdb_rating.is_some_and(|r| r >= 7.5)).cloned().collect();
-                best.sort_by(|a, b| b.imdb_rating.unwrap_or(0.0).total_cmp(&a.imdb_rating.unwrap_or(0.0)));
-                best
-            }
-            // A cartoon is not what one looks for under comedy, and a true
-            // crime story is a documentary.
-            "familie" | "dokumentar" | "reality" => mixed.iter().filter(|item| has(item, genres)).cloned().collect(),
-            _ => {
-                let other = |item: &Item| small_children(item) || has(item, &["Documentary", "Reality", "Talk"]);
-                mixed.iter().filter(|item| has(item, genres) && !other(item)).cloned().collect()
-            }
-        };
+    for (word, name, genres) in themes(service) {
+        let mut items: Vec<Arc<Item>> = mixed
+            .iter()
+            .enumerate()
+            .filter(|(place, item)| belongs(word, genres, item, *place, year))
+            .map(|(_, item)| item.clone())
+            .collect();
+        if word == "bedst" {
+            items.sort_by(|a, b| b.imdb_rating.unwrap_or(0.0).total_cmp(&a.imdb_rating.unwrap_or(0.0)));
+        } else if !genres.is_empty() {
+            let (new, shown): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| !on_screen.contains(&own(item)));
+            items = new;
+            let place = items.len().min(ON_SCREEN);
+            items.splice(place..place, shown);
+        }
         items.truncate(LONGEST);
         if items.len() >= FEWEST {
-            out.push(shelf(word, name, items));
+            on_screen.extend(items.iter().take(ON_SCREEN).map(|item| own(item)));
+            out.push(shelf(word, name, false, items));
         }
     }
     for (word, name, items) in [("serier", "Alle serier", series), ("film", "Alle film", films)] {
         if !items.is_empty() {
-            out.push(shelf(word, name, items));
+            out.push(shelf(word, name, true, items));
         }
     }
     out
+}
+
+/// `place`: how far down the service's list of popular titles it is.
+fn belongs(word: &str, genres: &[&str], item: &Item, place: usize, year: i32) -> bool {
+    let has = |any: &[&str]| item.genres.iter().any(|g| any.contains(&g.as_str()));
+    let small_children = has(&["Kids"]) || has(&["Animation"]) && has(&["Family"]);
+    let from = item.release_info.get(..4).and_then(|y| y.parse::<i32>().ok());
+    let new = from.is_some_and(|from| from >= year - 1);
+    let film = item.is(Kind::Movie);
+    let rated = |least: f64| item.imdb_rating.is_some_and(|rating| rating >= least);
+    let picture = !item.background.is_empty() || !item.wide.is_empty();
+    match word {
+        "populaert" => picture,
+        "nye-serier" => new && !film,
+        "nye-film" => new && film,
+        "dansk" => item.language == "da",
+        "norden" => ["sv", "no", "nb", "nn", "fi", "is"].contains(&item.language.as_str()),
+        "korea" => item.language == "ko",
+        "bedst" => picture && place < BEST_KNOWN && rated(7.5),
+        "korte" => film && !small_children && !has(&["Documentary"]) && item.runtime.is_some_and(|m| (60..=90).contains(&m)),
+        "klassikere" => from.is_some_and(|from| from < 1990) && rated(7.0),
+        "anime" => has(genres) && item.language == "ja",
+        "virkelig" => has(genres) && has(&["Documentary"]),
+        "familie" | "dokumentar" | "reality" => has(genres),
+        // A cartoon is not what one looks for under comedy, and a true
+        // crime story is a documentary.
+        _ => has(genres) && !small_children && !has(&["Documentary", "Reality", "Talk"]),
+    }
 }
 
 fn in_turn(a: &[Arc<Item>], b: &[Arc<Item>]) -> Vec<Arc<Item>> {
@@ -202,7 +257,7 @@ impl Services {
             });
             out.shelves.extend(shelves(service, series, films, year));
         }
-        for shelf in out.shelves.iter().filter(|shelf| shelf.whole()) {
+        for shelf in out.shelves.iter().filter(|shelf| shelf.whole) {
             out.genres.insert(shelf.id.clone(), genres::options(shelf.items.iter().map(|item| item.genres.as_slice())));
         }
         out
@@ -285,6 +340,8 @@ mod tests {
                 let mut item = item.clone();
                 item["id"] = json!(format!("{kind}{n}"));
                 item["type"] = json!(kind);
+                item["poster"] = json!("p");
+                item["background"] = json!("b");
                 titles.insert(format!("{kind} {n}"), json!({ "item": item }));
             }
             // One that TMDB could not say anything about.
@@ -303,15 +360,43 @@ mod tests {
         let names: Vec<&str> = services.of_tile("mm-hub-dr").map(|s| s.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Populært lige nu", "Dansk", "Højest vurderet", "Krimi og thriller", "Børn og familie", "Alle serier", "Alle film"],
+            [
+                "Populært lige nu",
+                "Danske film og serier",
+                "Krimi og thriller",
+                "Børn og familie",
+                "Højest vurderet",
+                "Alle serier",
+                "Alle film"
+            ],
             "no comedy: the cartoons are for the family"
         );
         let ids = |row: &str| services.row(row).unwrap().items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids("alt-dr-populaert")[..4], ["series0", "movie0", "series1", "movie1"]);
         assert_eq!(ids("alt-dr-film").len(), 15);
-        assert!(services.row("alt-dr-film").unwrap().whole() && !services.row("alt-dr-dansk").unwrap().whole());
+        assert!(services.row("alt-dr-film").unwrap().whole && !services.row("alt-dr-dansk").unwrap().whole);
         assert!(services.lookup(Kind::Series, "series2").is_some() && services.lookup(Kind::Movie, "series2").is_none());
         assert_eq!(services.of_tile("mm-hub-tv2").count(), 0);
+    }
+
+    #[test]
+    fn a_genre_row_does_not_start_with_what_was_just_shown() {
+        let scary = json!({"genres": ["Horror"], "language": "en", "releaseInfo": "2001"});
+        let services = services(&[], &vec![scary; 30]);
+        let row = |id: &str| services.row(id).unwrap();
+        assert!(row("alt-dr-populaert").wide && !row("alt-dr-gyser").wide && !row("alt-dr-film").wide);
+        let gyser: Vec<&str> = row("alt-dr-gyser").items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!((gyser[0], gyser[8], gyser.len()), ("movie8", "movie0", 30), "the popular ones are further along, and none is lost");
+    }
+
+    #[test]
+    fn every_theme_a_service_is_known_for_exists() {
+        for service in &ALL {
+            let page = themes(service);
+            let known = |word: &&str| page.iter().any(|(w, ..)| w == word);
+            assert!(FIRST.iter().chain(service.known_for).all(known), "{}", service.name);
+            assert_eq!(page[3].0, service.known_for[0]);
+        }
     }
 
     #[test]

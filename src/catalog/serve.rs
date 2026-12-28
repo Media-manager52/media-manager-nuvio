@@ -309,8 +309,14 @@ pub async fn catalog(app: &App, viewer: &Viewer, kind: &str, id: &str, extra: &s
     if !profile.children()
         && let Some(shelf) = services::current(app).row(id)
     {
-        let items = shelf.items.iter().map(AsRef::as_ref).filter(|item| extra.has_genre(item));
-        return Ok(Some(json!({ "metas": page(items, None, extra.skip) })));
+        let items = shelf.items.iter().map(AsRef::as_ref).filter(|item: &&Item| extra.has_genre(item));
+        let kind = |item: &Item| if item.is(Kind::Movie) { Kind::Movie } else { Kind::Series };
+        let metas = if shelf.wide {
+            items.skip(extra.skip).take(PAGE).map(|item| wide_card(item, kind(item), &viewer.base_url, "")).collect()
+        } else {
+            page(items, None, extra.skip)
+        };
+        return Ok(Some(json!({ "metas": metas })));
     }
     let Some(source) = source(&view, profile, !app.config.keys.tmdb.is_empty(), kind, id) else { return Ok(None) };
     let metas = match source {
