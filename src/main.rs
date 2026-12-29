@@ -30,6 +30,11 @@ use std::{io::IsTerminal, net::SocketAddr};
 
 use anyhow::{Result, bail};
 
+/// The image's own allocator lets one thread in at a time, and every row and
+/// page is thousands of small texts.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Docker asks this; the image has no other program to ask with.
 async fn healthcheck(listen: &str) -> Result<()> {
     let mut address: SocketAddr = listen.parse()?;

@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, PoisonError, RwLock},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     app::App,
-    catalog::settings,
+    catalog::{kept::Kept, settings},
     model::{Kind, Profile},
 };
 
@@ -71,8 +71,8 @@ pub struct Snapshot {
 }
 
 pub struct State {
-    main: RwLock<Held>,
-    kids: RwLock<Held>,
+    main: Held,
+    kids: Held,
     pub services: super::services::State,
     /// How many pictures are drawn at a time.
     pub drawing: tokio::sync::Semaphore,
@@ -83,8 +83,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         State {
-            main: RwLock::default(),
-            kids: RwLock::default(),
+            main: Held::default(),
+            kids: Held::default(),
             services: Default::default(),
             drawing: tokio::sync::Semaphore::new(4),
             warming: Default::default(),
@@ -95,13 +95,9 @@ impl Default for State {
 /// Time and size; None when the file is not there.
 type Stamp = Option<(SystemTime, u64)>;
 
-#[derive(Default)]
-struct Held {
-    /// Of the settings and the snapshot, also when they could not be read, so
-    /// a broken file is tried once and not at every request.
-    stamps: [Stamp; 2],
-    view: Arc<View>,
-}
+/// By the settings and the snapshot, also when they could not be read, so a
+/// broken file is tried once and not at every request.
+type Held = Kept<[Stamp; 2], View>;
 
 /// A snapshot together with the settings it is shown by.
 #[derive(Default)]
@@ -190,35 +186,25 @@ pub fn view(app: &App, profile: Profile) -> Arc<View> {
     let slot = if profile.children() { &app.catalog.kids } else { &app.catalog.main };
     let files = [settings::path(app, profile), path(app, profile)];
     let stamps = || files.each_ref().map(|file| std::fs::metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len()))));
-    {
-        let held = slot.read().unwrap_or_else(PoisonError::into_inner);
-        if held.stamps == stamps() {
-            return held.view.clone();
+    slot.get(stamps, |was, old, now| {
+        let keep = |error: &anyhow::Error| tracing::warn!("catalog: keeping the previous one: {error:#}");
+        let mut plan = old.plan.clone();
+        if was[0] != now[0] {
+            match settings::load(&files[0]) {
+                Ok(new) => plan = Arc::new(Plan::new(&new)),
+                Err(error) => keep(&error),
+            }
         }
-    }
-    let mut held = slot.write().unwrap_or_else(PoisonError::into_inner);
-    let now = stamps();
-    if held.stamps == now {
-        return held.view.clone();
-    }
-    let keep = |error: &anyhow::Error| tracing::warn!("catalog: keeping the previous one: {error:#}");
-    let mut plan = held.view.plan.clone();
-    if held.stamps[0] != now[0] {
-        match settings::load(&files[0]) {
-            Ok(new) => plan = Arc::new(Plan::new(&new)),
-            Err(error) => keep(&error),
+        let mut snapshot = old.snapshot.clone();
+        if was[1] != now[1] {
+            match read(&files[1]) {
+                Ok(new) => snapshot = Arc::new(new),
+                Err(error) => keep(&error),
+            }
         }
-    }
-    let mut snapshot = held.view.snapshot.clone();
-    if held.stamps[1] != now[1] {
-        match read(&files[1]) {
-            Ok(new) => snapshot = Arc::new(new),
-            Err(error) => keep(&error),
-        }
-    }
-    subsets::rebuild(&mut snapshot, &held.view.plan, &plan);
-    *held = Held { stamps: now, view: Arc::new(View::new(plan, snapshot)) };
-    held.view.clone()
+        subsets::rebuild(&mut snapshot, &old.plan, &plan);
+        Arc::new(View::new(plan, snapshot))
+    })
 }
 
 /// Reads the files again when they changed. Teen and Kids share one file.

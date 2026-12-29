@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, PoisonError, RwLock},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -12,7 +12,10 @@ use anyhow::{Context, Result};
 use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 
-use super::data::{Item, genres};
+use super::{
+    data::{Item, genres},
+    kept::Kept,
+};
 use crate::{app::App, model::Kind};
 
 pub struct Service {
@@ -276,10 +279,7 @@ impl Services {
     }
 }
 
-type Held = (Option<(SystemTime, u64)>, Arc<Services>);
-
-#[derive(Default)]
-pub struct State(RwLock<Held>);
+pub type State = Kept<Option<(SystemTime, u64)>, Services>;
 
 pub fn path(app: &App) -> PathBuf {
     app.config.data_dir.join("services.json")
@@ -308,23 +308,13 @@ pub fn unfinished(app: &App) -> bool {
 /// The rows as they are now. One that cannot be read changes nothing.
 pub fn current(app: &App) -> Arc<Services> {
     let stamp = || std::fs::metadata(path(app)).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let slot = &app.catalog.services.0;
-    {
-        let held = slot.read().unwrap_or_else(PoisonError::into_inner);
-        if held.0 == stamp() {
-            return held.1.clone();
+    app.catalog.services.get(stamp, |_, old, _| match read(app) {
+        Ok(saved) => Arc::new(Services::new(saved.unwrap_or_default(), chrono::Utc::now().year())),
+        Err(error) => {
+            tracing::warn!("streaming services: keeping the previous rows: {error:#}");
+            old.clone()
         }
-    }
-    let mut held = slot.write().unwrap_or_else(PoisonError::into_inner);
-    let now = stamp();
-    if held.0 != now {
-        held.0 = now;
-        match read(app) {
-            Ok(saved) => held.1 = Arc::new(Services::new(saved.unwrap_or_default(), chrono::Utc::now().year())),
-            Err(error) => tracing::warn!("streaming services: keeping the previous rows: {error:#}"),
-        }
-    }
-    held.1.clone()
+    })
 }
 
 #[cfg(test)]
