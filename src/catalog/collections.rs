@@ -210,12 +210,16 @@ fn build(settings: &Settings, snapshot: &Snapshot, profile: Profile, base: &str,
                     .filter(|(library, row)| shown(row) && tabs.insert(tab(library, row)))
                     .map(|(library, row)| source(library, row))
                     .collect();
-                // What is new there first, then the themes, the channel's own
+                // What is popular and new there first, then the themes, the channel's own
                 // and at last everything.
                 let place = usize::from(rows[0].starts_with("streaming-nyt-") && sources.first().is_some_and(|s| s.row == rows[0]));
                 let source = |s: &services::Shelf| Source { shelf: s.service.into(), row: s.id.clone(), teen: false };
                 let (whole, themes): (Vec<_>, Vec<_>) = live.services.of_tile(id).partition(|s| s.whole);
                 sources.splice(place..place, themes.into_iter().map(source));
+                // The first title is the large picture at the top: a known one.
+                if place == 1 && sources.get(1).is_some_and(|s| s.row.ends_with("-populaert")) {
+                    sources.swap(0, 1);
+                }
                 sources.extend(whole.into_iter().map(source));
                 Folder { id: id.to_string(), title: title.to_string(), emoji: "📺", sources, ..Default::default() }
             })
