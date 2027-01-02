@@ -134,7 +134,9 @@ fn volume(five: bool, i: usize, compression: u8) -> Vec<u8> {
 async fn compressed_rejected() {
     let volumes = (0..3).map(|i| volume(false, i, 3)).collect::<Vec<_>>();
     let (n, c) = archive(&volumes, 1024);
-    assert!(Reader::new(&n, c).prepare().await.err().unwrap().to_string().contains("compressed"));
+    let error = Reader::new(&n, c).prepare().await.err().unwrap();
+    assert!(error.to_string().contains("compressed"));
+    assert!(error.is::<super::reader::Unsupported>());
 }
 
 #[tokio::test]

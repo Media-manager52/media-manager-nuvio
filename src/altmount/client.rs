@@ -20,6 +20,8 @@ pub const PATIENCE: u64 = 100;
 pub enum Trouble {
     /// The articles are gone, or there is no video in it.
     Dead,
+    /// A format limitation of this engine says nothing about article availability.
+    Unsupported,
     /// AltMount tried this upload and could not open it.
     Broken,
     /// Finished, but not one clear video.
@@ -35,7 +37,7 @@ pub enum Trouble {
 }
 
 /// Texts that mean the same NZB can never work.
-const DEAD: [&str; 15] = [
+const DEAD: [&str; 10] = [
     "no such article",
     "total size is zero",
     "fast-fail segment check failed",
@@ -45,30 +47,32 @@ const DEAD: [&str; 15] = [
     "on any of the configured usenet providers",
     "segments cover only",
     "is truncated: followed",
-    "compressed media files are not supported",
-    "compressed files are not supported",
-    "archive encrypted",
     "bad header crc",
+];
+const UNSUPPORTED: &[&str] = &[
+    "not supported",
+    "unsupported format",
+    "unsupported archive",
+    "7zip",
+    "7z archive",
+    "password protected",
+    "password-protected",
+    "archive encrypted",
     "no files with allowed extensions found",
     "does not match allowed extensions",
 ];
 /// Texts about the upload itself that a later try has been seen to survive.
 /// "Processing failed" is not one: it also covers AltMount's own faults.
-const BROKEN: [&str; 12] = [
+const BROKEN: [&str; 7] = [
     "all files failed validation",
     "failed to iterate rar archive",
     "rardecode:",
     "incomplete nzb data",
     "failed to parse nzb file",
     "no valid first rar part found",
-    "no valid first 7zip part found",
     "no valid files found in rar archive",
-    "no valid files found in 7zip archive",
-    "failed to list files in 7zip archive",
-    "password protected",
-    "password-protected",
 ];
-/// Texts about AltMount or its news servers. They win over both lists above.
+/// Texts about AltMount or its news servers. They win over the lists above.
 const OUTAGE: [&str; 18] = [
     "inconclusive",
     "connection pool",
@@ -90,10 +94,11 @@ const OUTAGE: [&str; 18] = [
     "database is locked",
 ];
 
-fn failure(status: StatusCode, body: &str) -> Trouble {
+pub(super) fn failure(status: StatusCode, body: &str) -> Trouble {
     let body = body.to_lowercase();
     let says = |texts: &[&str]| texts.iter().any(|text| body.contains(text));
     match status.as_u16() {
+        _ if says(UNSUPPORTED) && !says(&OUTAGE) => Trouble::Unsupported,
         _ if says(&DEAD) && !says(&OUTAGE) => Trouble::Dead,
         // 500 is both for a bad upload and for AltMount's own faults.
         500 if says(&BROKEN) && !says(&OUTAGE) => Trouble::Broken,
@@ -291,7 +296,11 @@ mod tests {
         for (status, text, want) in [
             (500, "Processing failed: fast-fail segment check failed: no such article", Dead),
             (500, "article not found on any of the configured Usenet providers", Dead),
-            (500, "compressed media files are not supported", Dead),
+            (500, "compressed media files are not supported", Unsupported),
+            (400, "compressed files are not supported", Unsupported),
+            (500, "encrypted archives are not supported", Unsupported),
+            (500, "no valid files found in 7zip archive", Unsupported),
+            (500, "contains no valid files: no valid files found, codec not supported", Unsupported),
             (500, "failed to iterate RAR archive: rardecode: invalid volume number", Broken),
             (500, "no valid first RAR part found in archive", Broken),
             (503, "importer busy", Outage),

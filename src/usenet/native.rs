@@ -58,6 +58,8 @@ pub(crate) struct Stream {
 fn classify(error: anyhow::Error) -> Failure {
     if let Some(article) = error.downcast_ref::<super::nntp::ArticleError>() {
         if article.missing { Failure::Dead } else { Failure::Unavailable }
+    } else if error.is::<super::reader::Unsupported>() {
+        Failure::Unsupported
     } else if error.is::<super::reader::EpisodeMissing>() {
         Failure::EpisodeMissing
     } else {

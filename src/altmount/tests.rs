@@ -240,6 +240,38 @@ async fn specials() {
     assert_eq!(prepare(&place.app, &episode(0, 4), &single, false).await, Err(Failure::EpisodeMissing));
 }
 
+#[test]
+fn unsupported_format_never_hides_the_upload() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::test(folder.path(), |_, _| {});
+    let release = Release { indexer: "One".into(), guid: "compressed".into(), ..Default::default() };
+    let trouble = client::failure(reqwest::StatusCode::INTERNAL_SERVER_ERROR, "compressed media files are not supported");
+    assert_eq!(trouble, Trouble::Unsupported);
+    for _ in 0..=TOO_OFTEN {
+        assert_eq!(note_failure(&app, &film(), &release, trouble), Failure::Unsupported);
+    }
+    assert_eq!(app.db.with(|db| db.query_row("SELECT COUNT(*) FROM avoid", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_spares_other_waiters_and_background_jobs() {
+    for background in [false, true] {
+        let flights = Flights::default();
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let work = flights.share("film", background, async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            done.send(()).unwrap();
+        });
+        let mut work = Box::pin(work);
+        assert!(tokio::time::timeout(Duration::from_secs(1), &mut work).await.is_err());
+        if background {
+            drop(work);
+        }
+        flights.cancel_unused("film");
+        finished.await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn failures_are_remembered_as_they_should() {
     let gone = "no such article";

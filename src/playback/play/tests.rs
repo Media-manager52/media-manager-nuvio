@@ -48,6 +48,7 @@ fn ready_ones_smallest_first() {
 fn only_a_fault_in_the_upload_is_worth_another_grab() {
     for (failure, want) in [
         (Failure::Dead, true),
+        (Failure::Unsupported, true),
         (Failure::Failed, true),
         (Failure::EpisodeMissing, true),
         (Failure::NotDelivered, true),
@@ -493,4 +494,77 @@ async fn native_probe_http_ranges_and_measurement_failure() {
     let saved = candidates[0].measured.as_ref().unwrap();
     assert_eq!(saved.width, 1920);
     assert_eq!(saved.audio, ["da"]);
+}
+
+fn seven_zip(mode: Mode) -> Home {
+    let mut home = home();
+    home.app = with_mode(home.folder.path(), mode);
+    home.app.playback.play.providers.install(vec![]);
+    let c = choice("archive", 1, "A", "Rings.7z");
+    home.save(&c);
+    let nzb = br#"<nzb><file subject="Rings.7z"><segments><segment bytes="200000" number="1">unused</segment></segments></file></nzb>"#;
+    altmount::nzbs::store(&home.folder.path().join("nzb"), &c.candidate.release.upload_key(), nzb).unwrap();
+    home
+}
+
+#[tokio::test]
+async fn native_7z_reports_unsupported_format() {
+    let home = seven_zip(Mode::Native);
+    let (status, _, body) = home.ask(Profile::Main, "archive", false, &[("range", "bytes=1-")]).await;
+    assert_eq!(status, 503);
+    assert!(body.contains("Formatet understøttes ikke af Native Usenet"), "{body}");
+}
+
+#[tokio::test]
+async fn auto_7z_tries_altmount_then_another_upload_without_avoidance() {
+    let home = seven_zip(Mode::Auto);
+    home.library("other", 2);
+    home.file("other.mkv", "another upload");
+    let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    home.app.altmount.mock_requests.set(tx).unwrap();
+    let answer = async {
+        requests.recv().await.unwrap().send("compressed media files are not supported").unwrap();
+    };
+    let play = home.ask(Profile::Main, "archive", false, &[]);
+    tokio::pin!(play);
+    tokio::select! {
+        _ = answer => (),
+        _ = &mut play => panic!("expected AltMount fallback"),
+    }
+    let (status, _, body) = play.await;
+    assert_eq!((status, body.as_str()), (200, "another upload"));
+    assert_eq!(home.app.db.with(|db| db.query_row("SELECT COUNT(*) FROM avoid", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_attempts_share_one_play_budget_and_cancel_unused_preparation() {
+    let home = home();
+    home.save(&choice("one", 1, "A", "first"));
+    home.save(&choice("two", 2, "A", "second"));
+    let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    home.app.altmount.mock_requests.set(tx).unwrap();
+    let start = tokio::time::Instant::now();
+    let slow = async {
+        let first = requests.recv().await.unwrap();
+        tokio::time::advance(Duration::from_secs(80)).await;
+        first.send("compressed files are not supported").unwrap();
+        // Keep paused time from jumping ahead while the mount worker runs.
+        let mut second = loop {
+            if let Ok(request) = requests.try_recv() {
+                break request;
+            }
+            tokio::task::yield_now().await;
+        };
+        second.closed().await;
+    };
+    let play = home.ask(Profile::Main, "one", false, &[]);
+    tokio::pin!(slow);
+    let (status, _, body) = tokio::select! {
+        result = play => result,
+        _ = &mut slow => panic!("preparation stopped before timeout"),
+    };
+    assert_eq!(status, 504);
+    assert!(body.contains("Tidsgrænsen"));
+    assert_eq!(start.elapsed(), PLAY_LIMIT);
+    tokio::time::timeout(Duration::from_secs(1), slow).await.expect("unused preparation was not cancelled");
 }

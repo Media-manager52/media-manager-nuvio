@@ -12,6 +12,12 @@ providers_file = ""
 - `native` læser NZB-artikler direkte via NNTP. Biblioteksfiler bruger stadig mountet.
 - `auto` prøver native først og falder tilbage til AltMount, hvis filen ikke kan åbnes. Der skiftes ikke midt i et svar.
 
+## Klargøring og formatfejl
+
+En interaktiv forespørgsel har samlet 130 sekunder til at finde og åbne en fil. Det giver plads til en stor koldstart, hvor AltMount alene kan bruge 100 sekunder. Begge motorer, ventetid og alle alternative udgivelser deler tiden. Ved udløb svarer MM med HTTP 504 og afbryder en igangværende AltMount-klargøring, hvis ingen andre venter på den. Grænsen gælder hverken selve afspilningen eller natjobbet.
+
+Hvis motorerne afviser formatet, prøver MM ved afspilningsstart næste mulige udgivelse. Formatfejl giver ingen fælles spærring, fordi en anden motor kan understøtte filen. Kun natjobbet springer udgivelsen over i ét døgn. Manglende artikler på Usenet kan fortsat give syv dages spærring.
+
 ## Gem servere på Forbindelser
 
 I `native` og `auto` bruger MM som standard `data_dir/providers.toml`. Gem en aktiv Usenet-server **med adgangskode** på Forbindelser. Efter en vellykket gemning i AltMount opretter eller opdaterer MM filen atomisk med rettighederne `0600`. Ændringer gælder ved næste afspilning. Mangler filen, er native utilgængelig, og `auto` bruger AltMount.

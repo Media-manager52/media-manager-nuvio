@@ -9,7 +9,7 @@ use futures::{
     future::{BoxFuture, Shared},
 };
 
-type Waiting<T> = HashMap<String, (bool, Shared<BoxFuture<'static, Option<T>>>)>;
+type Waiting<T> = HashMap<String, (bool, tokio::task::AbortHandle, Shared<BoxFuture<'static, Option<T>>>)>;
 
 pub struct Flights<T: Clone>(Arc<Mutex<Waiting<T>>>);
 
@@ -34,11 +34,22 @@ impl<T: Clone> Drop for Entry<T> {
 }
 
 impl<T: Clone + Send + Sync + 'static> Flights<T> {
+    /// Called after the timed-out waiter has dropped its clone. The map must
+    /// be the sole owner, and a night job always runs to completion.
+    pub fn cancel_unused(&self, key: &str) {
+        let all = lock(&self.0);
+        if let Some((false, task, result)) = all.get(key)
+            && result.strong_count() == Some(1)
+        {
+            task.abort();
+        }
+    }
+
     /// Joins the running work for `key` or starts `work`. It runs to its end
-    /// even when nobody waits any more. Gives the result (`None`: it panicked)
+    /// unless explicitly cancelled after a playback timeout. Gives the result (`None`: it panicked)
     /// and whether the work was started in the background.
     pub async fn share(&self, key: &str, background: bool, work: impl Future<Output = T> + Send + 'static) -> (Option<T>, bool) {
-        let (was_background, result) = {
+        let (was_background, _, result) = {
             let mut all = lock(&self.0);
             all.entry(key.to_string())
                 .or_insert_with(|| {
@@ -47,7 +58,7 @@ impl<T: Clone + Send + Sync + 'static> Flights<T> {
                         let _entry = entry;
                         work.await
                     });
-                    (background, task.map(Result::ok).boxed().shared())
+                    (background, task.abort_handle(), task.map(Result::ok).boxed().shared())
                 })
                 .clone()
         };

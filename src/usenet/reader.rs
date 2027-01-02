@@ -60,6 +60,15 @@ impl std::fmt::Display for EpisodeMissing {
 }
 impl std::error::Error for EpisodeMissing {}
 
+#[derive(Debug)]
+pub(super) struct Unsupported(pub &'static str);
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Unsupported {}
+
 pub struct Reader<N> {
     nzb: N,
     client: Arc<Client>,
@@ -265,14 +274,18 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                 .max_by_key(|v| v.size)
                 .context("no file matches USENET_POC_PICK")?
         } else {
-            files_found.iter().filter(|v| nzb::video(&v.name)).max_by_key(|v| v.size).context("no video found in NZB or RAR files")?
+            files_found
+                .iter()
+                .filter(|v| nzb::video(&v.name))
+                .max_by_key(|v| v.size)
+                .context(Unsupported("no video found in NZB or RAR files"))?
         };
         Self::validate(video)?;
         Ok(video.clone())
     }
 
     fn validate(video: &Video) -> Result<()> {
-        ensure!(video.stored, "compressed RAR or unknown size (only STORE supported)");
+        ensure!(video.stored, Unsupported("compressed RAR or unknown size (only STORE supported)"));
         let packed = video.parts.iter().try_fold(0u64, |sum, e| sum.checked_add(e.len)).context("RAR size overflow")?;
         if video.cipher.is_some() {
             ensure!(packed.is_multiple_of(16) && video.size <= packed && packed - video.size <= 16, "invalid encrypted RAR STORE size");
@@ -377,7 +390,7 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
             ensure!(open.is_none(), "missing final RAR split part");
         }
         if files_found.is_empty() && has_7z {
-            bail!("7z archives are not supported natively; use AltMount");
+            bail!(Unsupported("7z archives are not supported natively; use AltMount"));
         }
         Ok(files_found)
     }

@@ -37,7 +37,12 @@ const LONGEST: Duration = Duration::from_secs(client::PATIENCE + 15);
 /// How long the mount may take to show a file AltMount says is ready.
 const VISIBLE_WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
+#[cfg(test)]
+type MockRequest = tokio::sync::oneshot::Sender<&'static str>;
+
 pub struct State {
+    #[cfg(test)]
+    pub(crate) mock_requests: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<MockRequest>>,
     file_slots: Arc<tokio::sync::Semaphore>,
     jobs: Flights<Result<Prepared, Failure>>,
     nzbs: Flights<Result<Arc<Vec<u8>>, Trouble>>,
@@ -49,6 +54,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             file_slots: Arc::new(tokio::sync::Semaphore::new(16)),
+            #[cfg(test)]
+            mock_requests: Default::default(),
             jobs: Flights::default(),
             nzbs: Flights::default(),
             failures: Mutex::default(),
@@ -60,6 +67,8 @@ impl Default for State {
 pub enum Failure {
     /// The articles are gone; this upload can never play.
     Dead,
+    /// This engine cannot play the format.
+    Unsupported,
     /// AltMount or the indexer could not open this upload.
     Failed,
     /// The upload plays but does not hold the asked episode.
@@ -97,11 +106,19 @@ pub(crate) async fn aside<T: Send + 'static>(app: &App, work: impl FnOnce(&App) 
     tokio::time::timeout(Duration::from_secs(5), job).await.ok()?
 }
 
+pub(crate) fn job_key(target: &Target, candidate: &Candidate) -> String {
+    format!("{}|{}", candidate.release.upload_key(), target.stremio_id())
+}
+
+pub(crate) fn cancel_unused(app: &App, key: &str) {
+    app.altmount.jobs.cancel_unused(key);
+}
+
 /// Reuses a prepared file when it is still there; else downloads the NZB and
 /// prepares it. Two calls for one upload share the work, and the work goes on
 /// when the person leaves.
 pub async fn prepare(app: &App, target: &Target, candidate: &Candidate, background: bool) -> Result<Prepared, Failure> {
-    let key = format!("{}|{}", candidate.release.upload_key(), target.stremio_id());
+    let key = job_key(target, candidate);
     let mut first = true;
     loop {
         let work = {
@@ -123,6 +140,13 @@ async fn run(app: &App, target: &Target, candidate: &Candidate, background: bool
     let upload = candidate.release.upload_key();
     if !candidate.library && is_dead(app, &upload) {
         return Err(Failure::Dead);
+    }
+    #[cfg(test)]
+    if let Some(requests) = app.altmount.mock_requests.get() {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        requests.send(reply).unwrap();
+        let trouble = client::failure(reqwest::StatusCode::INTERNAL_SERVER_ERROR, answer.await.unwrap());
+        return Err(note_failure(app, target, &candidate.release, trouble));
     }
     if let Some(found) = reuse(app, target, candidate).await? {
         return Ok(found);
@@ -371,6 +395,9 @@ fn note_failure(app: &App, target: &Target, release: &Release, trouble: Trouble)
         Trouble::Outage => return Failure::Unavailable,
         Trouble::NoNzb => return Failure::NotDelivered,
         Trouble::NoVideo => return Failure::EpisodeMissing,
+        // Never hide a format mismatch globally or count it towards repeated
+        // failures. Another engine may be able to open the very same upload.
+        Trouble::Unsupported => return Failure::Unsupported,
         Trouble::Dead => {
             avoid(app, release, "", "dead", DEAD_FOR);
             return Failure::Dead;

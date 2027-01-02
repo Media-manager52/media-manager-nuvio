@@ -1,4 +1,5 @@
 use super::rar_crypto::{self, Cipher};
+use super::reader::Unsupported;
 use anyhow::{Context, Result, bail, ensure};
 
 #[derive(Debug)]
@@ -59,7 +60,7 @@ impl std::error::Error for NeedsCrypto {}
 
 fn encryption(h: &mut Cursor, password: Option<&str>, file: bool, headers_encrypted: bool) -> Result<Cipher> {
     let password = password.ok_or(NeedsCrypto)?;
-    ensure!(h.vint()? == 0, "unsupported RAR5 encryption version");
+    ensure!(h.vint()? == 0, Unsupported("unsupported RAR5 encryption version"));
     let flags = h.vint()?;
     let count = h.int(1)? as u8;
     let salt = h.take(16)?;
@@ -146,11 +147,11 @@ impl Scanner {
     fn parse(&mut self, data: &[u8], password: Option<&str>) -> Result<(Block, u64)> {
         let mut c = Cursor(data);
         let Some(five) = self.five else {
-            ensure!(c.take(6)? == b"Rar!\x1a\x07", "unknown RAR signature");
+            ensure!(c.take(6)? == b"Rar!\x1a\x07", Unsupported("unknown RAR signature"));
             self.five = Some(match c.int(1)? {
                 0 => false,
                 1 if c.int(1)? == 0 => true,
-                _ => bail!("unknown RAR format"),
+                _ => bail!(Unsupported("unknown RAR format")),
             });
             return Ok((Block::Skip(0, 0), (data.len() - c.0.len()) as u64));
         };
@@ -188,7 +189,7 @@ impl Scanner {
                 5 => return Ok(Block::End),
                 3 => return Ok(Block::Skip(kind, packed)),
                 _ if flags & 4 != 0 => return Ok(Block::Skip(kind, packed)),
-                _ => bail!("unsupported RAR5 block {kind}"),
+                _ => bail!(Unsupported("unsupported RAR5 block")),
             }
             let attr = h.vint()?;
             if attr & 1 != 0 {
