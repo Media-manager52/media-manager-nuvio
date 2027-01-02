@@ -571,3 +571,133 @@ async fn rar_zero_and_underreported_wire_sizes() {
         }
     }
 }
+
+#[test]
+fn subject_suffixes_preserve_spaces_and_real_parentheses() {
+    for (subject, expected, kind) in [
+        ("My Movie (2026).MKV yEnc (1/12)", "My Movie (2026).MKV", "video"),
+        ("set.part02.rar [2/5] YENC", "set.part02.rar", "rar"),
+        ("[01/20] - Film Title.mkv yEnc [1/2]", "Film Title.mkv", "video"),
+        ("post set.r01 12345 bytes yEnc", "set.r01", "rar"),
+        ("clip.mp4 yEnc", "clip.mp4", "video"),
+        (r#"[1/5] "set.r00 (1/0)" yEnc"#, "set.r00", "rar"),
+        ("notes (final)", "notes (final)", "other"),
+    ] {
+        let file = nzb::File { subject: subject.into(), segments: nzb::Segments { list: vec![] } };
+        assert_eq!((file.name(), file.kind()), (expected, kind));
+    }
+}
+
+#[tokio::test]
+async fn direct_probes_overlap_and_preserve_selection() {
+    let (mut n, c) = archive(&[vec![1; 5], vec![2; 7], vec![3; 7], vec![4]], 4);
+    for (i, file) in n.files.iter_mut().enumerate() {
+        file.subject = format!("{i}.mp4");
+    }
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let config = "[[providers]]\nname='mock'\nhost='local'\nport=119\nmax_connections=10\n";
+    let mut stalled = Reader::new(&n, Client::mock(vec![(config.into(), tx)]));
+    let mut pending = std::pin::pin!(stalled.prepare_with_pick(None));
+    // FuturesUnordered can yield after just two self-waking socket futures.
+    for _ in 0..10 {
+        assert!(futures::poll!(&mut pending).is_pending());
+        if rx.len() == 7 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rx.len(), 7);
+
+    let mut reader = Reader::new(&n, c);
+    let largest = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!((largest.name.as_str(), largest.size), ("2.mp4", 7));
+    assert_eq!(contents(&mut reader, &largest).await, vec![3; 7]);
+    assert_eq!(reader.prepare_with_pick(Some("0.mp4")).await.unwrap().size, 5);
+    assert_eq!(reader.fetched, 7);
+}
+
+#[tokio::test]
+async fn cache_hits_refresh_lru_before_byte_eviction() {
+    let (mut n, c) = archive(&[b"abcdef".to_vec()], 2);
+    n.files[0].subject = "test.mp4".into();
+    let mut r = Reader::shared(&n, Arc::new(c), 4);
+    let v = r.prepare_with_pick(None).await.unwrap();
+    for (offset, expected) in [(0, 2), (2, 3), (0, 3), (4, 4), (0, 4), (2, 5)] {
+        r.read(&v, offset, 1, |_| Ok(())).await.unwrap();
+        assert_eq!(r.fetched, expected);
+    }
+}
+
+#[tokio::test]
+async fn irregular_batches_survive_seek_miss_and_failed_write() {
+    let bytes = b"abcdefghijkl";
+    let mut xml = String::from(r#"<nzb><file subject="clip.mp4"><segments>"#);
+    let mut articles = HashMap::new();
+    let mut start = 0;
+    for (i, len) in [2, 5, 1, 1, 1, 2].into_iter().enumerate() {
+        xml += &format!(r#"<segment bytes="1" number="{}">{i}</segment>"#, i + 1);
+        articles.insert(i.to_string(), article(&bytes[start..start + len], start, bytes.len()));
+        start += len;
+    }
+    let n = nzb::parse(&(xml + "</segments></file></nzb>")).unwrap();
+    for fail in [false, true] {
+        let mut r = Reader::new(&n, Client::mock(vec![server("local", articles.clone(), false)]));
+        let v = r.prepare_with_pick(None).await.unwrap();
+        if fail {
+            let err = r.read(&v, 0, 12, |_| anyhow::bail!("closed")).await.unwrap_err();
+            assert_eq!(err.to_string(), "closed");
+        } else {
+            let mut out = vec![];
+            r.read(&v, 4, 8, |b| {
+                out.extend_from_slice(b);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(out, &bytes[4..]);
+        }
+        assert_eq!(r.fetched, 6);
+        assert_eq!(contents(&mut r, &v).await, bytes);
+        assert_eq!(r.fetched, 6);
+    }
+}
+
+#[tokio::test]
+async fn rar4_long_blocks_skip_payload_before_video() {
+    let mut data = b"Rar!\x1a\x07\0".to_vec();
+    data.extend(block(false, 0x73, 0, &[0; 6]));
+    for kind in [0x78, 0x7a, 0x79] {
+        let mut raw = vec![kind, 0, 0x80, 36, 0, 3, 0, 0, 0];
+        raw.extend([1; 25]);
+        data.extend(&(crc32fast::hash(&raw) as u16).to_le_bytes());
+        data.extend(raw);
+        data.extend(b"xyz");
+    }
+    data.extend(entry(false, "clip.mkv", b"data"));
+    let (n, c) = archive(&[data], 19);
+    let mut r = Reader::new(&n, c);
+    let v = r.prepare_with_pick(None).await.unwrap();
+    assert_eq!(contents(&mut r, &v).await, b"data");
+}
+
+#[test]
+fn clear_rar4_headers_with_password_need_no_runtime() {
+    use super::rar::{Block, Scanner};
+    use futures::FutureExt;
+    let mut scanner = Scanner::default();
+    let mut parse = |raw: Vec<u8>| scanner.next(&raw.into(), Some("fixture")).now_or_never().expect("clear header yielded");
+    parse(b"Rar!\x1a\x07\0".to_vec()).unwrap();
+    parse(block(false, 0x73, 0, &[0; 6])).unwrap();
+    let subblock = |len: u8| {
+        let mut raw = vec![0x7a, 0, 0x81, len, 0, 3];
+        raw.resize(len as usize - 2, 0);
+        if len >= 40 {
+            raw[30] = 1;
+        }
+        [&(crc32fast::hash(&raw) as u16).to_le_bytes()[..], &raw].concat()
+    };
+    assert!(parse(subblock(10)).is_err());
+    assert!(parse(subblock(36)).is_err());
+    assert!(matches!(parse(subblock(40)), Ok((Block::Skip(0x7a, 0x1_0000_0003), 40))));
+    assert!(matches!(parse(entry(false, "film.mkv", b"x")), Ok((Block::File(_), _))));
+}

@@ -32,26 +32,37 @@ pub struct Segment {
 }
 impl File {
     pub fn name(&self) -> &str {
-        let name = self.subject.split_once('"').and_then(|(_, s)| s.split_once('"')).map_or(self.subject.trim(), |(s, _)| s.trim());
-        // Some indexes append a part counter inside the quotes, e.g. "x.part01.rar (1/0)".
-        if name.ends_with(')') {
-            if let Some((head, _)) = name.rsplit_once(" (") {
-                return head.trim_end();
-            }
+        let quoted = self.subject.split_once('"').and_then(|(_, s)| s.split_once('"'));
+        let name = quoted.map_or(self.subject.trim(), |(s, _)| s.trim());
+        static SUFFIX: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)(?:\s+yenc|\s*\([0-9]+/[0-9]+\)|\s*\[[0-9]+/[0-9]+\])+$").unwrap());
+        let name = SUFFIX.find(name).map_or(name, |m| name[..m.start()].trim_end());
+        if quoted.is_some() {
+            return name;
         }
-        name
+        static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[[0-9]+/[0-9]+\]\s*-?\s*").unwrap());
+        let name = PREFIX.find(name).map_or(name, |m| &name[m.end()..]);
+        // Keep spaces in complete filenames. Fall back to a token when the
+        // post includes additional text such as a byte count.
+        if !name.contains(char::is_whitespace) || kind(name) != "other" {
+            return name;
+        }
+        name.split_whitespace().find(|token| kind(token) != "other").unwrap_or(name)
     }
     pub fn kind(&self) -> &'static str {
-        let n = self.name().to_ascii_lowercase();
-        if n.ends_with(".par2") {
-            "par2"
-        } else if video(&n) {
-            "video"
-        } else if volume(&n).is_some() {
-            "rar"
-        } else {
-            "other"
-        }
+        kind(self.name())
+    }
+}
+fn kind(name: &str) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if n.ends_with(".par2") {
+        "par2"
+    } else if video(&n) {
+        "video"
+    } else if volume(&n).is_some() {
+        "rar"
+    } else {
+        "other"
     }
 }
 pub fn video(n: &str) -> bool {

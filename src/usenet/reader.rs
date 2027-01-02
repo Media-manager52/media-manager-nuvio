@@ -7,7 +7,8 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use hashlink::LinkedHashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -62,7 +63,7 @@ impl std::error::Error for EpisodeMissing {}
 pub struct Reader<N> {
     nzb: N,
     client: Arc<Client>,
-    cache: VecDeque<((usize, usize), Article)>,
+    cache: LinkedHashMap<(usize, usize), Article>,
     ranges: BTreeMap<(usize, usize), (u64, u64)>,
     checksums: BTreeMap<usize, Checksums>,
     used: usize,
@@ -82,7 +83,7 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         Self {
             nzb,
             client,
-            cache: VecDeque::new(),
+            cache: LinkedHashMap::new(),
             ranges: BTreeMap::new(),
             checksums: BTreeMap::new(),
             used: 0,
@@ -97,14 +98,17 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
     }
 
     fn cached(&mut self, f: usize, i: usize) -> Option<Article> {
-        let key = (f, i);
-        if let Some(idx) = self.cache.iter().position(|(k, _)| *k == key) {
-            let entry = self.cache.remove(idx).unwrap();
-            let a = entry.1.clone();
-            self.cache.push_back(entry);
-            return Some(a);
+        self.cache.to_back(&(f, i)).cloned()
+    }
+
+    fn cache_article(&mut self, key: (usize, usize), article: Article) {
+        self.used += article.data.len();
+        if let Some(old) = self.cache.insert(key, article) {
+            self.used -= old.data.len();
         }
-        None
+        while self.used > self.cache_limit || self.cache.len() > 4096 {
+            self.used -= self.cache.pop_front().unwrap().1.data.len();
+        }
     }
 
     async fn fetch(&mut self, f: usize, i: usize) -> Result<Article> {
@@ -128,13 +132,12 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         if let Some(&(start, _)) = self.ranges.get(&(f, i + 1)) {
             ensure!(start == a.end, "non-contiguous yEnc segments");
         }
-        if let Some(old) = self.ranges.insert(key, (a.start, a.end)) {
+        if let Some(&old) = self.ranges.get(&key) {
             ensure!(old == (a.start, a.end), "yEnc range changed");
         }
         self.checksums.entry(f).or_default().record(i, segments.len(), &a)?;
-        self.used += a.data.len();
-        self.cache.push_back((key, a.clone()));
-        self.trim_cache();
+        self.ranges.insert(key, (a.start, a.end));
+        self.cache_article(key, a.clone());
         Ok(a)
     }
     // The NZB reports wire bytes, sometimes zero or understated. Resolve
@@ -172,21 +175,7 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                 }
             }
             let (block, len) = loop {
-                // Key derivation must not serialize concurrent scans.
-                let result = if let Some(password) = &self.nzb.password {
-                    let password = password.clone();
-                    let bytes = window.clone();
-                    let (state, result) = tokio::task::spawn_blocking(move || {
-                        let result = scanner.next(&bytes, Some(&password));
-                        (scanner, result)
-                    })
-                    .await?;
-                    scanner = state;
-                    result
-                } else {
-                    scanner.next(&window, None)
-                };
-                match result {
+                match scanner.next(&window, self.nzb.password.as_deref()).await {
                     Err(e) if e.is::<rar::Truncated>() && window.len() < 2 * 1024 * 1024 => {
                         let next_at = pos.checked_add(window.len() as u64).context("RAR header overflow")?;
                         if next_at >= total {
@@ -235,16 +224,8 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         self.providers.append(&mut worker.providers);
         self.ranges.append(&mut worker.ranges);
         self.checksums.append(&mut worker.checksums);
-        self.used += worker.used;
-        self.cache.append(&mut worker.cache);
-        self.trim_cache();
-    }
-
-    fn trim_cache(&mut self) {
-        // Prefer keeping first segments for seeks back into mapped volumes.
-        while self.used > self.cache_limit || self.cache.len() > 4096 {
-            let victim = self.cache.iter().take(self.cache.len() - 1).position(|((_, i), _)| *i != 0).unwrap_or(0);
-            self.used -= self.cache.remove(victim).unwrap().1.data.len();
+        for (key, article) in worker.cache {
+            self.cache_article(key, article);
         }
     }
 
@@ -305,28 +286,49 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         let mut files_found = vec![];
         let mut sets = BTreeMap::<String, Vec<(usize, usize)>>::new();
         let nzb = self.nzb.clone();
+        let mut direct = Vec::new();
         for (f, file) in nzb.files.iter().enumerate() {
             match file.kind() {
-                "video" => {
-                    let a = self.fetch(f, 0).await?;
-                    ensure!(a.start == 0, "missing first video segment");
-                    let last = self.nzb.files[f].segments.list.len() - 1;
-                    let end = if last == 0 { a.end } else { self.fetch(f, last).await?.end };
-                    ensure!(end > 0, "empty video file");
-                    files_found.push(Video {
-                        stored: true,
-                        cipher: None,
-                        name: file.name().into(),
-                        size: end,
-                        parts: vec![Extent { file: f, stride: self.ranges[&(f, 0)].1, base: 0, len: end, total: end }],
-                    });
-                }
+                "video" => direct.push(f),
                 "rar" => {
                     let (key, n) = nzb::volume(file.name()).unwrap();
                     sets.entry(key).or_default().push((n, f));
                 }
                 _ => (),
             }
+        }
+        let probes = direct
+            .iter()
+            .flat_map(|&f| {
+                let last = nzb.files[f].segments.list.len() - 1;
+                std::iter::once((f, 0)).chain((last != 0).then_some((f, last)))
+            })
+            .filter(|key| !self.ranges.contains_key(key))
+            .collect::<Vec<_>>();
+        let client = self.client.clone();
+        let mut pending = stream::iter(probes)
+            .map(|(f, i)| {
+                let id = &nzb.files[f].segments.list[i].id;
+                let client = &client;
+                async move { (f, i, client.article(id).await) }
+            })
+            .buffer_unordered(64);
+        while let Some((f, i, result)) = pending.next().await {
+            let (article, provider) = result?;
+            self.record(f, i, article, provider.to_owned())?;
+        }
+        // Keep NZB order for equal-size candidates regardless of completion order.
+        for f in direct {
+            let file = &nzb.files[f];
+            let end = self.ranges[&(f, file.segments.list.len() - 1)].1;
+            ensure!(end > 0, "empty video file");
+            files_found.push(Video {
+                stored: true,
+                cipher: None,
+                name: file.name().into(),
+                size: end,
+                parts: vec![Extent { file: f, stride: self.ranges[&(f, 0)].1, base: 0, len: end, total: end }],
+            });
         }
         for mut set in sets.into_values() {
             set.sort_unstable();
@@ -492,18 +494,36 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                     }
                 })
                 .buffered(8);
+            // Drain the bounded batch even after a seek miss or a failed write.
+            // Ignore speculative fetch errors beyond the requested range.
+            let mut writing = true;
+            let mut status = Ok(());
             while let Some(result) = pending.next().await {
-                let (j, a, provider) = result?;
-                let a = if let Some(p) = provider { self.record(f, j, a, p)? } else { a };
-                if !(a.start..a.end).contains(&pos) {
-                    break;
+                let result = result.and_then(|(j, a, provider)| match provider {
+                    Some(p) => self.record(f, j, a, p),
+                    None => Ok(a),
+                });
+                if !writing {
+                    continue;
                 }
-                let next = end.min(a.end);
-                write(&a.data[(pos - a.start) as usize..(next - a.start) as usize])?;
-                pos = next;
-                if pos == end {
-                    return Ok(());
-                }
+                status = result.and_then(|a| {
+                    if !(a.start..a.end).contains(&pos) {
+                        writing = false;
+                        return Ok(());
+                    }
+                    let next = end.min(a.end);
+                    write(&a.data[(pos - a.start) as usize..(next - a.start) as usize])?;
+                    pos = next;
+                    Ok(())
+                });
+                writing &= status.is_ok() && pos < end;
+            }
+            status?;
+            if pos == end {
+                return Ok(());
+            }
+            if !writing {
+                break;
             }
             if Some(pos) != (stop as u64).checked_mul(stride) {
                 break;

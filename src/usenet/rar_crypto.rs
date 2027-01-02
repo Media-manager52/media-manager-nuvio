@@ -12,7 +12,7 @@ pub struct Cipher {
 }
 
 pub fn derive(password: &str, count: u8, salt: &[u8], check: Option<&[u8]>) -> Result<[u8; 32]> {
-    ensure!(count <= 24, "invalid RAR5 KDF count");
+    ensure!(count <= 20, "invalid RAR5 KDF count");
     let rounds = 1u32 << count;
     let mut key = [0; 32];
     let derive = |n: u32, buf: &mut [u8]| {

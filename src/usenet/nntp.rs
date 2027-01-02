@@ -65,14 +65,16 @@ static TLS: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
 });
 impl Stats {
     fn record(&mut self, elapsed: Duration, result: &Result<Article>) {
+        if result.as_ref().is_err_and(|e| e.is::<Missing>()) {
+            return;
+        }
         let ms = elapsed.as_secs_f64() * 1000.;
         self.ewma_ms = Some(self.ewma_ms.map_or(ms, |old| old * 0.8 + ms * 0.2));
         match result {
             Ok(_) => self.successes += 1,
             Err(_) => self.failures += 1,
         }
-        // A missing article is a valid response from a healthy server.
-        if result.as_ref().err().is_none_or(|e| e.is::<Missing>()) {
+        if result.is_ok() {
             self.consecutive = 0;
             self.retry_at = None;
         } else {
@@ -347,6 +349,24 @@ mod tests {
     use super::super::tests::{article, server};
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn missing_does_not_change_rank_or_circuit() {
+        let client = Client::mock(vec![slow().0]);
+        let pool = &client.pools[0];
+        pool.stats.lock().unwrap().ewma_ms = Some(100.);
+        for failures in 0..=3 {
+            let before = pool.rank();
+            for _ in 0..500 {
+                pool.stats.lock().unwrap().record(Duration::from_secs(2), &Err(Missing.into()));
+            }
+            assert_eq!(pool.rank(), before);
+            let mut stats = pool.stats.lock().unwrap();
+            assert_eq!(stats.consecutive, failures);
+            assert_eq!(stats.failures, failures as u64);
+            stats.record(Duration::from_millis(100), &Err(anyhow::anyhow!("timeout")));
+        }
+    }
 
     fn slow() -> ((String, Mock), tokio::sync::mpsc::UnboundedReceiver<tokio::io::DuplexStream>) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

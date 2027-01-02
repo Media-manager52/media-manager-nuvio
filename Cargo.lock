@@ -1100,6 +1100,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "futures",
+ "hashlink",
  "hex",
  "image",
  "mimalloc",
