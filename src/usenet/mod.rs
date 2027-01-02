@@ -16,3 +16,25 @@ mod reader;
 #[cfg(test)]
 mod tests;
 mod yenc;
+
+/// Writes `data` to a new owner-only file next to `path`, then renames it in place.
+pub(crate) fn write_atomic_private(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let folder = path.parent().ok_or_else(|| anyhow::anyhow!("path has no parent"))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+    let name = format!(".{}.{}.tmp", path.file_name().and_then(|s| s.to_str()).unwrap_or("file"), uuid::Uuid::new_v4().simple());
+    let tmp = folder.join(name);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    let result = (|| -> anyhow::Result<()> {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        std::fs::File::open(folder)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
+}

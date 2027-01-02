@@ -1,8 +1,9 @@
 //! Private provider storage shared by playback, Forbindelser and the CLI.
+#[cfg(test)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs::{self, File},
-    io::{BufRead, Write},
-    os::unix::fs::PermissionsExt,
+    io::BufRead,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -104,12 +105,8 @@ fn update(config: &Config, old: Option<&Server>, new: Option<(&Server, &str)>) -
         }
     }
     let data = toml::to_string(&file).map_err(|_| anyhow::anyhow!("Ugyldig providerfil."))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(&parent)?;
-    tmp.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
-    tmp.write_all(data.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    directory.sync_all()?;
+    super::write_atomic_private(&path, data.as_bytes())?;
+    let _ = directory;
     Ok(())
 }
 

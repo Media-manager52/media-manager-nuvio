@@ -11,7 +11,7 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
-use std::{os::unix::fs::DirBuilderExt, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use tokio::sync::Mutex;
 
 #[derive(Default)]
@@ -101,12 +101,8 @@ impl Stream {
             let entry = (digest.clone(), time, video.clone());
             // Contains derived RAR keys. Atomic, owner-only and outside backups.
             let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-                let folder = path.parent().unwrap();
-                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-                let mut file = tempfile::NamedTempFile::new_in(folder)?;
-                serde_json::to_writer(&mut file, &entry)?;
-                file.persist(path)?;
-                Ok(())
+                let bytes = serde_json::to_vec(&entry)?;
+                super::write_atomic_private(&path, &bytes)
             })
             .await;
             if !matches!(saved, Ok(Ok(()))) {
