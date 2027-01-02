@@ -125,9 +125,6 @@ fn streams(r: &mut Input, limit: u64, header: bool) -> Result<Vec<Folder>> {
         for _ in 0..count {
             let flags = r.byte()?;
             let id = r.take((flags & 15) as usize)?;
-            if !header && !matches!(id, [0] | [6, 241, 7, 1]) {
-                bail!(COMPRESSED)
-            }
             ensure!(flags & 0xd0 == 0, VARIANT);
             let props = if flags & 32 != 0 { r.property()? } else { &[] };
             f.coders.push(Coder { id: id.into(), props: props.into(), size: 0 });
@@ -159,7 +156,7 @@ fn streams(r: &mut Input, limit: u64, header: bool) -> Result<Vec<Folder>> {
         let mut digests = r.crcs(folders.iter().filter(|f| f.crc.is_none()).count())?.into_iter();
         for f in &mut folders {
             if f.crc.is_none() {
-                f.crc = digests.next().unwrap();
+                f.crc = digests.next().context("missing 7z digest")?;
             }
         }
         r.expect(0)?;
@@ -224,7 +221,24 @@ impl Keys {
     }
 }
 
-pub fn decode(f: Folder, mut data: Vec<u8>, keys: &mut Keys, password: Option<&str>) -> Result<Vec<u8>> {
+pub fn encoded_files(f: Folder, data: Vec<u8>, password: Option<&str>) -> Result<Vec<Entry>> {
+    let mut keys = Keys::default();
+    let limit = f.offset;
+    let encrypted = f.coders.iter().any(|c| c.id == [6, 241, 7, 1]);
+    if encrypted && password.is_none() {
+        bail!(Unsupported("missing 7z header password in NZB"));
+    }
+    decode_header(f, data, &mut keys, password).and_then(|header| files(&header, limit, &mut keys, password)).map_err(|err| {
+        // Preserve specific diagnostics for solid archives, compression and KDF limits.
+        if encrypted && err.downcast_ref::<Unsupported>().is_none_or(|e| e.0 == VARIANT.0) {
+            err.context(Unsupported("incorrect 7z header password or corrupt encoded header"))
+        } else {
+            err
+        }
+    })
+}
+
+fn decode_header(f: Folder, mut data: Vec<u8>, keys: &mut Keys, password: Option<&str>) -> Result<Vec<u8>> {
     for c in f.coders {
         match c.id.as_slice() {
             [0] => ensure!(data.len() as u64 == c.size, VARIANT),
@@ -251,7 +265,7 @@ pub struct Entry {
 }
 pub fn files(data: &[u8], limit: u64, keys: &mut Keys, password: Option<&str>) -> Result<Vec<Entry>> {
     let mut r = Input(data);
-    r.expect(1)?;
+    ensure!(r.tag(1), "invalid 7z file header");
     if r.tag(2) {
         while !r.tag(0) {
             r.num()?;
@@ -292,6 +306,9 @@ pub fn files(data: &[u8], limit: u64, keys: &mut Keys, password: Option<&str>) -
     let names = names.into_iter().zip(empty).filter_map(|(name, empty)| (!empty).then_some(name));
     names
         .zip(folders)
+        // Pack offsets are already absolute. Skip compressed sidecars only
+        // after pairing streams with names, before deriving any content key.
+        .filter(|(name, f)| super::nzb::video(name) || f.coders.iter().all(|c| matches!(c.id.as_slice(), [0] | [6, 241, 7, 1])))
         .map(|(name, folder)| {
             let mut cipher = None;
             let mut len = folder.packed;
@@ -302,7 +319,8 @@ pub fn files(data: &[u8], limit: u64, keys: &mut Keys, password: Option<&str>) -
                         ensure!(c.size.checked_next_multiple_of(16) == Some(len), VARIANT);
                         cipher = Some(keys.cipher(&c.props, password)?);
                     }
-                    _ => bail!(VARIANT),
+                    [6, 241, 7, 1] => bail!(VARIANT),
+                    _ => bail!(COMPRESSED),
                 }
                 len = c.size;
             }

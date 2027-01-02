@@ -90,6 +90,9 @@ pub async fn run(args: &[String]) -> Result<()> {
             });
         } else {
             report["mapped"] = json!(true);
+            if !reader.recovered.is_empty() {
+                report["recovered_names"] = json!(reader.recovered);
+            }
             report["video_name"] = json!(video.name);
             report["size"] = json!(video.size);
         }

@@ -38,6 +38,7 @@ struct Member {
     name: String,
     size: u64,
     hash: Id,
+    hash16k: Id,
     checks: Vec<(Id, u32)>,
 }
 impl Member {
@@ -75,6 +76,7 @@ impl Par2Set {
             k if k == DESC && b.len() > 56 => {
                 let f = self.files.entry(id(b)).or_default();
                 f.hash = id(&b[16..]);
+                f.hash16k = id(&b[32..]);
                 f.size = long(&b[48..]);
                 f.name = String::from_utf8_lossy(&b[56..]).trim_end_matches('\0').to_owned();
             }
@@ -106,10 +108,18 @@ struct Stream<'a> {
     file: &'a File,
     index: usize,
     current: Option<Article>,
+    fetched: usize,
+    providers: BTreeSet<String>,
 }
 impl<'a> Stream<'a> {
     fn new(client: &'a Client, file: &'a File, index: usize) -> Self {
-        Self { client, file, index, current: None }
+        Self { client, file, index, current: None, fetched: 0, providers: BTreeSet::new() }
+    }
+    async fn article(&mut self, id: &str) -> Result<Article> {
+        let (a, provider) = self.client.article(id).await?;
+        self.fetched += 1;
+        self.providers.insert(provider.to_owned());
+        Ok(a)
     }
     async fn seek(&mut self, pos: u64) -> Result<()> {
         if self.current.as_ref().is_some_and(|a| (a.start..a.end).contains(&pos)) {
@@ -131,8 +141,8 @@ impl<'a> Stream<'a> {
             self.index = self.index.clamp(lo, hi - 1);
             let seg = &self.file.segments.list[self.index];
             self.current = None;
-            let a = match self.client.article(&seg.id).await {
-                Ok((a, _)) => a,
+            let a = match self.article(&seg.id).await {
+                Ok(a) => a,
                 // The first input article can itself be the requested erasure.
                 // Probe forward, still requiring an exact yEnc range match.
                 Err(_) if pos > 0 && self.index == lo && lo + 1 < hi => {
@@ -185,7 +195,7 @@ impl<'a> Stream<'a> {
                 loop {
                     self.index += 1;
                     let seg = self.file.segments.list.get(self.index)?;
-                    if let Ok((a, _)) = self.client.article(&seg.id).await {
+                    if let Ok(a) = self.article(&seg.id).await {
                         pos = pos.max(a.start);
                         self.current = Some(a);
                         break;
@@ -220,19 +230,79 @@ async fn payload(client: &Client, nzb: &Nzb, set: Id, r: &Recovery) -> Result<Ve
 }
 
 type Sets = BTreeMap<Id, Par2Set>;
-async fn scan(stream: &mut Stream<'_>, file: usize, sets: &mut Sets, stop_for: Option<&str>) -> Option<(Id, Vec<u8>, u32)> {
+fn volumes(nzb: &Nzb) -> Vec<(usize, &File)> {
+    let mut volumes: Vec<_> = nzb.files.iter().enumerate().filter(|(_, f)| f.kind() == "par2").collect();
+    volumes.sort_by_key(|(_, f)| f.segments.list.iter().map(|s| s.bytes as u128).sum::<u128>());
+    volumes
+}
+
+pub(super) const PREFIX: usize = 16 * 1024;
+pub(super) fn hash16k(mut data: Vec<u8>) -> Id {
+    data.resize(PREFIX, 0);
+    md5(&data)
+}
+
+pub(super) struct Description {
+    pub file_id: Id,
+    pub name: String,
+    pub size: u64,
+    pub hash16k: Id,
+}
+
+impl Par2Set {
+    fn described(&self) -> bool {
+        !self.order.is_empty() && self.order.iter().all(|id| self.files.get(id).is_some_and(|f| !f.name.is_empty()))
+    }
+}
+
+pub(super) async fn index(nzb: &Nzb, client: &Client, fetched: &mut usize, providers: &mut BTreeSet<String>) -> Vec<Description> {
+    let mut sets = Sets::new();
+    for (i, file) in volumes(nzb) {
+        let mut stream = Stream::new(client, file, 0);
+        scan(&mut stream, i, &mut sets, Scan::Index).await;
+        *fetched += stream.fetched;
+        providers.append(&mut stream.providers);
+        if let Some(set) = sets.values().find(|set| set.described()) {
+            return set
+                .order
+                .iter()
+                .map(|&file_id| {
+                    let f = &set.files[&file_id];
+                    Description { file_id, name: f.name.clone(), size: f.size, hash16k: f.hash16k }
+                })
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+enum Scan<'a> {
+    Index,
+    Recovery(Option<&'a str>),
+}
+
+async fn scan(stream: &mut Stream<'_>, file: usize, sets: &mut Sets, mode: Scan<'_>) -> Option<(Id, Vec<u8>, u32)> {
     let mut pos = 0;
     while let Some((start, segment)) = stream.magic(pos).await {
         pos = start + 1;
         let Ok(header) = stream.read(start, 64).await else { continue };
         let len = long(&header[8..]) as usize;
-        if !(64..=MAX_PACKET).contains(&len) || len % 4 != 0 || start.checked_add(len as u64).is_none() {
+        if len < 64 || len % 4 != 0 || start.checked_add(len as u64).is_none() {
             continue;
         }
         let key = id(&header[32..]);
         let kind = &header[48..];
         let hash = id(&header[16..]);
+        if matches!(mode, Scan::Index) && kind != MAIN && kind != DESC {
+            // Skip by decoded packet length, including the recovery exponent.
+            pos = start + len as u64;
+            continue;
+        }
+        if len > MAX_PACKET {
+            continue;
+        }
         if kind == RECV && len >= 72 {
+            let Scan::Recovery(stop_for) = mode else { unreachable!() };
             let Ok(e) = stream.read(start + 64, 4).await else { continue };
             let exp = word(&e);
             let set = sets.entry(key).or_default();
@@ -255,7 +325,11 @@ async fn scan(stream: &mut Stream<'_>, file: usize, sets: &mut Sets, stop_for: O
             if md5(&[&header[32..], &body].concat()) != hash {
                 continue;
             }
-            sets.entry(key).or_default().metadata(kind, &body);
+            let set = sets.entry(key).or_default();
+            set.metadata(kind, &body);
+            if matches!(mode, Scan::Index) && set.described() {
+                break;
+            }
         } else if kind != b"PAR 2.0\0Creator\0" {
             continue;
         }
@@ -270,14 +344,13 @@ pub(super) async fn run(nzb: &Nzb, client: &Client, needle: &str, repair: Option
         nzb.files.iter().filter(|f| f.kind() != "par2" && f.name().to_ascii_lowercase().contains(&needle.to_ascii_lowercase()));
     let name = candidates.next().context("no matching NZB file")?.name();
     ensure!(candidates.next().is_none(), "ambiguous NZB file substring");
-    let mut volumes: Vec<_> = nzb.files.iter().enumerate().filter(|(_, f)| f.kind() == "par2").collect();
-    volumes.sort_by_key(|(_, f)| f.segments.list.iter().map(|s| s.bytes as u128).sum::<u128>());
+    let volumes = volumes(nzb);
     let mut sets = Sets::new();
     let mut selected = None;
     let mut tried = BTreeSet::new();
     'volumes: for (i, file) in volumes {
         let mut stream = Stream::new(client, file, 0);
-        selected = scan(&mut stream, i, &mut sets, repair.map(|_| name)).await;
+        selected = scan(&mut stream, i, &mut sets, Scan::Recovery(repair.map(|_| name))).await;
         if selected.is_some() {
             break;
         }

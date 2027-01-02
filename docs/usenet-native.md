@@ -55,11 +55,13 @@ backup = false
 
 Segmentnumrene skal følge yEnc-rækkefølgen. Native understøtter følgende formater.
 
-- Direkte yEnc-video i MKV, MP4, AVI, M4V, MOV, TS, M2TS og WebM.
+- Direkte yEnc-video i MKV, MP4, AVI, M4V, MOV, TS, M2TS, MTS, WebM, MPEG-PS, WMV/ASF, FLV og Ogg.
 - Ukomprimeret RAR4 og RAR5 (STORE), også fordelt på flere volumener. RAR4 STORE er verificeret med en rigtig udgivelse og libarchives testarkiv med ti volumener. Native kan også læse adgangskodebeskyttet RAR5 med adgangskoden fra NZB'en. RAR4-kryptering er kun testet syntetisk.
 - 7z med ukomprimerede data (Copy), også med AES-kryptering og adgangskode fra NZB'en. Det er verificeret på fire rigtige udgivelser, to ukrypterede og to krypterede.
 
-Native understøtter ikke komprimerede RAR-arkiver eller 7z-arkiver med komprimerede data eller solid tilstand. Hvis arkivfilerne i NZB'en har obfuskerede navne uden filendelse, kan native ikke genkende dem automatisk. I alle disse tilfælde falder `auto` tilbage til AltMount.
+Ved krypteret video kontrollerer native filens containersignatur før afspilning. En forkert adgangskode, beskadigede data eller en misvisende filendelse kan få kontrollen til at fejle. Kontrollen dækker kun starten af filen. Native kan også læse krypterede 7z-headere med AES og LZMA eller LZMA2.
+
+Komprimerede sidefiler kan ligge sammen med en ukomprimeret video i RAR eller i separate 7z-foldere med én fil pr. folder. Komprimeret video og solid 7z kræver fortsat AltMount. Native kan forsøge at gendanne obfuskerede arkivnavne fra PAR2-metadata. Hvis native ikke kan åbne udgivelsen, kan `auto` falde tilbage til AltMount.
 
 ## Bygning og drift
 

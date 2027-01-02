@@ -78,7 +78,8 @@ impl Stream {
         let (mut reader, digest, path, cached) = tokio::task::spawn_blocking(move || {
             let digest = hex::encode(Sha256::digest(&*body));
             let key = hex::encode(Sha256::digest(upload));
-            let path = folder.join(format!("v1-{key}-{season}-{episode}.json"));
+            // Only reuse mappings created after encrypted video signature validation.
+            let path = folder.join(format!("v2-{key}-{season}-{episode}.json"));
             let parsed = nzb::parse(std::str::from_utf8(&body)?)?;
             let reader = Reader::shared(Arc::new(parsed), client, 8 << 20);
             let cached = std::fs::read(&path)

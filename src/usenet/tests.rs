@@ -105,7 +105,7 @@ fn block(five: bool, kind: u8, flags: u8, fields: &[u8]) -> Vec<u8> {
     let crc = crc32fast::hash(&raw).to_le_bytes();
     [&crc[..if five { 4 } else { 2 }], &raw].concat()
 }
-fn volume(five: bool, i: usize, compression: u8) -> Vec<u8> {
+pub(super) fn volume(five: bool, i: usize, compression: u8) -> Vec<u8> {
     let split = [2, 3, 1][i];
     let name = b"film.mkv";
     let mut v = b"Rar!\x1a\x07".to_vec();
@@ -214,6 +214,10 @@ async fn multipart_file_crc() {
     }
 }
 
+fn ebml_fixture(size: u8) -> Vec<u8> {
+    [0x1a, 0x45, 0xdf, 0xa3].into_iter().chain(4..size).collect()
+}
+
 // Synthetic RAR5 vectors generated independently with Python hashlib and
 // OpenSSL. One 77-byte STORE file, zero-filled to 80 and split at byte 37.
 fn encrypted_volumes() -> [Vec<u8>; 2] {
@@ -223,7 +227,7 @@ fn encrypted_volumes() -> [Vec<u8>; 2] {
             "040404040404040404040404040404046cdb77d67b059dde888e896311868745",
             "05050505050505050505050505050505d8a62f35270d320a29c6d225ad730671d4b0b82f5fbafee3cc43804b206bb885",
             "f389707b0a8be19d24f3efaf308a8707b95189cbaea45a74e0125e83ac75bcb89e1ee2b2a2c1afedb01e43ba1736c34f",
-            "71ace7315d344ae04aac1e035826bba085fbcbb1703928470c29a332722e0b9d357a41639a",
+            "979f53a3e2effbf4dfa39d4a43ddd35be0a16944c7670ca10053cf2402eb4c7cc4e09cda93",
         ))
         .unwrap(),
         hex::decode(concat!(
@@ -231,7 +235,7 @@ fn encrypted_volumes() -> [Vec<u8>; 2] {
             "060606060606060606060606060606068909188a6f877cc74aee93696d96bbac",
             "07070707070707070707070707070707dfbbc7fd958fd578178d774bf34809a58ae504b8ec0e8e70b564affc1f0b761c",
             "c9bc56138972089a94a6c311f00fbf9b05e0a1becb4e44b8f45b7e710545e628af7bc7db2f0b6dbc16921f8588f1e6dd",
-            "d34fa6fcb8a2d8ea490e7afb6329c37f94596e4d63decc4198b2b1dd798552f38ded06e2936aa230ae3c20",
+            "f9bfc542cc4b10223cbad8187951bce07035d143bb8aec0435263fafc94e2c9bb4c7f9f5a67603d9258e17",
         ))
         .unwrap(),
     ]
@@ -264,7 +268,9 @@ async fn encrypted_rar5_ranges_and_passwords() {
         assert_eq!(n.password.as_deref(), Some("p&ø"));
         let video = reader.prepare().await.unwrap();
         assert_eq!(video.size, 77);
-        assert_eq!(reader.fetched, 3);
+        // The first article holds only 14 ciphertext bytes. The signature
+        // check needs the next article to complete the first AES block.
+        assert_eq!(reader.fetched, 4);
         for (start, end) in [(49, 77), (36, 39), (15, 17), (16, 48), (0, 77), (77, 77)] {
             let mut out = vec![];
             reader
@@ -274,7 +280,8 @@ async fn encrypted_rar5_ranges_and_passwords() {
                 })
                 .await
                 .unwrap();
-            assert_eq!(out, (start as u8..end as u8).collect::<Vec<_>>());
+            assert_eq!(out, ebml_fixture(77)[start as usize..end as usize]);
+            assert_eq!(reader.fetched, 4);
         }
     }
 }
@@ -313,7 +320,7 @@ fn entry(five: bool, name: &str, data: &[u8]) -> Vec<u8> {
     bytes
 }
 
-async fn contents(reader: &mut Reader<&nzb::Nzb>, v: &super::reader::Video) -> Vec<u8> {
+pub(super) async fn contents(reader: &mut Reader<&nzb::Nzb>, v: &super::reader::Video) -> Vec<u8> {
     let mut out = vec![];
     reader
         .read(v, 0, v.size, |b| {
@@ -371,7 +378,7 @@ async fn multiple_encrypted_headers() {
     n.password = Some("p&ø".into());
     let mut reader = Reader::new(&n, c);
     let v = reader.prepare().await.unwrap();
-    assert_eq!(contents(&mut reader, &v).await, (0..77).collect::<Vec<_>>());
+    assert_eq!(contents(&mut reader, &v).await, ebml_fixture(77));
 
     let mut legacy = b"Rar!\x1a\x07\0".to_vec();
     legacy.extend(block(false, 0x73, 128, &[0; 6]));
@@ -737,7 +744,7 @@ fn clear_rar4_headers_with_password_need_no_runtime() {
     assert!(matches!(parse(entry(false, "film.mkv", b"x")), Ok((Block::File(_), _))));
 }
 
-fn seven_archive(data: &[u8], header: &[u8]) -> Vec<u8> {
+pub(super) fn seven_archive(data: &[u8], header: &[u8]) -> Vec<u8> {
     let mut start = (data.len() as u64).to_le_bytes().to_vec();
     start.extend((header.len() as u64).to_le_bytes());
     start.extend(crc32fast::hash(header).to_le_bytes());
@@ -780,10 +787,10 @@ async fn seven_copy_pick_and_ranges() {
 #[tokio::test]
 async fn seven_encrypted_copy_ranges() {
     // Independent OpenSSL fixture, UTF-16LE test password, 32 rounds, salt xy,
-    // IV 00..0f, plaintext 00..3c and three zero padding bytes.
+    // IV 00..0f, EBML followed by 04..3c and three zero padding bytes.
     let data = hex::decode(concat!(
-        "20fbb2779ea707cfe3deaaae11fed9a133164b286789469d860db629dff41da9",
-        "8b1c37448fb5b8da40acdae4f5a5b1f40513a09ecbad9fb4dc6276006820036e"
+        "916c84be631565bfe9b9070be7e3eb04ea1580c421af52afb85c6bf808485dbf",
+        "043bbed1fa599c5cfca3c5f47d888dbac7be67686abc0be5a249bea7083073c7"
     ))
     .unwrap();
     let mut header = vec![1, 4, 6, 0, 1, 9, 64, 0, 7, 11, 1, 0, 2, 0x24, 6, 241, 7, 1, 20, 0xc5, 0x1f, b'x', b'y'];
@@ -794,6 +801,10 @@ async fn seven_encrypted_copy_ranges() {
     let bytes = seven_archive(&data, &header);
     let (n, c) = seven_mock(&bytes);
     assert!(Reader::new(&n, c).prepare_with_pick(None).await.err().unwrap().to_string().contains("missing 7z password"));
+    let (mut n, c) = seven_mock(&bytes);
+    n.password = Some("wrong".into());
+    let err = Reader::new(&n, c).prepare_with_pick(None).await.err().unwrap();
+    assert!(err.is::<super::reader::Unsupported>() && err.to_string().contains("incorrect 7z password"));
     let (mut n, c) = seven_mock(&bytes);
     n.password = Some("fixtureø".into());
     let mut reader = Reader::new(&n, c);
@@ -808,7 +819,7 @@ async fn seven_encrypted_copy_ranges() {
             })
             .await
             .unwrap();
-        assert_eq!(out, (start as u8..end as u8).collect::<Vec<_>>());
+        assert_eq!(out, ebml_fixture(61)[start as usize..end as usize]);
     }
 }
 
@@ -835,7 +846,10 @@ async fn seven_encoded_headers() {
 
 #[tokio::test]
 async fn seven_compression_and_crc_errors() {
-    let mut bytes = seven_archive(&[0; 5], &[1, 4, 6, 0, 1, 9, 5, 0, 7, 11, 1, 0, 1, 3, 3, 1, 1, 12, 20, 0, 0]);
+    let mut header = vec![1, 4, 6, 0, 1, 9, 5, 0, 7, 11, 1, 0, 1, 3, 3, 1, 1, 12, 20, 0, 0, 5, 1, 17, 13, 0];
+    header.extend("x.mkv\0".encode_utf16().flat_map(u16::to_le_bytes));
+    header.extend([0, 0]);
+    let mut bytes = seven_archive(&[0; 5], &header);
     for msg in ["compressed 7z", "next header CRC", "start header CRC"] {
         let (n, c) = seven_mock(&bytes);
         let err = Reader::new(&n, c).prepare_with_pick(None).await.err().unwrap();
@@ -863,4 +877,125 @@ fn seven_large_copy_sizes() {
     header.extend([0, 0]);
     let entries = super::sevenzip::files(&header, size + 32, &mut Default::default(), None).unwrap();
     assert_eq!(entries[0].folder.size, size);
+}
+
+#[tokio::test]
+async fn seven_encrypted_headers() {
+    // OpenSSL AES-CBC over the two raw streams in seven_encoded_headers.
+    // 32 rounds, no salt, zero IV. No CRC, so decoding must catch bad keys.
+    for (coder, len, packed) in [
+        (
+            vec![0x23, 3, 1, 1, 5, 0x5d, 0, 0, 16, 0],
+            41,
+            "70bd67bf5fed5d32541d7bc8fd40aa84f7d1d48b0bb16c58bd839dcc0120f3793c4a231f7f5f1e0353c802a612667dfe",
+        ),
+        (vec![0x21, 33, 1, 16], 44, "03f5af0c22e470abd75c6905d99be1af01c1191002743f4447e8dcfabeba2a98075141a6748619b1f3b223043132d1d1"),
+    ] {
+        let mut data = ebml_fixture(61);
+        data.extend(hex::decode(packed).unwrap());
+        let mut header = vec![23, 6, 61, 1, 9, 48, 0, 7, 11, 1, 0, 2, 0x24, 6, 241, 7, 1, 1, 5];
+        header.extend(coder);
+        header.extend([1, 0, 12, len, 40, 0, 0]);
+        let bytes = seven_archive(&data, &header);
+        for (password, expected) in [(None, "missing"), (Some("wrong"), "incorrect"), (Some("fixtureø"), "")] {
+            let (mut n, c) = seven_mock(&bytes);
+            n.password = password.map(str::to_owned);
+            let mut reader = Reader::new(&n, c);
+            let result = reader.prepare_with_pick(None).await;
+            if expected.is_empty() {
+                let v = result.unwrap();
+                assert_eq!(v.name, "x.mkv");
+                assert_eq!(contents(&mut reader, &v).await, data[..61]);
+            } else {
+                let err = result.err().unwrap();
+                assert!(
+                    err.is::<super::reader::Unsupported>() && err.to_string().contains(&format!("{expected} 7z header password")),
+                    "{err}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn compressed_sidecars_before_stored_video() {
+    // LZMA2 sidecar followed by a separate Copy folder.
+    let mut header = vec![1, 4, 6, 0, 2, 9, 5, 4, 0, 7, 11, 2, 0, 1, 0x21, 33, 1, 16, 1, 1, 0, 12, 1, 4, 0, 0, 5, 2, 17, 25, 0];
+    header.extend("x.srt\0x.mkv\0".encode_utf16().flat_map(u16::to_le_bytes));
+    header.extend([0, 0]);
+    let (n, c) = seven_mock(&seven_archive(b"\x01\0\0x\0film", &header));
+    let mut reader = Reader::new(&n, c);
+    let v = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(contents(&mut reader, &v).await, b"film");
+
+    let mut rar = b"Rar!\x1a\x07\x01\0".to_vec();
+    rar.extend(block(true, 1, 0, &[0]));
+    rar.extend(block(true, 2, 2, b"\x03\0\x20\0\x80\x01\0\x05x.nfo"));
+    rar.extend(b"abc");
+    rar.extend(entry(true, "x.mkv", b"film"));
+    let (n, c) = archive(&[rar], 13);
+    let mut reader = Reader::new(&n, c);
+    let v = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(contents(&mut reader, &v).await, b"film");
+}
+
+#[tokio::test]
+async fn rar5_without_password_check() {
+    // Reuse the split ciphertext with clear headers and no check record.
+    let [a, b] = encrypted_volumes();
+    let mut rar = b"Rar!\x1a\x07\x01\0".to_vec();
+    rar.extend(block(true, 1, 0, &[0]));
+    let mut fields = vec![37, 80, 0, 77, 0, 0, 0, 5];
+    fields.extend(b"x.mkv");
+    fields.extend([36, 1, 0, 0, 10]);
+    fields.extend([3; 16]);
+    fields.extend(0..16);
+    rar.extend(block(true, 2, 3, &fields));
+    rar.extend(&a[a.len() - 37..]);
+    rar.extend(&b[b.len() - 43..]);
+    for password in ["wrong", "p&ø"] {
+        let (mut n, c) = archive(std::slice::from_ref(&rar), 1024);
+        n.password = Some(password.into());
+        let mut reader = Reader::new(&n, c);
+        let result = reader.prepare_with_pick(None).await;
+        if password == "wrong" {
+            assert!(result.err().unwrap().to_string().contains("incorrect RAR password"));
+        } else {
+            let v = result.unwrap();
+            assert_eq!(contents(&mut reader, &v).await, ebml_fixture(77));
+            assert_eq!(reader.fetched, 1);
+        }
+    }
+}
+
+#[test]
+fn encrypted_video_signatures() {
+    use nzb::Container;
+    for (name, head) in [
+        ("x.MKV", &b"\x1a\x45\xdf\xa3"[..]),
+        ("x.webm", b"\x1a\x45\xdf\xa3"),
+        ("x.mp4", b"\0\0\0\x18ftyp"),
+        ("x.mov", b"\0\0\0\x08wide"),
+        ("x.m4v", b"\0\0\0\x10mdat"),
+        ("x.avi", b"RIFF....AVI "),
+        ("x.mpeg", b"\0\0\x01\xba"),
+        ("x.wmv", b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c"),
+        ("x.flv", b"FLV"),
+        ("x.ogg", b"OggS"),
+    ] {
+        let format = Container::from_name(name).unwrap();
+        assert!(format.matches(head));
+        assert!(!format.matches(&head[..head.len() - 1]));
+        assert!(!format.matches(&[0; 16]));
+    }
+    for (name, start, stride) in [("x.ts", 0, 188), ("x.m2ts", 4, 192)] {
+        let format = Container::from_name(name).unwrap();
+        let mut head = vec![0; format.probe_len() as usize];
+        head[start] = 0x47;
+        assert!(!format.matches(&head));
+        head[start + stride] = 0x47;
+        head[start + 2 * stride] = 0x47;
+        assert!(format.matches(&head));
+    }
+    assert!(Container::from_name("x.bin").is_none());
 }

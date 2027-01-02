@@ -58,7 +58,7 @@ impl std::fmt::Display for NeedsCrypto {
 }
 impl std::error::Error for NeedsCrypto {}
 
-fn encryption(h: &mut Cursor, password: Option<&str>, file: bool, headers_encrypted: bool) -> Result<Cipher> {
+fn encryption(h: &mut Cursor, password: Option<&str>, file: bool) -> Result<Cipher> {
     let password = password.ok_or(NeedsCrypto)?;
     ensure!(h.vint()? == 0, Unsupported("unsupported RAR5 encryption version"));
     let flags = h.vint()?;
@@ -66,7 +66,7 @@ fn encryption(h: &mut Cursor, password: Option<&str>, file: bool, headers_encryp
     let salt = h.take(16)?;
     let iv = if file { h.take(16)?.try_into()? } else { [0; 16] };
     let check = if flags & 1 != 0 { Some(h.take(12)?) } else { None };
-    ensure!(!file || check.is_some() || headers_encrypted, "cannot verify RAR5 password without password check");
+    // Reader checks the decrypted container signature even when the check is absent.
     Ok(Cipher { legacy: false, key: rar_crypto::derive(password, count, salt, check)?, iv })
 }
 
@@ -182,7 +182,7 @@ impl Scanner {
                 }
                 4 => {
                     ensure!(!self.main && self.header_key.is_none() && packed == 0, "invalid RAR5 encryption header");
-                    self.header_key = Some(encryption(&mut h, password, false, false)?);
+                    self.header_key = Some(encryption(&mut h, password, false)?);
                     return Ok(Block::Skip(kind, 0));
                 }
                 2 => (),
@@ -213,7 +213,7 @@ impl Scanner {
                 match record.vint()? {
                     1 => {
                         ensure!(cipher.is_none(), "duplicate RAR5 encryption record");
-                        cipher = Some(encryption(&mut record, password, true, self.header_key.is_some())?);
+                        cipher = Some(encryption(&mut record, password, true)?);
                     }
                     5 => return Ok(Block::Skip(kind, packed)),
                     _ => (),

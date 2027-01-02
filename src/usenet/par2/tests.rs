@@ -101,7 +101,7 @@ async fn resync_and_repair() {
     let (n, c) = fixture().client();
     let mut sets = Sets::new();
     for i in [1, 2] {
-        scan(&mut Stream::new(&c, &n.files[i], 0), i, &mut sets, None).await;
+        scan(&mut Stream::new(&c, &n.files[i], 0), i, &mut sets, Scan::Recovery(None)).await;
     }
     let s = &sets[&[1; 16]];
     assert_eq!(s.size, SIZE);
@@ -193,4 +193,138 @@ async fn multi_file_and_corrupt_recovery() {
     let report = run(&n, &c, ".mkv", Some((0, out.to_str().unwrap())), None).await.unwrap();
     assert_eq!(report["recovery_exponent"], 1);
     assert_eq!(fs::read(out).unwrap(), &DATA[..8]);
+}
+
+fn descriptions(files: &[(&str, &[u8])]) -> (Vec<u8>, Vec<u8>) {
+    let mut main = 4096u64.to_le_bytes().to_vec();
+    main.extend((files.len() as u32).to_le_bytes());
+    let mut desc = Vec::new();
+    for &(name, data) in files {
+        let mut prefix = [0; 16384];
+        let n = data.len().min(prefix.len());
+        prefix[..n].copy_from_slice(&data[..n]);
+        let mut tail = md5(&prefix).to_vec();
+        tail.extend((data.len() as u64).to_le_bytes());
+        tail.extend(name.as_bytes());
+        let id = md5(&tail);
+        main.extend(id);
+        let mut body = id.to_vec();
+        body.extend(md5(data));
+        body.extend(tail);
+        desc.extend(packet(DESC, &body));
+    }
+    (packet(MAIN, &main), desc)
+}
+
+#[tokio::test]
+async fn metadata_skips_recovery_and_stops_at_last_description() {
+    let (main, desc) = descriptions(&[("a.mkv", b"abc")]);
+    let mut bad = desc.clone();
+    bad[16] ^= 1;
+    let mut f = Fixture::default();
+    let recovery = packet(RECV, &[0; 4100]);
+    let chunk = recovery.len() / 4;
+    f.add("a.vol0+1.par2", &[recovery, desc, vec![0; chunk * 2]].concat(), chunk);
+    f.add("a.par2", &[main, bad].concat(), 512);
+    let (mut n, c) = f.client();
+    for s in &mut n.files[0].segments.list {
+        s.bytes = 100;
+    }
+    let mut fetched = 0;
+    let list = index(&n, &c, &mut fetched, &mut BTreeSet::new()).await;
+    assert_eq!(fetched, 3); // index, recovery header, description
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "a.mkv");
+    assert_eq!(list[0].size, 3);
+    assert_eq!(list[0].hash16k, hash16k(b"abc".to_vec()));
+    assert_ne!(list[0].hash16k, md5(b"abc"));
+}
+
+#[tokio::test]
+async fn obfuscated_copy_and_direct_pick() {
+    use crate::usenet::{
+        reader::Reader,
+        tests::{contents, seven_archive},
+    };
+    let mut header = vec![1, 4, 6, 0, 1, 9, 61, 0, 7, 11, 1, 0, 1, 1, 0, 12, 61, 0, 0, 5, 1];
+    let name = "main.mkv\0".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    header.extend([17, 1 + name.len() as u8, 0]);
+    header.extend(name);
+    header.extend([0, 0]);
+    let data: Vec<_> = (0..61).collect();
+    let archive = seven_archive(&data, &header);
+    let files = [("set.7z.001", &archive[..47]), ("set.7z.002", &archive[47..93]), ("set.7z.003", &archive[93..]), ("clip.mp4", DATA)];
+    let (main, desc) = descriptions(&files);
+    let mut f = Fixture::default();
+    for i in [2, 0, 3, 1] {
+        f.add(&format!("1111756800|random{i}"), files[i].1, 13);
+    }
+    f.add("set.7z.par2", &[main, desc].concat(), 128);
+    let (n, c) = f.client();
+    let mut reader = Reader::new(&n, c);
+    let video = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(reader.recovered[&0], "set.7z.003");
+    assert_eq!(n.files[0].kind(), "other");
+    assert_eq!(video.name, "main.mkv");
+    assert_eq!(contents(&mut reader, &video).await, data);
+    let clip = reader.prepare_with_pick(Some("CLIP")).await.unwrap();
+    assert_eq!(reader.recovered[&2], clip.name);
+    assert_eq!(contents(&mut reader, &clip).await, DATA);
+}
+
+#[tokio::test]
+async fn missing_rar_volume_from_par2() {
+    use crate::usenet::{
+        reader::Reader,
+        tests::{contents, volume},
+    };
+    let parts = [0, 1, 2].map(|i| volume(true, i, 0));
+    let (main, desc) = descriptions(&[("set.part02.rar", &parts[1])]);
+    let mut f = Fixture::default();
+    f.add("set.part03.rar", &parts[2], 128);
+    f.add("random", &parts[1], 128);
+    f.add("set.part01.rar", &parts[0], 128);
+    f.add("set.par2", &[main, desc].concat(), 512);
+    let (n, c) = f.client();
+    let mut reader = Reader::new(&n, c);
+    let video = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(contents(&mut reader, &video).await, (0..30).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn prefix_limit_and_normal_fast_path() {
+    use crate::usenet::reader::Reader;
+    let data = vec![23; 40000];
+    let (main, desc) = descriptions(&[("real.mkv", &data)]);
+    for (name, expected) in [("random", 4), ("real.mkv", 2)] {
+        let mut f = Fixture::default();
+        f.add(name, &data, 9000);
+        f.add("real.par2", &[main.clone(), desc.clone()].concat(), 512);
+        let (n, c) = f.client();
+        let mut reader = Reader::new(&n, c);
+        let video = reader.prepare_with_pick(None).await.unwrap();
+        assert_eq!(video.name, "real.mkv");
+        assert_eq!(reader.fetched, expected); // first + last, plus index and second prefix article if obfuscated
+    }
+}
+
+#[tokio::test]
+async fn ambiguous_names_are_not_guessed() {
+    use crate::usenet::reader::{Reader, Unsupported};
+    for duplicate in [true, false] {
+        let mut f = Fixture::default();
+        f.add("opaque", DATA, 64);
+        let mut files = vec![("a.mkv", DATA)];
+        if duplicate {
+            f.add("another", DATA, 64);
+        } else {
+            files.push(("b.mkv", DATA));
+        }
+        let (main, desc) = descriptions(&files);
+        f.add("set.par2", &[main, desc].concat(), 512);
+        let (n, c) = f.client();
+        let mut reader = Reader::new(&n, c);
+        assert!(reader.prepare_with_pick(None).await.err().unwrap().is::<Unsupported>());
+        assert!(reader.recovered.is_empty());
+    }
 }
