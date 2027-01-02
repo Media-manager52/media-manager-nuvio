@@ -11,6 +11,10 @@ components below keep their own licenses.
   (`GPL-2.0-or-later AND LGPL-2.1-or-later`; texts in `third_party/`). They are
   separate programs. Sources: <https://ffmpeg.org/releases/> and
   <https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/community/ffmpeg>.
+
+- **RAR4 test archive** in `src/usenet/testdata/rar4/`: the multi-volume RAR4
+  test files come from the libarchive project (BSD-2-Clause),
+  <https://github.com/libarchive/libarchive>.
 - **AltMount** is installed beside it as its own container:
   <https://github.com/Media-manager52/altmount>.
 
