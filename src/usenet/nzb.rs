@@ -61,6 +61,8 @@ fn kind(name: &str) -> &'static str {
         "video"
     } else if volume(&n).is_some() {
         "rar"
+    } else if n.ends_with(".7z") || n.contains(".7z.") {
+        "7z"
     } else {
         "other"
     }

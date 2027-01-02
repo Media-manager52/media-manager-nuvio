@@ -48,7 +48,7 @@ backup = false
 ## Formater og begrænsninger
 
 - Direkte yEnc-video i MKV, MP4, AVI, M4V, MOV, TS, M2TS og WebM samt ukomprimeret RAR4/RAR5 (STORE), også fordelt på flere volumener. Segmentnumre skal følge yEnc-rækkefølgen.
-- Krypterede arkiver kræver adgangskoden i NZB'en. Usædvanlige RAR4-varianter, især krypterede splitarkiver, kan fejle. Komprimeret RAR understøttes ikke.
+- Krypterede RAR-arkiver kræver adgangskoden i NZB'en. RAR4-kryptering findes, men er kun testet syntetisk og ikke mod rigtige RAR4-udgivelser. Komprimeret RAR og 7z understøttes ikke; i `auto`-tilstand falder de tilbage til AltMount.
 - PAR2-kontrol og reparation findes kun via `mm usenet-poc par2-check` og `par2-repair`. Afspilleren reparerer ikke manglende artikler.
 - Docker-buildet bruger OpenSSL-udviklingspakker og libcrypto til RAR. Behold `openssl-dev` og `openssl-libs-static` i Alpine-byggelaget og `libcrypto3` i driftslaget.
 - Ved afspilningsstart læser ffprobe i baggrunden fra en midlertidig HTTP-adresse på 127.0.0.1. Der skal ikke åbnes en Docker-port. Målingen gemmer billed- og sprogdata i `measured`. Manglende ffprobe eller en timeout forhindrer ikke afspilning.

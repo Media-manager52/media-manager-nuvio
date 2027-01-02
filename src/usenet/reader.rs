@@ -286,6 +286,7 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         let mut files_found = vec![];
         let mut sets = BTreeMap::<String, Vec<(usize, usize)>>::new();
         let nzb = self.nzb.clone();
+        let has_7z = nzb.files.iter().any(|f| f.kind() == "7z");
         let mut direct = Vec::new();
         for (f, file) in nzb.files.iter().enumerate() {
             match file.kind() {
@@ -374,6 +375,9 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                 }
             }
             ensure!(open.is_none(), "missing final RAR split part");
+        }
+        if files_found.is_empty() && has_7z {
+            bail!("7z archives are not supported natively; use AltMount");
         }
         Ok(files_found)
     }
