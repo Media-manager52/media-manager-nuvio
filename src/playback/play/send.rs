@@ -6,6 +6,7 @@
 //! goes on.
 use std::{fs::File, future::Future, io, os::unix::fs::FileExt, path::PathBuf, sync::Arc, time::Duration};
 
+use crate::{altmount::Failure, usenet::native::Stream};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -62,8 +63,14 @@ impl Reads {
     }
 }
 
+enum Source {
+    Mount(Arc<File>),
+    Native(Box<Stream>),
+}
+
 pub struct Video {
-    file: Arc<File>,
+    file: Source,
+    first_at: u64,
     pub source: HeaderValue,
     pub size: u64,
     modified: DateTime<Utc>,
@@ -124,7 +131,15 @@ pub async fn open(reads: &Reads, beginning: bool, find: impl FnOnce() -> Option<
             identity.update(modified.timestamp().to_be_bytes());
             identity.update(modified.timestamp_subsec_nanos().to_be_bytes());
             let source = value(hex::encode(identity.finalize()));
-            Ok(Video { source, file: Arc::new(file), size, modified, content_type: content_type(&path), beginning })
+            Ok(Video {
+                source,
+                first_at: 0,
+                file: Source::Mount(Arc::new(file)),
+                size,
+                modified,
+                content_type: content_type(&path),
+                beginning,
+            })
         })
         .await
 }
@@ -224,8 +239,47 @@ impl Video {
         answer
     }
 
-    async fn read(&self, reads: &Reads, at: u64, length: u64) -> Result<Bytes, ReadError> {
-        let file = self.file.clone();
+    pub(super) fn probe_stream(&self) -> Option<Stream> {
+        match &self.file {
+            Source::Native(stream) => Some(stream.fresh()),
+            Source::Mount(_) => None,
+        }
+    }
+
+    pub(super) fn from_native(stream: Stream) -> Self {
+        Self {
+            source: value(stream.identity.clone()),
+            size: stream.video.size,
+            modified: stream.modified,
+            content_type: content_type(std::path::Path::new(&stream.video.name)),
+            file: Source::Native(Box::new(stream)),
+            first_at: 0,
+            beginning: Bytes::new(),
+        }
+    }
+
+    pub(super) async fn native(reads: &Reads, stream: Stream, headers: &HeaderMap, head: bool) -> Result<Self, Failure> {
+        let mut video = Self::from_native(stream);
+        if !head && let Ok(part) = video.asked(headers) {
+            let (at, len) = video.span(part);
+            video.first_at = at;
+            if let Source::Native(stream) = &mut video.file {
+                video.beginning = native_read(reads, stream, at, len.min(FIRST_CHUNK)).await?;
+            }
+        }
+        Ok(video)
+    }
+
+    async fn read(&mut self, reads: &Reads, at: u64, length: u64) -> Result<Bytes, ReadError> {
+        let file = match &mut self.file {
+            Source::Mount(file) => file.clone(),
+            Source::Native(stream) => {
+                return native_read(reads, stream, at, length).await.map_err(|failure| {
+                    tracing::warn!(?failure, at, "native Usenet read failed after sending headers");
+                    ReadError::Broken
+                });
+            }
+        };
         let asked = std::time::Instant::now();
         let answer = reads.run(move || read_at(&file, at, length)).await;
         let took = asked.elapsed();
@@ -240,7 +294,7 @@ impl Video {
     /// `stop` ends the answer at once, also when the player is paused. Both are
     /// dropped as soon as the player leaves.
     pub async fn send(
-        self,
+        mut self,
         reads: &Reads,
         part: Part,
         mut sent: impl FnMut(u64, bool) + Send + 'static,
@@ -252,7 +306,7 @@ impl Video {
             return answer;
         }
         // Read before the status is sent, so a failure can still be told.
-        let first = if start == 0 && !self.beginning.is_empty() {
+        let first = if start == self.first_at && !self.beginning.is_empty() {
             Ok(self.beginning.slice(..self.beginning.len().min(length as usize)))
         } else {
             self.read(reads, start, length.min(FIRST_CHUNK)).await
@@ -313,6 +367,15 @@ impl Video {
         }));
         answer
     }
+}
+
+async fn native_read(reads: &Reads, stream: &mut Stream, at: u64, len: u64) -> Result<Bytes, Failure> {
+    tokio::time::timeout(reads.wait, async {
+        let _slot = reads.slots.acquire().await.map_err(|_| Failure::Unavailable)?;
+        stream.read(at, len).await
+    })
+    .await
+    .unwrap_or(Err(Failure::Unavailable))
 }
 
 fn value(text: String) -> HeaderValue {

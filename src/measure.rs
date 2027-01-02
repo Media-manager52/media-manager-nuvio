@@ -67,13 +67,9 @@ pub(crate) fn part(target: &Target) -> String {
 /// upload. A recent answer is reused, also from another episode of the same
 /// season pack. An `Unplayable` error is a verdict on the upload.
 pub async fn measure(app: &App, target: &Target, candidate: &Candidate, path: &str) -> Result<Measured> {
-    if let Some(found) = recent(app, target, &candidate.release)? {
-        return Ok(found);
-    }
-    // A file straight in the category folder has other uploads' NFO beside it.
-    let own_folder = path.split('/').filter(|p| !p.is_empty()).count() > 2;
-    let measured = timeout(TOTAL, async {
-        let _turn = app.measure.turns.acquire().await?;
+    measure_with(app, target, candidate, async {
+        // A file straight in the category folder has other uploads' NFO beside it.
+        let own_folder = path.split('/').filter(|p| !p.is_empty()).count() > 2;
         let path = path.to_owned();
         let file = altmount::aside(app, move |app| altmount::on_mount(app, &path))
             .await
@@ -82,16 +78,43 @@ pub async fn measure(app: &App, target: &Target, candidate: &Candidate, path: &s
         read(&file, own_folder).await
     })
     .await
+}
+
+/// The mount lookup or loopback server starts only once a probe slot is free.
+pub(crate) async fn measure_with(
+    app: &App,
+    target: &Target,
+    candidate: &Candidate,
+    source: impl Future<Output = Result<Measured>>,
+) -> Result<Measured> {
+    if let Some(found) = recent(app, target, &candidate.release)? {
+        return Ok(found);
+    }
+    let measured = timeout(TOTAL, async {
+        let _turn = app.measure.turns.acquire().await?;
+        source.await
+    })
+    .await
     .context("measuring took too long")??;
     save(app, target, &candidate.release, &measured)?;
     Ok(measured)
 }
 
 async fn read(file: &Path, own_folder: bool) -> Result<Measured> {
-    let mut command = ffprobe();
-    command.args(["-show_entries", tracks::ENTRIES]).arg(file);
+    probe(file.as_os_str(), Some((file, own_folder))).await
+}
+
+pub(crate) async fn read_http(url: &str) -> Result<Measured> {
+    probe(url.as_ref(), None).await
+}
+
+async fn probe(input: &std::ffi::OsStr, nfo: Option<(&Path, bool)>) -> Result<Measured> {
+    let mut command = ffprobe(nfo.is_none());
+    command.args(["-show_entries", tracks::ENTRIES]).arg(input);
     let mut found = tracks::parse(&run(command, FFPROBE).await?)?;
-    if found.nfo_helps() {
+    if let Some((file, own_folder)) = nfo
+        && found.nfo_helps()
+    {
         let file = file.to_owned();
         if let Some(nfo) = tokio::task::spawn_blocking(move || tracks::nfo_beside(&file, own_folder)).await? {
             found.use_nfo(&nfo);
@@ -100,17 +123,20 @@ async fn read(file: &Path, own_folder: bool) -> Result<Measured> {
     if found.measured.hdr10 {
         // HDR10+ is only written on the pictures, so one has to be decoded.
         // Failing to costs the mark, not the measurement.
-        let mut command = ffprobe();
+        let mut command = ffprobe(nfo.is_none());
         command.args(["-select_streams", &found.video_index.to_string(), "-read_intervals", "%+#1"]);
-        command.args(["-show_entries", "frame_side_data=side_data_type"]).arg(file);
+        command.args(["-show_entries", "frame_side_data=side_data_type"]).arg(input);
         let frame = run(command, FFPROBE).await.unwrap_or_default();
         found.measured.hdr10_plus = String::from_utf8_lossy(&frame).contains("SMPTE2094-40");
     }
     Ok(found.measured)
 }
 
-fn ffprobe() -> Command {
+fn ffprobe(http: bool) -> Command {
     let mut command = Command::new("ffprobe");
+    if http {
+        command.args(["-protocol_whitelist", "http,tcp", "-format_whitelist", "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts"]);
+    }
     command.args(["-v", "error", "-probesize", PROBE_BYTES, "-of", "json"]);
     command
 }

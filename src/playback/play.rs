@@ -8,7 +8,7 @@ use std::{
 use axum::{
     body::Body,
     http::{HeaderMap, StatusCode, header},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use rusqlite::params;
 
@@ -17,11 +17,13 @@ use super::{live, message};
 use crate::{
     altmount::{self, Failure},
     app::App,
+    config::Mode,
     db::now,
     measure,
     model::Viewer,
     nightly, people,
     streams::{self, Choice},
+    usenet::native,
 };
 
 pub(super) mod send;
@@ -44,6 +46,7 @@ const UNPLAYABLE: i64 = 7 * 24 * 60 * 60;
 #[derive(Default)]
 pub struct State {
     pub(super) reads: Reads,
+    providers: native::Providers,
     measured: Mutex<HashMap<String, Instant>>,
 }
 
@@ -106,7 +109,7 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
     if !only_prepare && let Some(text) = live::refusal(&app, &viewer, &choice.target) {
         return message::answer(&app, &text, &headers).await;
     }
-    let (playing, video) = match find(&app, &viewer, &choice, beginning).await {
+    let (playing, video) = match find(&app, &viewer, &choice, beginning, &headers).await {
         Ok(found) => found,
         Err(trouble) => return refusal(trouble.status, trouble.text),
     };
@@ -146,10 +149,15 @@ pub async fn play(app: App, viewer: Viewer, id: String, headers: HeaderMap, head
 }
 
 /// HEAD: everything about a file that is there, else only that it can be
-/// asked for. Never prepares anything.
+/// asked for. Only native mode can prepare a cold mapping here.
 async fn about(app: &App, choice: &Choice, headers: &HeaderMap) -> Response {
     let other = replacement(app, choice);
     let choice = other.as_ref().map_or(choice, |r| &r.choice);
+    match try_native(app, choice, headers, true).await {
+        Ok(Some(video)) => return video.asked(headers).map_or_else(|answer| answer, |part| video.head(part)),
+        Err(error) => return refusal(error.status, error.text),
+        Ok(None) => {}
+    }
     if let Some(path) = &choice.candidate.ready
         && let Ok(video) = open_path(app, path, false).await
     {
@@ -178,10 +186,55 @@ async fn open_sound(app: &App, choice: &Choice, path: &str, beginning: bool) -> 
     }
 }
 
+// Library cards only have a mount path.
+async fn try_native(app: &App, choice: &Choice, headers: &HeaderMap, head: bool) -> Result<Option<Video>, Trouble> {
+    let config = &app.config.usenet;
+    if config.mode == Mode::Altmount || choice.candidate.library {
+        return Ok(None);
+    }
+    let work = async {
+        if app.config.usenet_providers_path().is_none() {
+            return Err(Failure::Unavailable);
+        }
+        let stream = native::Stream::open(app, &app.playback.play.providers, &choice.target, &choice.candidate).await?;
+        Video::native(&app.playback.play.reads, stream, headers, head).await
+    };
+    match tokio::time::timeout(PREPARE_LIMIT, work).await.unwrap_or(Err(Failure::Unavailable)) {
+        Ok(video) => Ok(Some(video)),
+        Err(failure) => {
+            tracing::warn!(?failure,mode=?config.mode,card=%choice.candidate.id,"native Usenet playback failed");
+            if config.mode == Mode::Auto {
+                return Ok(None);
+            }
+            let mut trouble = Trouble::from(failure.clone());
+            if failure == Failure::Unavailable {
+                trouble.text = "Native Usenet er utilgængelig. Kontrollér providers_file og forbindelsen til Usenet.";
+            } else if failure == Failure::Failed {
+                trouble.text = "Native Usenet kunne ikke læse udgivelsen. Vælg en anden kilde.";
+            }
+            Err(trouble)
+        }
+    }
+}
+
 /// Opens the file of one choice, prepared first when it is not there.
-async fn open(app: &App, choice: &Choice, beginning: bool) -> Result<Video, Trouble> {
+async fn open(app: &App, choice: &Choice, beginning: bool, headers: &HeaderMap) -> Result<Video, Trouble> {
     if beginning && unplayable(app, choice) {
         return Err(Failure::Failed.into());
+    }
+    if let Some(video) = try_native(app, choice, headers, false).await? {
+        if beginning
+            && reserve_measurement(app, choice, format!("native:{}:{}", upload(choice), measure::part(&choice.target)))
+            && let Some(stream) = video.probe_stream()
+        {
+            let (app, choice) = (app.clone(), choice.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(MEASURE_AFTER).await;
+                let source = probe_native(stream);
+                measure_native(&app, &choice, source).await;
+            });
+        }
+        return Ok(video);
     }
     if let Some(path) = &choice.candidate.ready {
         match open_sound(app, choice, path, beginning).await {
@@ -247,14 +300,14 @@ pub(crate) fn unplayable(app: &App, choice: &Choice) -> bool {
 /// dead, so at the beginning a few are tried, each once: a player that asks
 /// again goes on where this came to. Never in the middle of a film: the bytes
 /// of another file are no use there.
-async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> Result<(Choice, Video), Trouble> {
+async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool, headers: &HeaderMap) -> Result<(Choice, Video), Trouble> {
     let (started, mut fetched) = (Instant::now(), 1);
     let (mut first, mut broken) = (None, Vec::new());
     // Every round has one more upload behind it; the limit is for the unforeseen.
     for _ in 0..MOST_ROUNDS {
         let before = replacement(app, choice);
         let playing = before.as_ref().map_or(choice, |r| &r.choice).clone();
-        let trouble = match open(app, &playing, beginning).await {
+        let trouble = match open(app, &playing, beginning, headers).await {
             Ok(video) => return Ok((playing, video)),
             // Stopped by the owner meanwhile: then no other upload either.
             Err(trouble) if !beginning || trouble.hangs || live::refusal(app, viewer, &choice.target).is_some() => return Err(trouble),
@@ -268,6 +321,14 @@ async fn find(app: &App, viewer: &Viewer, choice: &Choice, beginning: bool) -> R
         };
         let mut others = others(app, viewer, choice, &tried, may_fetch, possible).await;
         others.retain(|other| !broken.contains(&upload(other)));
+        // Mount-ready uploads still cost a grab in native mode. Route them
+        // through the normal bounded fetch loop instead of bypassing native.
+        if app.config.usenet.mode == Mode::Native {
+            others.retain(|other| !other.candidate.library);
+            for other in &mut others {
+                other.candidate.ready = None;
+            }
+        }
         let (ready, _) = in_order(&playing, others.clone());
         let mut found = None;
         for other in ready {
@@ -325,7 +386,11 @@ async fn others(
 ) -> Vec<Choice> {
     let mut others = streams::alternatives(app, choice);
     let (worker, target) = (app.clone(), choice.target.clone());
-    let ready = app.playback.play.reads.run(move || Ok(altmount::ready_for(&worker, &target))).await.unwrap_or_default();
+    let ready = if app.config.usenet.mode == Mode::Native {
+        Vec::new()
+    } else {
+        app.playback.play.reads.run(move || Ok(altmount::ready_for(&worker, &target))).await.unwrap_or_default()
+    };
     for other in others.iter_mut().filter(|other| other.candidate.ready.is_none()) {
         let same =
             |c: &&crate::model::Candidate| !c.release.guid.is_empty() && c.release.upload_key() == other.candidate.release.upload_key();
@@ -395,18 +460,67 @@ fn replace(app: &App, choice: &Choice, before: Option<&str>, other: &Choice, mut
     saved.inspect_err(|error| tracing::warn!("a replacement could not be saved: {error:#}")).is_ok_and(|changed| changed == 1)
 }
 
+fn probe_route(stream: native::Stream, stop: tokio_util::sync::CancellationToken) -> axum::routing::MethodRouter {
+    let stream = Arc::new(stream);
+    let reads = Reads::default();
+    axum::routing::get(move |method: axum::http::Method, headers: HeaderMap| {
+        let (stream, reads, stop) = (stream.clone(), reads.clone(), stop.clone());
+        async move {
+            if stop.is_cancelled() {
+                return StatusCode::GONE.into_response();
+            }
+            // Defer reading until send(), so HEAD and invalid ranges cost no articles.
+            let video = Video::from_native(stream.fresh());
+            let part = match video.asked(&headers) {
+                Ok(part) => part,
+                Err(response) => return response,
+            };
+            if method == axum::http::Method::HEAD {
+                return video.head(part);
+            }
+            tokio::select! {
+                response = video.send(&reads, part, |_, _| {}, stop.clone().cancelled_owned()) => response,
+                _ = stop.cancelled() => StatusCode::GONE.into_response(),
+            }
+        }
+    })
+}
+
+async fn probe_native(stream: native::Stream) -> anyhow::Result<crate::model::Measured> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let path = format!("/{}", uuid::Uuid::new_v4());
+    let url = format!("http://{}{path}", listener.local_addr()?);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let _guard = stop.clone().drop_guard();
+    let router = axum::Router::new().route(&path, probe_route(stream, stop.clone()));
+    let server = axum::serve(listener, router).with_graceful_shutdown(stop.cancelled_owned());
+    tokio::select! {
+        result = measure::read_http(&url) => result,
+        result = server => { result?; anyhow::bail!("probe server stopped") }
+    }
+}
+
+async fn measure_native(app: &App, choice: &Choice, source: impl Future<Output = anyhow::Result<crate::model::Measured>>) {
+    // Even an invalid-data verdict may be a transient article read failure.
+    if let Err(error) = measure::measure_with(app, &choice.target, &choice.candidate, source).await {
+        tracing::info!(upload = %choice.candidate.release.name, "native upload not measured: {error:#}");
+    }
+}
+
+fn reserve_measurement(app: &App, choice: &Choice, key: String) -> bool {
+    if choice.candidate.library || choice.candidate.measured.is_some() {
+        return false;
+    }
+    let mut asked = app.playback.play.measured.lock().unwrap_or_else(|e| e.into_inner());
+    asked.retain(|_, at| at.elapsed() < Duration::from_secs(6 * 60 * 60));
+    asked.insert(key, Instant::now()).is_none()
+}
+
 /// Reads the real languages for next time; never delays the film. A verdict
 /// that the file has no video at all hides the upload.
 fn measure_later(app: &App, choice: &Choice, path: &str) {
-    if choice.candidate.library || choice.candidate.measured.is_some() {
+    if !reserve_measurement(app, choice, path.to_string()) {
         return;
-    }
-    {
-        let mut asked = app.playback.play.measured.lock().unwrap_or_else(|e| e.into_inner());
-        asked.retain(|_, at| at.elapsed() < Duration::from_secs(6 * 60 * 60));
-        if asked.insert(path.to_string(), Instant::now()).is_some() {
-            return;
-        }
     }
     let (app, choice, path) = (app.clone(), choice.clone(), path.to_string());
     tokio::spawn(async move {

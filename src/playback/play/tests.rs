@@ -359,3 +359,138 @@ async fn an_indexer_that_cannot_deliver_gives_way_to_another_indexers_card() {
     let (status, _, body) = home.ask(Profile::Main, "a", false, &[("range", "bytes=0-3")]).await;
     assert_eq!((status, body.as_str()), (206, "0123"));
 }
+
+fn with_mode(folder: &std::path::Path, mode: Mode) -> App {
+    App::test(folder, |config, _| {
+        config.usenet.mode = mode;
+        config.usenet.providers_file = folder.join("providers.toml");
+        config.indexers.push(crate::config::Indexer { name: "A".into(), ..Default::default() });
+    })
+}
+
+fn cached_pack(home: &Home) {
+    let mut c = choice("pack", 1, "A", "Rings.S01");
+    c.candidate.ready = Some("/mount.mkv".into());
+    home.save(&c);
+    let nzb = br#"<nzb>
+    <file subject="Rings.S01E03.mkv"><segments><segment bytes="200000" number="1">other</segment></segments></file>
+    <file subject="Rings.S01E04.mkv"><segments><segment bytes="160000" number="1">wanted</segment></segments></file>
+    </nzb>"#;
+    altmount::nzbs::store(&home.folder.path().join("nzb"), &c.candidate.release.upload_key(), nzb).unwrap();
+}
+
+#[tokio::test]
+async fn native_pack_survives_restart_and_seeks_without_preparing_again() {
+    let mut home = home();
+    home.app = with_mode(home.folder.path(), Mode::Native);
+    cached_pack(&home);
+    let film = "0123456789".repeat(16000);
+    let other = vec![42; 200000];
+    home.app.playback.play.providers.install(vec![("other", &other), ("wanted", film.as_bytes())]);
+    let (status, h, body) = home.ask(Profile::Main, "pack", false, &[("x-mm-relay", "1")]).await;
+    assert_eq!(status, 200);
+    assert_eq!(h[header::CONTENT_LENGTH], "160000");
+    assert_eq!(h[header::ACCEPT_RANGES], "bytes");
+    assert_eq!(body.as_bytes(), film.as_bytes());
+    // A cold prepare would now fail fetching the first file of this pack.
+    home.app = with_mode(home.folder.path(), Mode::Native);
+    cached_pack(&home);
+    home.app.playback.play.providers.install(vec![("wanted", film.as_bytes())]);
+    let (status, head, body) = home.ask(Profile::Main, "pack", true, &[]).await;
+    assert_eq!((status, body.as_str()), (200, ""));
+    assert_eq!(head[header::CONTENT_LENGTH], "160000");
+    let (status, range, body) = home.ask(Profile::Main, "pack", false, &[("range", "bytes=65530-140008"), ("x-mm-relay", "1")]).await;
+    assert_eq!(status, 206);
+    assert_eq!(range["x-mm-source"], h["x-mm-source"]);
+    assert_eq!(range[header::CONTENT_RANGE], "bytes 65530-140008/160000");
+    assert_eq!(range[header::CONTENT_LENGTH], "74479");
+    assert_eq!(body, &film[65530..140009]);
+    let (status, range, body) = home.ask(Profile::Main, "pack", true, &[("range", "bytes=-3")]).await;
+    assert_eq!((status, body.as_str()), (206, ""));
+    assert_eq!(range[header::CONTENT_RANGE], "bytes 159997-159999/160000");
+    let (status, range, _) = home.ask(Profile::Main, "pack", false, &[("range", "bytes=160000-")]).await;
+    assert_eq!(status, 416);
+    assert_eq!(range[header::CONTENT_RANGE], "bytes */160000");
+}
+
+#[tokio::test]
+async fn mode_controls_mount_fallback_on_missing_articles() {
+    for mode in [Mode::Altmount, Mode::Auto, Mode::Native] {
+        let mut home = home();
+        home.app = with_mode(home.folder.path(), mode);
+        cached_pack(&home);
+        home.file("mount.mkv", "mounted");
+        let articles = if mode == Mode::Altmount { vec![("other", &b"other"[..]), ("wanted", &b"native"[..])] } else { vec![] };
+        home.app.playback.play.providers.install(articles);
+        let (status, _, body) = home.ask(Profile::Main, "pack", false, &[("range", "bytes=1-")]).await;
+        if mode == Mode::Native {
+            assert_eq!(status, 503);
+            assert!(body.contains("Usenet"));
+        } else {
+            assert_eq!((status, body.as_str()), (206, "ounted"));
+        }
+    }
+}
+
+#[test]
+fn old_settings_default_to_altmount_and_native_settings_roundtrip() {
+    use crate::config::Config;
+    let home = home();
+    let mut old = toml::Value::try_from(&*home.app.config).unwrap();
+    old.as_table_mut().unwrap().remove("usenet");
+    let mut config = Config::parse(&toml::to_string(&old).unwrap(), home.folder.path()).unwrap();
+    assert_eq!(config.usenet.mode, Mode::Altmount);
+    assert!(config.usenet.providers_file.as_os_str().is_empty());
+    config.usenet.mode = Mode::Auto;
+    config.usenet.providers_file = "/data/providers.toml".into();
+    let copy = Config::parse(&toml::to_string(&config).unwrap(), home.folder.path()).unwrap();
+    assert_eq!(copy.usenet.mode, Mode::Auto);
+    assert_eq!(copy.usenet.providers_file, config.usenet.providers_file);
+}
+
+#[tokio::test]
+async fn native_probe_http_ranges_and_measurement_failure() {
+    use tower::ServiceExt;
+    let mut home = home();
+    home.app = with_mode(home.folder.path(), Mode::Native);
+    cached_pack(&home);
+    let app = &home.app;
+    let choice = choice("pack", 1, "A", "Rings.S01");
+    let providers = &app.playback.play.providers;
+    providers.install(vec![("other", b"other"), ("wanted", b"0123456789")]);
+    let stream = native::Stream::open(app, providers, &choice.target, &choice.candidate).await.unwrap();
+    let route = probe_route(stream, Default::default());
+    let router = axum::Router::new().route("/video", route);
+    for (method, range, status, length, content_range, expected) in [
+        ("GET", "", 200, "10", None, "0123456789"),
+        ("HEAD", "", 200, "10", None, ""),
+        ("GET", "bytes=3-6", 206, "4", Some("bytes 3-6/10"), "3456"),
+        ("GET", "bytes=8-", 206, "2", Some("bytes 8-9/10"), "89"),
+        ("HEAD", "bytes=-3", 206, "3", Some("bytes 7-9/10"), ""),
+        ("GET", "bytes=10-", 416, "0", Some("bytes */10"), ""),
+    ] {
+        let mut req = axum::http::Request::builder().method(method).uri("/video");
+        if !range.is_empty() {
+            req = req.header(header::RANGE, range);
+        }
+        let response = router.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        let h = response.headers();
+        assert_eq!(h[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(h[header::CONTENT_LENGTH], length);
+        assert_eq!(h.get(header::CONTENT_RANGE).map(|v| v.to_str().unwrap()), content_range);
+        assert_eq!(axum::body::to_bytes(response.into_body(), 10).await.unwrap(), expected);
+    }
+    measure_native(app, &choice, async { anyhow::bail!("start ffprobe") }).await;
+    assert!(!unplayable(app, &choice));
+    let (status, _, body) = home.ask(Profile::Main, "pack", false, &[]).await;
+    assert_eq!((status, body.as_str()), (200, "0123456789"));
+    assert_eq!(app.playback.play.measured.lock().unwrap().len(), 1);
+    measure_native(app, &choice, async { Ok(crate::model::Measured { width: 1920, audio: vec!["da".into()], ..Default::default() }) })
+        .await;
+    let mut candidates = [choice.candidate];
+    measure::apply(app, &choice.target, &mut candidates);
+    let saved = candidates[0].measured.as_ref().unwrap();
+    assert_eq!(saved.width, 1920);
+    assert_eq!(saved.audio, ["da"]);
+}

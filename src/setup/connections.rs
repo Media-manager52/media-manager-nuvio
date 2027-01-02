@@ -57,8 +57,11 @@ pub async fn act(app: &App, path: &[&str], form: &Form) -> Result<&'static str> 
     match path {
         ["usenet"] => usenet(app, form).await,
         ["usenet", "fjern"] => {
-            let id = server(&providers::settings(app).await?.providers, text(form, "id"))?.id.clone();
-            providers::remove(app, &id).await.map(|()| "usenet-fjernet")
+            let settings = providers::settings(app).await?;
+            let old = server(&settings.providers, text(form, "id"))?;
+            providers::remove(app, &old.id).await?;
+            crate::usenet::providers::mirror(&app.config, Some(old), None);
+            Ok("usenet-fjernet")
         }
         ["indexer"] => indexer(app, form).await,
         ["indexer", "fjern"] => {
@@ -131,6 +134,16 @@ async fn usenet(app: &App, form: &Form) -> Result<&'static str> {
         Ok(())
     })?;
     providers::save(app, old.map(|p| p.id.as_str()), &wanted).await?;
+    let saved = Provider {
+        host: host.into(),
+        port,
+        username: username.into(),
+        max_connections: most.into(),
+        tls: old.is_none_or(|p| p.tls),
+        enabled: is_on(form),
+        ..Default::default()
+    };
+    crate::usenet::providers::mirror(&app.config, old, Some((&saved, password)));
     Ok(if password.is_empty() { "usenet-uproevet" } else { "usenet" })
 }
 

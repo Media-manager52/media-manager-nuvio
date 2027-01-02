@@ -19,6 +19,7 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Opens the owner's page. At least 32 characters.
     pub admin_password: String,
+    pub usenet: Usenet,
     pub altmount: AltMount,
     pub keys: Keys,
     pub indexers: Vec<Indexer>,
@@ -66,6 +67,22 @@ pub struct Indexer {
     pub disabled: bool,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Usenet {
+    pub mode: Mode,
+    pub providers_file: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Altmount,
+    Native,
+    Auto,
+}
+
 macro_rules! hide_keys {
     ($($t:ident: $($f:ident),*;)*) => {$(
         impl std::fmt::Debug for $t {
@@ -78,6 +95,14 @@ macro_rules! hide_keys {
 hide_keys! { AltMount: url, mount, category; Keys: ; Indexer: name, kind; }
 
 impl Config {
+    pub fn usenet_providers_path(&self) -> Option<PathBuf> {
+        if !self.usenet.providers_file.as_os_str().is_empty() {
+            return Some(self.usenet.providers_file.clone());
+        }
+        let path = self.data_dir.join("providers.toml");
+        path.is_file().then_some(path)
+    }
+
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
         Self::parse(&text, path)

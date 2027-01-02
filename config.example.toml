@@ -17,6 +17,16 @@ catalog_time = "03:45"
 # indexere. / Prepares the first titles at night; uses indexer searches and grabs.
 measure_time = ""
 
+# Valgfri afspilning direkte fra Usenet. / Optional direct Usenet playback.
+# auto prøver native først og derefter AltMount. / auto falls back to AltMount.
+# Se docs/usenet-native.md. chmod 600. / Keep provider credentials out of config and backups.
+[usenet]
+mode = "altmount" # altmount | native | auto
+# Tom sti bruger data_dir/providers.toml. Gem med adgangskode på Forbindelser i native/auto.
+# Default: data_dir/providers.toml (0600), saved via Forbindelser or mm usenet-providers set.
+# Udeladt fra MM-backup og eksport. / Back up separately.
+providers_file = ""
+
 [altmount]
 url = "http://altmount:8080"
 api_key = ""

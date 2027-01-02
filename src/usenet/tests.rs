@@ -1,0 +1,573 @@
+use super::{nntp::Client, nzb, reader::Reader, yenc};
+use std::{collections::HashMap, sync::Arc};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+pub(super) fn server(name: &str, articles: HashMap<String, Vec<u8>>, close: bool) -> (String, super::nntp::Mock) {
+    let (tx, mut listener) = tokio::sync::mpsc::unbounded_channel();
+    let articles = Arc::new(articles);
+    tokio::spawn(async move {
+        while let Some(socket) = listener.recv().await {
+            let articles = articles.clone();
+            tokio::spawn(async move {
+                let (r, mut w) = tokio::io::split(socket);
+                let mut lines = BufReader::new(r).lines();
+                w.write_all(b"200 hello\r\n").await.unwrap();
+                for (expected, reply) in [("AUTHINFO USER u", "381 pass"), ("AUTHINFO PASS p", "281 ok")] {
+                    assert_eq!(lines.next_line().await.unwrap().unwrap(), expected);
+                    w.write_all(format!("{reply}\r\n").as_bytes()).await.unwrap();
+                }
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let id = line.strip_prefix("BODY <").unwrap().strip_suffix('>').unwrap();
+                    if let Some(data) = articles.get(id) {
+                        w.write_all(b"222 body\r\n").await.unwrap();
+                        if w.write_all(data).await.is_err() {
+                            break;
+                        }
+                        if w.write_all(b".\r\n").await.is_err() {
+                            break;
+                        }
+                    } else {
+                        w.write_all(b"430 missing\r\n").await.unwrap();
+                    }
+                    if close {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    (format!("[[providers]]\nname='{name}'\nhost='127.0.0.1'\nport=119\nuser='u'\npassword='p'\nmax_connections=1\n"), tx)
+}
+pub(super) fn article(bytes: &[u8], start: usize, total: usize) -> Vec<u8> {
+    let n = bytes.len();
+    let part = if start == 0 { 1 } else { 2 };
+    let mut out =
+        format!("=ybegin part={part} total=2 line=128 size={total} name=test file\r\n=ypart begin={} end={}\r\n", start + 1, start + n)
+            .into_bytes();
+    for chunk in bytes.chunks(64) {
+        for (i, &b) in chunk.iter().enumerate() {
+            let v = b.wrapping_add(42);
+            if i == 0 && v == 46 {
+                out.push(46)
+            }
+            if matches!(v, 0 | 10 | 13 | 61) { out.extend([61, v.wrapping_add(64)]) } else { out.push(v) }
+        }
+        out.extend(b"\r\n");
+    }
+    out.extend(format!("=yend size={n} pcrc32={:08x}\r\n", crc32fast::hash(bytes)).bytes());
+    out
+}
+
+#[test]
+fn namespace_and_subject() {
+    let n = nzb::parse(
+        r#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <file subject="[01/12] - &quot;Film 2026.MKV&quot; yEnc (1/2)"><segments>
+ <segment bytes="111" number="2">b@host</segment><segment bytes="987" number="1">a@host</segment></segments></file>
+ <file subject="abc.vol01+02.par2"><segments><segment bytes="2" number="1">other</segment></segments></file></nzb>"#,
+    )
+    .unwrap();
+    assert_eq!(n.files[0].name(), "Film 2026.MKV");
+    assert_eq!(n.files[0].kind(), "video");
+    assert_eq!(n.files[0].segments.list[0].id, "a@host");
+    assert_eq!(n.files[1].kind(), "par2");
+}
+
+#[test]
+fn crc() {
+    let mut body = b"=ybegin line=128 size=3 name=a\nklm\n=yend size=3 crc32=a3830348\n".to_vec();
+    assert_eq!(&yenc::decode(&body).unwrap().data[..], b"ABC");
+    let idx = body.len() - 2;
+    body[idx] = b'9';
+    assert!(yenc::decode(&body).err().unwrap().to_string().contains("CRC32"));
+}
+
+#[tokio::test]
+async fn auth_dot_escape_reconnect_and_failover() {
+    let data = [4, 19, 214, 224, 227, 0, 255];
+    let missing = server("empty", HashMap::new(), false);
+    let good = server("good", HashMap::from([("a@b".into(), article(&data, 0, data.len()))]), true);
+    let client = Client::mock(vec![missing, good]);
+    for _ in 0..2 {
+        let (a, p) = client.article("a@b").await.unwrap();
+        assert_eq!(p, "good");
+        assert_eq!(&a.data[..], data);
+    }
+}
+
+fn block(five: bool, kind: u8, flags: u8, fields: &[u8]) -> Vec<u8> {
+    let mut raw = if five {
+        vec![fields.len() as u8 + 2, kind, flags]
+    } else {
+        vec![kind, flags, if kind == 0x74 { 128 } else { 0 }, fields.len() as u8 + 7, 0]
+    };
+    raw.extend(fields);
+    let crc = crc32fast::hash(&raw).to_le_bytes();
+    [&crc[..if five { 4 } else { 2 }], &raw].concat()
+}
+fn volume(five: bool, i: usize, compression: u8) -> Vec<u8> {
+    let split = [2, 3, 1][i];
+    let name = b"film.mkv";
+    let mut v = b"Rar!\x1a\x07".to_vec();
+    if five {
+        v.extend([1, 0]);
+        v.extend(block(true, 1, 0, &[3, i as u8]));
+        let mut fields = vec![10, 0, 30, 0, compression, 0, 8];
+        fields.extend(name);
+        v.extend(block(true, 2, 2 | (split << 3), &fields));
+    } else {
+        v.push(0);
+        v.extend(block(false, 0x73, 1, &[0; 6]));
+        let mut fields = vec![0; 25];
+        fields[0] = 10;
+        fields[4] = 30;
+        fields[18] = 0x30 + compression;
+        fields[19] = 8;
+        fields.extend(name);
+        v.extend(block(false, 0x74, split, &fields));
+    }
+    v.extend((10 * i as u8)..(10 * i as u8 + 10));
+    v
+}
+
+#[tokio::test]
+async fn compressed_rejected() {
+    let volumes = (0..3).map(|i| volume(false, i, 3)).collect::<Vec<_>>();
+    let (n, c) = archive(&volumes, 1024);
+    assert!(Reader::new(&n, c).prepare().await.err().unwrap().to_string().contains("compressed"));
+}
+
+#[tokio::test]
+async fn rar_store_ranges() {
+    for five in [false, true] {
+        let mut xml = String::from("<nzb>");
+        let mut articles = HashMap::new();
+        for i in [2, 0, 1] {
+            let name = if five { format!("set.part0{}.rar", i + 1) } else { ["set.rar", "set.r00", "set.r01"][i].into() };
+            let v = volume(five, i, 0);
+            xml += &format!(r#"<file subject="{name}"><segments>"#);
+            for (j, (start, end)) in [(0, v.len() - 6), (v.len() - 6, v.len())].into_iter().enumerate() {
+                let id = format!("{i}-{j}");
+                articles.insert(id.clone(), article(&v[start..end], start, v.len()));
+                xml += &format!(r#"<segment bytes="999" number="{}">{id}</segment>"#, j + 1);
+            }
+            xml += "</segments></file>";
+        }
+        let nzb = nzb::parse(&(xml + "</nzb>")).unwrap();
+        let client = Client::mock(vec![server("local", articles, false)]);
+        let mut reader = Reader::new(&nzb, client);
+        let v = reader.prepare().await.unwrap();
+        assert_eq!(v.size, 30);
+        assert_eq!(reader.fetched, 4); // Includes EOF verification of the final volume.
+        for _ in 0..2 {
+            let mut out = vec![];
+            reader
+                .read(&v, 2, 26, |s| {
+                    out.extend_from_slice(s);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(out, (2..28).collect::<Vec<u8>>());
+            assert_eq!(reader.fetched, 6);
+        }
+    }
+}
+
+#[tokio::test]
+async fn reject_incomplete_header_article() {
+    let mut partial = article(&vec![1; 70000], 0, 200000);
+    partial.truncate(partial.windows(5).position(|w| w == b"=yend").unwrap());
+    let client = Client::mock(vec![server("prefix", HashMap::from([("large".into(), partial)]), false)]);
+    assert!(client.article("large").await.is_err());
+}
+
+#[tokio::test]
+async fn largest_direct_video_and_gap() {
+    let xml = r#"<nzb><file subject="clip.mp4"><segments><segment bytes="999" number="1">clip</segment></segments></file>
+ <file subject="movie.mkv"><segments><segment bytes="1" number="1">a</segment><segment bytes="1" number="2">b</segment></segments></file></nzb>"#;
+    let n = nzb::parse(xml).unwrap();
+    let articles =
+        HashMap::from([("clip".into(), article(b"x", 0, 1)), ("a".into(), article(b"ab", 0, 6)), ("b".into(), article(b"def", 3, 6))]);
+    let mut reader = Reader::new(&n, Client::mock(vec![server("localhost", articles, false)]));
+    assert!(reader.prepare().await.err().unwrap().to_string().contains("non-contiguous"));
+}
+
+#[tokio::test]
+async fn multipart_file_crc() {
+    let n=nzb::parse(r#"<nzb><file subject="video.mp4"><segments><segment bytes="1" number="1">a</segment><segment bytes="2" number="2">b</segment></segments></file></nzb>"#).unwrap();
+    for valid in [true, false] {
+        let mut last = article(b"def", 3, 6);
+        last.truncate(last.len() - 2);
+        let crc = crc32fast::hash(b"abcdef") ^ u32::from(!valid);
+        last.extend(format!(" crc32={crc:08x}\r\n").bytes());
+        let client = Client::mock(vec![server("local", HashMap::from([("a".into(), article(b"abc", 0, 6)), ("b".into(), last)]), false)]);
+        let mut reader = Reader::new(&n, client);
+        let result = reader.prepare().await;
+        if valid {
+            assert_eq!(contents(&mut reader, &result.unwrap()).await, b"abcdef");
+        } else {
+            assert!(result.err().unwrap().to_string().contains("CRC32"));
+        }
+    }
+}
+
+// Synthetic RAR5 vectors generated independently with Python hashlib and
+// OpenSSL. One 77-byte STORE file, zero-filled to 80 and split at byte 37.
+fn encrypted_volumes() -> [Vec<u8>; 2] {
+    [
+        hex::decode(concat!(
+            "526172211a0701008748eae821040000010a01010101010101010101010101010101e32af8cbccb2160be628bdbd",
+            "040404040404040404040404040404046cdb77d67b059dde888e896311868745",
+            "05050505050505050505050505050505d8a62f35270d320a29c6d225ad730671d4b0b82f5fbafee3cc43804b206bb885",
+            "f389707b0a8be19d24f3efaf308a8707b95189cbaea45a74e0125e83ac75bcb89e1ee2b2a2c1afedb01e43ba1736c34f",
+            "71ace7315d344ae04aac1e035826bba085fbcbb1703928470c29a332722e0b9d357a41639a",
+        ))
+        .unwrap(),
+        hex::decode(concat!(
+            "526172211a070100fc13c1a021040000010a0202020202020202020202020202020207b16ef3ada525f08124bae0",
+            "060606060606060606060606060606068909188a6f877cc74aee93696d96bbac",
+            "07070707070707070707070707070707dfbbc7fd958fd578178d774bf34809a58ae504b8ec0e8e70b564affc1f0b761c",
+            "c9bc56138972089a94a6c311f00fbf9b05e0a1becb4e44b8f45b7e710545e628af7bc7db2f0b6dbc16921f8588f1e6dd",
+            "d34fa6fcb8a2d8ea490e7afb6329c37f94596e4d63decc4198b2b1dd798552f38ded06e2936aa230ae3c20",
+        ))
+        .unwrap(),
+    ]
+}
+
+#[tokio::test]
+async fn encrypted_rar5_ranges_and_passwords() {
+    let mut files = String::new();
+    let mut articles = HashMap::new();
+    for (i, volume) in encrypted_volumes().iter().enumerate() {
+        files += &format!(r#"<file subject="set.part{}.rar"><segments>"#, i + 1);
+        let split = volume.len() - 23;
+        for (j, (a, b)) in [(0, split), (split, volume.len())].into_iter().enumerate() {
+            let id = format!("{i}-{j}");
+            articles.insert(id.clone(), article(&volume[a..b], a, volume.len()));
+            files += &format!(r#"<segment bytes="999" number="{}">{id}</segment>"#, j + 1);
+        }
+        files += "</segments></file>";
+    }
+    for (value, error) in [("", "missing"), ("wrong", "incorrect"), ("p&amp;ø", "")] {
+        let n =
+            nzb::parse(&format!(r#"<nzb><head><meta type="title">test</meta><meta type="password">{value}</meta></head>{files}</nzb>"#))
+                .unwrap();
+        let mut reader = Reader::new(&n, Client::mock(vec![server("local", articles.clone(), false)]));
+        if !error.is_empty() {
+            let msg = reader.prepare().await.err().unwrap().to_string();
+            assert!(msg.contains(error) && msg.contains("password"));
+            continue;
+        }
+        assert_eq!(n.password.as_deref(), Some("p&ø"));
+        let video = reader.prepare().await.unwrap();
+        assert_eq!(video.size, 77);
+        assert_eq!(reader.fetched, 3);
+        for (start, end) in [(49, 77), (36, 39), (15, 17), (16, 48), (0, 77), (77, 77)] {
+            let mut out = vec![];
+            reader
+                .read(&video, start, end - start, |bytes| {
+                    out.extend_from_slice(bytes);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(out, (start as u8..end as u8).collect::<Vec<_>>());
+        }
+    }
+}
+
+fn archive(volumes: &[Vec<u8>], chunk: usize) -> (nzb::Nzb, Client) {
+    let mut xml = String::from("<nzb>");
+    let mut articles = HashMap::new();
+    for (i, v) in volumes.iter().enumerate() {
+        xml += &format!(r#"<file subject="set.part{}.rar"><segments>"#, i + 1);
+        for (j, data) in v.chunks(chunk).enumerate() {
+            let id = format!("{i}-{j}");
+            articles.insert(id.clone(), article(data, j * chunk, v.len()));
+            xml += &format!(r#"<segment bytes="999" number="{}">{id}</segment>"#, j + 1);
+        }
+        xml += "</segments></file>";
+    }
+    let (config, tx) = server("local", articles, false);
+    (nzb::parse(&(xml + "</nzb>")).unwrap(), Client::mock(vec![(config.replace("max_connections=1", "max_connections=3"), tx)]))
+}
+
+fn entry(five: bool, name: &str, data: &[u8]) -> Vec<u8> {
+    let n = data.len() as u8;
+    let mut fields = if five {
+        vec![n, 0, n, 0, 0, 0, name.len() as u8]
+    } else {
+        let mut f = vec![0; 25];
+        f[0] = n;
+        f[4] = n;
+        f[18] = 48;
+        f[19] = name.len() as u8;
+        f
+    };
+    fields.extend(name.as_bytes());
+    let mut bytes = if five { block(true, 2, 2, &fields) } else { block(false, 0x74, 0, &fields) };
+    bytes.extend(data);
+    bytes
+}
+
+async fn contents(reader: &mut Reader<&nzb::Nzb>, v: &super::reader::Video) -> Vec<u8> {
+    let mut out = vec![];
+    reader
+        .read(v, 0, v.size, |b| {
+            out.extend_from_slice(b);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn sidecars_around_split_video() {
+    for five in [false, true] {
+        let mut volumes = [0, 1, 2].map(|i| volume(five, i, 0));
+        let start = if five { 17 } else { 20 };
+        volumes[0].splice(start..start, entry(five, "read.nfo", b"abc"));
+        volumes[2].extend(entry(five, "end.txt", &[1; 45]));
+        let (n, c) = archive(&volumes, 13);
+        let mut reader = Reader::new(&n, c);
+        let v = reader.prepare().await.unwrap();
+        assert_eq!(v.parts.len(), 3);
+        assert_eq!(contents(&mut reader, &v).await, (0..30).collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn season_pick() {
+    let mut v = volume(true, 0, 0);
+    v.truncate(17);
+    v.extend(entry(true, "S01E01.mkv", &[7; 110]));
+    v.extend(block(true, 3, 2, &[3]));
+    v.extend(b"abc");
+    v.extend(entry(true, "S01E02.mp4", b"episode"));
+    v.extend(block(true, 5, 0, &[0]));
+    let (n, c) = archive(&[v], 20);
+    let mut reader = Reader::new(&n, c);
+    let largest = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(largest.name, "S01E01.mkv");
+    assert!(reader.fetched < n.files[0].segments.list.len());
+    let picked = reader.prepare_with_pick(Some("s01e02")).await.unwrap();
+    assert_eq!(contents(&mut reader, &picked).await, b"episode");
+    assert!(reader.prepare_with_pick(Some("E03")).await.err().unwrap().to_string().contains("USENET_POC_PICK"));
+}
+
+#[tokio::test]
+async fn multiple_encrypted_headers() {
+    // Independent hashlib / OpenSSL vectors, fresh IV or salt per header.
+    let mut volumes = encrypted_volumes();
+    let mut sidecar =
+        hex::decode("0808080808080808080808080808080844a130de4ab6d89f779f08f5a93f2eadcf52e8eabe5c026ba448d4d95ed5a0ba").unwrap();
+    sidecar.extend(b"abc");
+    volumes[0].splice(78..78, sidecar);
+    let (mut n, c) = archive(&volumes, 41);
+    n.password = Some("p&ø".into());
+    let mut reader = Reader::new(&n, c);
+    let v = reader.prepare().await.unwrap();
+    assert_eq!(contents(&mut reader, &v).await, (0..77).collect::<Vec<_>>());
+
+    let mut legacy = b"Rar!\x1a\x07\0".to_vec();
+    legacy.extend(block(false, 0x73, 128, &[0; 6]));
+    legacy.extend(
+        hex::decode("01010101010101012fbcd6c173d7b65ac29243b428b37cc795a9f00cf58bf1cb60f9590ded36dc702dd354d553c417b33ed8faad14e617bb")
+            .unwrap(),
+    );
+    legacy.extend(b"abc");
+    legacy.extend(
+        hex::decode("020202020202020236bc1c92e6e4b7dab5b20813409f86a9f49a5688ff739b196842ababdd69a1dfbce6730abf70682335e629bcd1f88b8e")
+            .unwrap(),
+    );
+    legacy.extend(b"xyz");
+    let (mut n, c) = archive(&[legacy], 1024);
+    n.password = Some("test".into());
+    let mut reader = Reader::new(&n, c);
+    let v = reader.prepare().await.unwrap();
+    assert_eq!(contents(&mut reader, &v).await, b"xyz");
+}
+
+#[tokio::test]
+async fn parallel_prepare_respects_pool_limit() {
+    let volumes = vec![volume(true, 0, 0); 140];
+    let (n, _) = archive(&volumes, 1024);
+    for (limit, expected) in [(3, 3), (12, 12), (140, 64)] {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let config = format!("[[providers]]\nname='mock'\nhost='local'\nport=119\nmax_connections={limit}\n");
+        let mut reader = Reader::new(&n, Client::mock(vec![(config, tx)]));
+        // Withhold all greetings. Every queued socket is a simultaneous connection.
+        let mut prepare = std::pin::pin!(reader.prepare());
+        assert!(futures::poll!(&mut prepare).is_pending());
+        while rx.len() < expected {
+            tokio::task::yield_now().await;
+            let before = rx.len();
+            assert!(futures::poll!(&mut prepare).is_pending());
+            if before == rx.len() {
+                break;
+            }
+        }
+        assert_eq!(rx.len(), expected);
+    }
+}
+
+#[tokio::test]
+async fn split_tail_and_service_records() {
+    let mut volumes = [0, 1, 2].map(|i| volume(true, i, 0));
+    // A clipped recovery record beyond a split extent must not affect video mapping.
+    volumes[0].extend(block(true, 3, 2, &[100, 0, 100, 0, 0, 0, 2, b'R', b'R']));
+    volumes[1].extend(block(true, 5, 0, &[1]));
+    // Quick-open with extra area followed by another file in the final volume.
+    volumes[2].extend(block(true, 3, 3, &[2, 3, 0, 3, 0, 0, 0, 2, b'Q', b'O', 1, 9]));
+    volumes[2].extend(b"abc");
+    volumes[2].extend(entry(true, "extra.mp4", b"ok"));
+    let (n, c) = archive(&volumes, 45);
+    let mut reader = Reader::new(&n, c);
+    let video = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(contents(&mut reader, &video).await, (0..30).collect::<Vec<_>>());
+    let other = reader.prepare_with_pick(Some("extra")).await.unwrap();
+    assert_eq!(contents(&mut reader, &other).await, b"ok");
+}
+
+#[tokio::test]
+async fn oversized_split_payload_still_rejected() {
+    let mut v = volume(true, 0, 0);
+    v.pop();
+    let (n, c) = archive(&[v], 100);
+    let error = Reader::new(&n, c).prepare().await.err().unwrap().to_string();
+    for field in ["outside volume", "file_index=0", "pos=17", "block_type=0x2", "packed=10", "total="] {
+        assert!(error.contains(field), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn large_headers_cached_and_bench_counts_reads() {
+    let mut volumes = [0, 1, 2].map(|i| volume(true, i, 0));
+    for v in &mut volumes {
+        v.extend(block(true, 5, 0, &[0]));
+        v.resize(90000, 0);
+    }
+    let (n, c) = archive(&volumes, 80000);
+    let mut reader = Reader::new(&n, c);
+    let report = super::poc::bench(&mut reader, &[], std::time::Instant::now()).await.unwrap();
+    assert_eq!(report["prepare_segments_fetched"], 3);
+    assert_eq!(report["reads"][1]["offset"], 15);
+    assert_eq!(report["reads"][2]["offset"], 15);
+    assert_eq!(reader.fetched, 3);
+    let (n, c) = archive(&[volume(true, 0, 0), volume(true, 1, 0), volume(true, 2, 0)], 40);
+    let mut reader = Reader::new(&n, c);
+    let report = super::poc::bench(&mut reader, &["0:10", "0:10"], std::time::Instant::now()).await.unwrap();
+    assert_eq!(report["reads"][0]["segments_fetched"], 1);
+    assert_eq!(report["reads"][0]["providers_used"], serde_json::json!(["local"]));
+    assert_eq!(report["reads"][1]["segments_fetched"], 0);
+    assert_eq!(report["reads"][1]["providers_used"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn range_uses_both_pools_and_reuses_prepare_socket() {
+    let segments = (1..=12).map(|i| format!(r#"<segment bytes="1" number="{i}">{i}</segment>"#)).collect::<String>();
+    let n = nzb::parse(&format!(r#"<nzb><file subject="clip.mp4"><segments>{segments}</segments></file></nzb>"#)).unwrap();
+    let config = |name| format!("[[providers]]\nname='{name}'\nhost='local'\nport=119\nmax_connections=4\n");
+    let (a, mut first) = tokio::sync::mpsc::unbounded_channel();
+    let (b, mut second) = tokio::sync::mpsc::unbounded_channel();
+    let mut reader = Reader::new(&n, Client::mock(vec![(config("one"), a), (config("two"), b)]));
+    let answer = |stream, i| async move {
+        let mut socket = BufReader::new(stream);
+        socket.write_all(b"200 hello\r\n").await.unwrap();
+        let mut cmd = String::new();
+        socket.read_line(&mut cmd).await.unwrap();
+        assert_eq!(cmd, format!("BODY <{}>\r\n", i + 1));
+        socket.write_all(b"222 body\r\n").await.unwrap();
+        socket.write_all(&article(b"a", i, 12)).await.unwrap();
+        socket.write_all(b".\r\n").await.unwrap();
+        socket
+    };
+    let (video, (mut socket, _other)) = tokio::join!(reader.prepare_with_pick(None), async {
+        let first = answer(first.recv().await.unwrap(), 0).await;
+        let last = answer(second.recv().await.unwrap(), 11).await;
+        (first, last)
+    });
+    let video = video.unwrap();
+    let mut read = std::pin::pin!(reader.read(&video, 1, 11, |_| Ok(())));
+    assert!(futures::poll!(&mut read).is_pending());
+    for _ in 0..10 {
+        if first.len() + second.len() == 6 {
+            break;
+        }
+        tokio::task::yield_now().await;
+        assert!(futures::poll!(&mut read).is_pending());
+    }
+    assert_eq!((first.len(), second.len()), (3, 3));
+    let mut cmd = String::new();
+    assert!(futures::poll!(Box::pin(socket.read_line(&mut cmd))).is_ready());
+    assert!(cmd.starts_with("BODY <"));
+}
+
+#[tokio::test]
+async fn hash_ranges_sha256_across_segments() {
+    let n=nzb::parse(r#"<nzb><file subject="video.mp4"><segments><segment bytes="2" number="1">a</segment><segment bytes="2" number="2">b</segment></segments></file></nzb>"#).unwrap();
+    let data = HashMap::from([("a".into(), article(b"xa", 0, 4)), ("b".into(), article(b"bc", 2, 4))]);
+    let mut reader = Reader::new(&n, Client::mock(vec![server("local", data, false)]));
+    let (_, _, ranges) = super::poc::range_command(&["hash", "test.nzb", "providers.toml", "1:3", "0:0"]).unwrap();
+    let report = super::poc::bench(&mut reader, ranges, std::time::Instant::now()).await.unwrap();
+    assert_eq!(report["prepare_segments_fetched"], 2);
+    assert_eq!(report["reads"][0]["sha256"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(report["reads"][0]["from_cache"], true);
+    assert_eq!(report["reads"][1]["sha256"], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}
+
+#[tokio::test]
+async fn restored_mapping_seeks_without_rar_headers() {
+    for five in [false, true] {
+        let volumes = (0..3).map(|i| volume(five, i, 0)).collect::<Vec<_>>();
+        let chunk = volumes[0].len() - 6;
+        let (nzb, client) = archive(&volumes, chunk);
+        let mapping = Reader::new(&nzb, client).prepare_with_pick(None).await.unwrap();
+        let json = serde_json::to_vec(&mapping).unwrap();
+        let restored = serde_json::from_slice(&json).unwrap();
+        // Only the second article of volume 2 remains available.
+        let v = &volumes[1];
+        let articles = HashMap::from([("1-1".into(), article(&v[chunk..], chunk, v.len()))]);
+        let mut reader = Reader::new(&nzb, Client::mock(vec![server("local", articles, false)]));
+        assert!(reader.valid(&restored));
+        let mut out = vec![];
+        reader
+            .read(&restored, 15, 4, |bytes| {
+                out.extend_from_slice(bytes);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(out, [15, 16, 17, 18]);
+        assert_eq!(reader.fetched, 1);
+    }
+}
+
+#[tokio::test]
+async fn rar_zero_and_underreported_wire_sizes() {
+    for five in [false, true] {
+        let volumes = [0, 1, 2].map(|i| volume(five, i, 0));
+        for hint in [0, 1, if five { 8 } else { 7 }, 13, volumes[0].len() as u64 - 1] {
+            let (mut nzb, client) = archive(&volumes, 13);
+            for file in &mut nzb.files {
+                for segment in &mut file.segments.list {
+                    segment.bytes = if segment.number == 1 { hint } else { 0 };
+                }
+            }
+            let mut reader = Reader::new(&nzb, client);
+            let video = reader.prepare().await.unwrap();
+            let mut out = vec![];
+            reader
+                .read(&video, 0, video.size, |bytes| {
+                    out.extend_from_slice(bytes);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(out, (0..30).collect::<Vec<u8>>());
+            assert_eq!(reader.fetched, nzb.files.iter().map(|f| f.segments.list.len()).sum::<usize>());
+        }
+    }
+}

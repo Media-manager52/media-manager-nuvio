@@ -1,6 +1,7 @@
 //! The page Forbindelser from the outside: every form goes through the router,
 //! and everything it asks answers from a local server.
 use std::{
+    fs,
     net::SocketAddr,
     os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
@@ -203,6 +204,7 @@ async fn usenet_servers_live_in_altmount() {
         );
     }
     assert_eq!(site.now().altmount.api_key, "private-alt");
+    assert!(!site.app.config.data_dir.join("providers.toml").exists());
     altmount.0.lock().unwrap().0[0]["min_connections_alive"] = 3.into();
     // The password stays when the field is empty, but never goes to another server.
     let moved = site.send("usenet", &server("provider_1", "443", "", "8", "ja")).await.unwrap_err();
@@ -381,4 +383,49 @@ async fn a_file_that_cannot_be_read_or_written_stays_as_it_is() {
     assert_eq!(site.app.current().config.keys.tvdb, KEY);
     assert!(write(file, &Config::default()).is_err(), "settings that could not start the program");
     assert_eq!(std::fs::read_dir(site.folder.path()).unwrap().count(), 1, "nothing is left behind");
+}
+
+#[tokio::test]
+async fn usenet_mirrors_only_successful_changes() {
+    let site = Site::new(|c| c.usenet.mode = crate::config::Mode::Auto).await;
+    Mock::given(path_regex("^/api/")).respond_with(AltMount::default()).mount(&site.net).await;
+    let path = site.app.config.data_dir.join("providers.toml");
+    let server = |port, password, most, on| {
+        [("host", "news.example.org"), ("port", port), ("username", "member"), ("password", password), ("connections", most), ("on", on)]
+    };
+    assert!(site.send("usenet", &server("563", "private-wrong", "8", "ja")).await.is_err());
+    assert!(!path.exists());
+    site.send("usenet", &server("563", "private-news", "8", "ja")).await.unwrap();
+    let read = || fs::read_to_string(&path).unwrap().parse::<toml::Value>().ok().unwrap();
+    let mut file = read();
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(file["providers"][0]["user"].as_str() == Some("member"));
+    file["providers"][0]["backup"] = true.into();
+    fs::write(&path, toml::to_string(&file).unwrap()).unwrap();
+    let edit = |port, password, on| {
+        let mut fields = server(port, password, "12", on).to_vec();
+        fields.push(("id", "provider_1"));
+        fields
+    };
+    site.send("usenet", &edit("563", "", "ja")).await.unwrap();
+    let file = read();
+    let saved = &file["providers"][0];
+    assert!(saved["password"].as_str() == Some("private-news"));
+    assert_eq!(saved["max_connections"].as_integer(), Some(12));
+    site.send("usenet", &edit("443", "private-news", "ja")).await.unwrap();
+    let file = read();
+    assert_eq!(file["providers"].as_array().unwrap().len(), 1);
+    assert_eq!(file["providers"][0]["port"].as_integer(), Some(443));
+    assert_eq!(file["providers"][0]["backup"].as_bool(), Some(true));
+    site.send("usenet", &edit("443", "", "nej")).await.unwrap();
+    assert!(read()["providers"].as_array().unwrap().is_empty());
+    fs::remove_file(&path).unwrap();
+    site.send("usenet", &edit("443", "", "ja")).await.unwrap();
+    assert!(!path.exists());
+    site.send("usenet", &edit("443", "private-news", "ja")).await.unwrap();
+    site.send("usenet/fjern", &[("id", "provider_1")]).await.unwrap();
+    assert!(read()["providers"].as_array().unwrap().is_empty());
+    fs::write(&path, "[").unwrap();
+    site.send("usenet", &server("563", "private-news", "8", "ja")).await.unwrap();
+    assert!(fs::read_to_string(&path).unwrap() == "[");
 }

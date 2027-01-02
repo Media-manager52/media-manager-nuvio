@@ -2,7 +2,7 @@
 mod client;
 pub mod files;
 mod flights;
-mod nzbs;
+pub(crate) mod nzbs;
 pub mod providers;
 #[cfg(test)]
 mod tests;
@@ -248,6 +248,17 @@ async fn look(app: &App, target: &Target, import: &str, release: &str, otherwise
     }
     let mut episodes = files::episodes(&folder, &seen.videos, release);
     episodes.remove(&(target.season, target.episode)).map(|file| file.path).ok_or(Trouble::NoVideo)
+}
+
+pub(crate) async fn native_nzb(app: &App, release: &Release) -> Result<Arc<Vec<u8>>, Failure> {
+    if is_dead(app, &release.upload_key()) {
+        return Err(Failure::Dead);
+    }
+    nzb(app, release, false).await.map_err(|error| match error {
+        Trouble::Outage => Failure::Unavailable,
+        Trouble::NoNzb => Failure::NotDelivered,
+        _ => Failure::Failed,
+    })
 }
 
 async fn nzb(app: &App, release: &Release, background: bool) -> Result<Arc<Vec<u8>>, Trouble> {

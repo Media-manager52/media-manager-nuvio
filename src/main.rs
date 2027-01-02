@@ -24,6 +24,7 @@ mod server;
 mod setup;
 mod sports;
 mod streams;
+mod usenet;
 mod web;
 
 use std::{io::IsTerminal, net::SocketAddr};
@@ -54,6 +55,9 @@ async fn main() -> Result<()> {
         .init();
     let path = backup::config_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "usenet-poc") {
+        return usenet::poc::run(&args[1..]).await;
+    }
     if let ["relay", listen, upstream] = args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         return relay::serve(listen.parse()?, upstream.parse()?).await;
     }
@@ -75,6 +79,11 @@ async fn main() -> Result<()> {
         return healthcheck(&config.listen).await;
     }
     std::fs::create_dir_all(&config.data_dir)?;
+    if args.first().is_some_and(|s| s == "usenet-providers") {
+        let stdin = std::io::stdin();
+        anyhow::ensure!(!stdin.is_terminal(), "Brug en pipe eller omdirigér stdin fra en beskyttet fil.");
+        return usenet::providers::command(&config, &args[1..], stdin.lock());
+    }
     let db = db::Db::open(&config.data_dir.join("mm.sqlite"))?;
     let app = app::App::new(config, db);
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -92,7 +101,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         _ => bail!(
-            "usage: mm [serve | import <folder> | build-catalog | backup | verify-backup <file> | restore <file> | healthcheck | relay <listen-port> <upstream-port>]"
+            "usage: mm [serve | usenet-providers set HOST PORT CONNECTIONS | import <folder> | build-catalog | backup | verify-backup <file> | restore <file> | healthcheck | relay <listen-port> <upstream-port>]"
         ),
     }
     if new && people::all(&app)?.is_empty() {
