@@ -2,7 +2,7 @@
 //! USENET_HEDGE_MS sets the delay before trying another provider (default 400 ms, maximum 8000).
 //! probe uses USENET_POC_PROVIDERS or ./providers.toml if present. Without
 //! either it only classifies the NZB. USENET_POC_PICK selects by filename substring.
-//! The selected RAR file must use STORE. Segment numbers must follow yEnc byte order.
+//! Supported archives use RAR STORE or non-solid 7z Copy. Segment numbers must follow yEnc byte order.
 //! Only complete articles are cached and checked against trailer checksums.
 pub(crate) mod native;
 mod nntp;
@@ -13,6 +13,7 @@ pub(crate) mod providers;
 mod rar;
 mod rar_crypto;
 mod reader;
+mod sevenzip;
 #[cfg(test)]
 mod tests;
 mod yenc;
@@ -35,6 +36,8 @@ pub(crate) fn write_atomic_private(path: &std::path::Path, data: &[u8]) -> anyho
         std::fs::File::open(folder)?.sync_all()?;
         Ok(())
     })();
-    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
     result
 }

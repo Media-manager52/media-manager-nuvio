@@ -703,3 +703,131 @@ fn clear_rar4_headers_with_password_need_no_runtime() {
     assert!(matches!(parse(subblock(40)), Ok((Block::Skip(0x7a, 0x1_0000_0003), 40))));
     assert!(matches!(parse(entry(false, "film.mkv", b"x")), Ok((Block::File(_), _))));
 }
+
+fn seven_archive(data: &[u8], header: &[u8]) -> Vec<u8> {
+    let mut start = (data.len() as u64).to_le_bytes().to_vec();
+    start.extend((header.len() as u64).to_le_bytes());
+    start.extend(crc32fast::hash(header).to_le_bytes());
+    let mut bytes = b"7z\xbc\xaf\x27\x1c\x00\x04".to_vec();
+    bytes.extend(crc32fast::hash(&start).to_le_bytes());
+    bytes.extend(start);
+    bytes.extend(data);
+    bytes.extend(header);
+    bytes
+}
+
+fn seven_mock(bytes: &[u8]) -> (nzb::Nzb, Client) {
+    let volumes = bytes.chunks(41).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let (mut n, c) = archive(&volumes, 13);
+    for (i, file) in n.files.iter_mut().enumerate() {
+        file.subject = format!("set.7z.{:03}", i + 1);
+    }
+    n.files.reverse();
+    (n, c)
+}
+
+#[tokio::test]
+async fn seven_copy_pick_and_ranges() {
+    // Directory without a stream, sample and main video in separate folders.
+    let mut header = vec![1, 4, 6, 0, 2, 9, 3, 61, 0, 7, 11, 2, 0, 1, 1, 0, 1, 1, 0, 12, 3, 61, 0, 8, 0, 0, 5, 3, 14, 1, 128];
+    let names = "Film\0sample.mp4\0Film/main.mkv\0".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    header.extend([17, 1 + names.len() as u8, 0]);
+    header.extend(names);
+    header.extend([0, 0]);
+    let data: Vec<_> = (0..64).collect();
+    let (n, c) = seven_mock(&seven_archive(&data, &header));
+    let mut reader = Reader::new(&n, c);
+    let main = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(main.name, "Film/main.mkv");
+    assert_eq!(contents(&mut reader, &main).await, data[3..]);
+    let sample = reader.prepare_with_pick(Some("SAMP")).await.unwrap();
+    assert_eq!(contents(&mut reader, &sample).await, data[..3]);
+}
+
+#[tokio::test]
+async fn seven_encrypted_copy_ranges() {
+    // Independent OpenSSL fixture, UTF-16LE test password, 32 rounds, salt xy,
+    // IV 00..0f, plaintext 00..3c and three zero padding bytes.
+    let data = hex::decode(concat!(
+        "20fbb2779ea707cfe3deaaae11fed9a133164b286789469d860db629dff41da9",
+        "8b1c37448fb5b8da40acdae4f5a5b1f40513a09ecbad9fb4dc6276006820036e"
+    ))
+    .unwrap();
+    let mut header = vec![1, 4, 6, 0, 1, 9, 64, 0, 7, 11, 1, 0, 2, 0x24, 6, 241, 7, 1, 20, 0xc5, 0x1f, b'x', b'y'];
+    header.extend(0..16);
+    header.extend([1, 0, 1, 0, 12, 61, 61, 0, 0, 5, 1, 17, 13, 0]);
+    header.extend("x.mkv\0".encode_utf16().flat_map(u16::to_le_bytes));
+    header.extend([0, 0]);
+    let bytes = seven_archive(&data, &header);
+    let (n, c) = seven_mock(&bytes);
+    assert!(Reader::new(&n, c).prepare_with_pick(None).await.err().unwrap().to_string().contains("missing 7z password"));
+    let (mut n, c) = seven_mock(&bytes);
+    n.password = Some("fixtureø".into());
+    let mut reader = Reader::new(&n, c);
+    let v = reader.prepare_with_pick(None).await.unwrap();
+    assert_eq!(v.size, 61);
+    for (start, end) in [(0, 61), (7, 26), (31, 61), (51, 56)] {
+        let mut out = vec![];
+        reader
+            .read(&v, start, end - start, |b| {
+                out.extend_from_slice(b);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(out, (start as u8..end as u8).collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn seven_encoded_headers() {
+    // Raw liblzma LZMA1EXT without end marker and Python FORMAT_RAW LZMA2, single Copy file x.mkv.
+    for (coder, packed) in [
+        (vec![0x23, 3, 1, 1, 5, 0x5d, 0, 0, 16, 0], "0000813307ae0fd1c5948ca090a09d9c2801a7d55686837726a50fc4bc04ae3f20ddea66b406f21200"),
+        (vec![0x21, 33, 1, 16], "0100270104060001093d00070b01000101000c3d000800000501110d0078002e006d006b0076000000000000"),
+    ] {
+        let mut data: Vec<_> = (0..61).collect();
+        let packed = hex::decode(packed).unwrap();
+        let mut header = vec![23, 6, 61, 1, 9, packed.len() as u8, 0, 7, 11, 1, 0, 1];
+        header.extend(coder);
+        header.extend([12, 40, 0, 0]);
+        data.extend(packed);
+        let (n, c) = seven_mock(&seven_archive(&data, &header));
+        let mut reader = Reader::new(&n, c);
+        let v = reader.prepare_with_pick(None).await.unwrap();
+        assert_eq!(v.name, "x.mkv");
+        assert_eq!(contents(&mut reader, &v).await, data[..61]);
+    }
+}
+
+#[tokio::test]
+async fn seven_compression_and_crc_errors() {
+    let mut bytes = seven_archive(&[0; 5], &[1, 4, 6, 0, 1, 9, 5, 0, 7, 11, 1, 0, 1, 3, 3, 1, 1, 12, 20, 0, 0]);
+    for msg in ["compressed 7z", "next header CRC", "start header CRC"] {
+        let (n, c) = seven_mock(&bytes);
+        let err = Reader::new(&n, c).prepare_with_pick(None).await.err().unwrap();
+        assert!(err.to_string().contains(msg), "{err}");
+        assert_eq!(err.is::<super::reader::Unsupported>(), msg == "compressed 7z");
+        if msg == "compressed 7z" {
+            *bytes.last_mut().unwrap() ^= 1;
+        } else {
+            bytes[12] ^= 1;
+        }
+    }
+}
+
+#[test]
+fn seven_large_copy_sizes() {
+    // Five-byte 7z UINT64, with a high bit in the prefix (5 GiB + 3).
+    let size = (5u64 << 30) + 3;
+    let encoded = [0xf1, 3, 0, 0, 0x40];
+    let mut header = vec![1, 4, 6, 0, 1, 9];
+    header.extend(encoded);
+    header.extend([0, 7, 11, 1, 0, 1, 1, 0, 12]);
+    header.extend(encoded);
+    header.extend([0, 8, 10, 1, 0, 0, 0, 0, 0, 0, 5, 1, 17, 13, 0]);
+    header.extend("x.mkv\0".encode_utf16().flat_map(u16::to_le_bytes));
+    header.extend([0, 0]);
+    let entries = super::sevenzip::files(&header, size + 32, &mut Default::default(), None).unwrap();
+    assert_eq!(entries[0].folder.size, size);
+}

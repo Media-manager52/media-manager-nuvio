@@ -49,10 +49,11 @@ pub async fn run(args: &[String]) -> Result<()> {
     let nzb = nzb::parse(&fs::read_to_string(file)?)?;
     let files = &nzb.files;
     let mut direct = files.iter().filter(|f| f.kind() == "video");
-    let single = direct.next().filter(|_| direct.next().is_none() && !files.iter().any(|f| f.kind() == "rar"));
+    let single = direct.next().filter(|_| direct.next().is_none() && !files.iter().any(|f| matches!(f.kind(), "rar" | "7z")));
     let mut report = json!({
         "classification": files.iter().map(|f| json!({"name": f.name(), "kind": f.kind()})).collect::<Vec<_>>(),
         "rar_parts": files.iter().filter(|f| f.kind()=="rar").count(),
+        "7z_parts": files.iter().filter(|f| f.kind()=="7z").count(),
         "segments": files.iter().map(|f| f.segments.list.len()).sum::<usize>(),
         "has_par2": files.iter().any(|f| f.kind()=="par2"),
         "video_name": single.map(|f| f.name()),

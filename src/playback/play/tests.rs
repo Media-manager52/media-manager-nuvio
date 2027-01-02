@@ -499,10 +499,16 @@ async fn native_probe_http_ranges_and_measurement_failure() {
 fn seven_zip(mode: Mode) -> Home {
     let mut home = home();
     home.app = with_mode(home.folder.path(), mode);
-    home.app.playback.play.providers.install(vec![]);
+    // Synthetic 7z containing an LZMA2-compressed x.mkv (40 bytes).
+    let archive = hex::decode(concat!(
+        "377abcaf271c0004fa6120600e0000000000000028000000000000006b4e7b2ce0002700065d003c6e26000000000104",
+        "060001090e00070b010001212101100c2800000501110d0078002e006d006b00760000000000"
+    ))
+    .unwrap();
+    home.app.playback.play.providers.install(vec![("compressed", &archive)]);
     let c = choice("archive", 1, "A", "Rings.7z");
     home.save(&c);
-    let nzb = br#"<nzb><file subject="Rings.7z"><segments><segment bytes="200000" number="1">unused</segment></segments></file></nzb>"#;
+    let nzb = br#"<nzb><file subject="Rings.7z"><segments><segment bytes="200000" number="1">compressed</segment></segments></file></nzb>"#;
     altmount::nzbs::store(&home.folder.path().join("nzb"), &c.candidate.release.upload_key(), nzb).unwrap();
     home
 }

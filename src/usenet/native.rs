@@ -101,7 +101,7 @@ impl Stream {
             .map_err(classify)?;
             let time = Utc::now();
             let entry = (digest.clone(), time, video.clone());
-            // Contains derived RAR keys. Atomic, owner-only and outside backups.
+            // Contains derived archive keys. Atomic, owner-only and outside backups.
             let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                 let bytes = serde_json::to_vec(&entry)?;
                 super::write_atomic_private(&path, &bytes)

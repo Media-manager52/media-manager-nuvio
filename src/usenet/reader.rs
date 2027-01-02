@@ -1,7 +1,7 @@
 use super::{
     nntp::Client,
     nzb::{self, Nzb},
-    rar, rar_crypto,
+    rar, rar_crypto, sevenzip,
     yenc::Article,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -278,7 +278,7 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                 .iter()
                 .filter(|v| nzb::video(&v.name))
                 .max_by_key(|v| v.size)
-                .context(Unsupported("no video found in NZB or RAR files"))?
+                .context(Unsupported("no video found in NZB, RAR or 7z files"))?
         };
         Self::validate(video)?;
         Ok(video.clone())
@@ -299,11 +299,16 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
         let mut files_found = vec![];
         let mut sets = BTreeMap::<String, Vec<(usize, usize)>>::new();
         let nzb = self.nzb.clone();
-        let has_7z = nzb.files.iter().any(|f| f.kind() == "7z");
+        let mut seven = BTreeMap::<String, Vec<(usize, usize)>>::new();
         let mut direct = Vec::new();
         for (f, file) in nzb.files.iter().enumerate() {
             match file.kind() {
                 "video" => direct.push(f),
+                "7z" => {
+                    if let Some((key, n)) = sevenzip::volume(file.name()) {
+                        seven.entry(key).or_default().push((n, f));
+                    }
+                }
                 "rar" => {
                     let (key, n) = nzb::volume(file.name()).unwrap();
                     sets.entry(key).or_default().push((n, f));
@@ -311,8 +316,13 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
                 _ => (),
             }
         }
+        for set in seven.values_mut() {
+            set.sort_unstable();
+            ensure!(set.iter().enumerate().all(|(i, &(n, _))| n == i + 1), "missing or duplicate 7z volume");
+        }
         let probes = direct
             .iter()
+            .chain(seven.values().flatten().map(|(_, f)| f))
             .flat_map(|&f| {
                 let last = nzb.files[f].segments.list.len() - 1;
                 std::iter::once((f, 0)).chain((last != 0).then_some((f, last)))
@@ -389,10 +399,69 @@ impl<N: std::ops::Deref<Target = Nzb> + Clone> Reader<N> {
             }
             ensure!(open.is_none(), "missing final RAR split part");
         }
-        if files_found.is_empty() && has_7z {
-            bail!(Unsupported("7z archives are not supported natively; use AltMount"));
+        for set in seven.into_values() {
+            let mut parts = vec![];
+            let mut size = 0u64;
+            for (_, file) in set {
+                let total = self.volume_end(file).await?;
+                size = size.checked_add(total).context("7z size overflow")?;
+                parts.push(Extent { file, stride: self.ranges[&(file, 0)].1, base: 0, len: total, total });
+            }
+            let archive = Video { stored: true, cipher: None, name: String::new(), size, parts };
+            files_found.extend(self.map_seven(&archive).await?);
         }
         Ok(files_found)
+    }
+
+    async fn archive_bytes(&mut self, archive: &Video, offset: u64, len: u64) -> Result<Vec<u8>> {
+        let mut data = Vec::with_capacity(len as usize);
+        self.read_raw(archive, offset, len, |chunk| {
+            data.extend_from_slice(chunk);
+            Ok(())
+        })
+        .await?;
+        Ok(data)
+    }
+
+    async fn map_seven(&mut self, archive: &Video) -> Result<Vec<Video>> {
+        let (mut limit, len, crc) = sevenzip::start(&self.archive_bytes(archive, 0, 32).await?)?;
+        let mut header = self.archive_bytes(archive, limit, len).await?;
+        ensure!(crc32fast::hash(&header) == crc, "bad 7z next header CRC");
+        let mut keys = sevenzip::Keys::default();
+        let password = self.nzb.password.clone();
+        if let Some(folder) = sevenzip::encoded(&header, limit)? {
+            limit = folder.offset;
+            let data = self.archive_bytes(archive, limit, folder.packed).await?;
+            let pass = password.clone();
+            (header, keys) =
+                tokio::task::spawn_blocking(move || sevenzip::decode(folder, data, &mut keys, pass.as_deref()).map(|h| (h, keys)))
+                    .await??;
+        }
+        let entries = tokio::task::spawn_blocking(move || sevenzip::files(&header, limit, &mut keys, password.as_deref())).await??;
+        let mut videos = Vec::new();
+        // PackInfo lists consecutive streams. Walk the volumes only once.
+        let mut volumes = archive.parts.iter();
+        let mut volume = volumes.next();
+        let mut base = 0;
+        for entry in entries {
+            let mut pos = entry.folder.offset;
+            let end = pos + entry.folder.packed;
+            let mut parts = vec![];
+            while pos < end {
+                let e = volume.context("short 7z archive")?;
+                let next = base + e.len;
+                if pos >= next {
+                    base = next;
+                    volume = volumes.next();
+                    continue;
+                }
+                let len = end.min(next) - pos;
+                parts.push(Extent { base: pos - base, len, ..e.clone() });
+                pos += len;
+            }
+            videos.push(Video { stored: true, cipher: entry.cipher, name: entry.name, size: entry.folder.size, parts });
+        }
+        Ok(videos)
     }
 
     // NZB bytes are wire sizes. Assume segment numbers follow ascending ypart
