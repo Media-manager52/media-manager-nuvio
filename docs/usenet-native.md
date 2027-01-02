@@ -53,8 +53,17 @@ backup = false
 
 ## Formater og begrænsninger
 
-- Direkte yEnc-video i MKV, MP4, AVI, M4V, MOV, TS, M2TS og WebM samt ukomprimeret RAR4/RAR5 (STORE), også fordelt på flere volumener. Segmentnumre skal følge yEnc-rækkefølgen.
-- Krypterede RAR-arkiver kræver adgangskoden i NZB'en. RAR4-kryptering findes, men er kun testet syntetisk og ikke mod rigtige RAR4-udgivelser. Komprimeret RAR og 7z understøttes ikke; i `auto`-tilstand falder de tilbage til AltMount.
+Segmentnumrene skal følge yEnc-rækkefølgen. Native understøtter følgende formater.
+
+- Direkte yEnc-video i MKV, MP4, AVI, M4V, MOV, TS, M2TS og WebM.
+- Ukomprimeret RAR4 og RAR5 (STORE), også fordelt på flere volumener. RAR4 STORE er verificeret med en rigtig udgivelse og libarchives testarkiv med ti volumener. Native kan også læse adgangskodebeskyttet RAR5 med adgangskoden fra NZB'en. RAR4-kryptering er kun testet syntetisk.
+- 7z med ukomprimerede data (Copy), også med AES-kryptering og adgangskode fra NZB'en. Det er verificeret på fire rigtige udgivelser, to ukrypterede og to krypterede.
+
+Native understøtter ikke komprimerede RAR-arkiver eller 7z-arkiver med komprimerede data eller solid tilstand. Hvis arkivfilerne i NZB'en har obfuskerede navne uden filendelse, kan native ikke genkende dem automatisk. I alle disse tilfælde falder `auto` tilbage til AltMount.
+
+## Bygning og drift
+
+- 7z kræver liblzma. Dockerfile installerer `xz-dev` og `xz-static` i Alpine-byggelaget. Ved statisk linkning kræves ingen ekstra pakke i driftslaget.
 - PAR2-kontrol og reparation findes kun via `mm usenet-poc par2-check` og `par2-repair`. Afspilleren reparerer ikke manglende artikler.
 - Docker-buildet bruger OpenSSL-udviklingspakker og libcrypto til RAR. Behold `openssl-dev` og `openssl-libs-static` i Alpine-byggelaget og `libcrypto3` i driftslaget.
 - Ved afspilningsstart læser ffprobe i baggrunden fra en midlertidig HTTP-adresse på 127.0.0.1. Der skal ikke åbnes en Docker-port. Målingen gemmer billed- og sprogdata i `measured`. Manglende ffprobe eller en timeout forhindrer ikke afspilning.

@@ -18,6 +18,7 @@ catalog_time = "03:45"
 measure_time = ""
 
 # Valgfri afspilning direkte fra Usenet. / Optional direct Usenet playback.
+# Native understøtter direkte video, RAR4/RAR5 STORE og 7z Copy. / Native supports direct video, RAR4/RAR5 STORE and 7z Copy.
 # auto prøver native først og derefter AltMount. / auto falls back to AltMount.
 # Se docs/usenet-native.md. chmod 600. / Keep provider credentials out of config and backups.
 [usenet]

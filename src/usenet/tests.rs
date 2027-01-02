@@ -665,6 +665,39 @@ async fn irregular_batches_survive_seek_miss_and_failed_write() {
 }
 
 #[tokio::test]
+async fn libarchive_rar4_multivolume_store() {
+    // Decoded libarchive/test/*.rar.uu from libarchive commit 9ac54986fbdfb9c09df8fd8d566b3eba4d0253cc.
+    let volumes: Vec<_> = (1..=10)
+        .map(|i| std::fs::read(format!("src/usenet/testdata/rar4/test_rar_multivolume_uncompressed_files.part{i:02}.rar")).unwrap())
+        .collect();
+    let (mut n, client) = archive(&volumes, 8192);
+    for (i, file) in n.files.iter_mut().enumerate() {
+        file.subject = format!("set.part{:02}.rar", i + 1);
+    }
+    let mut reader = Reader::new(&n, client);
+    for (name, boundary) in [(r"testdir\LibarchiveAddingTest2.html", 13196), (r"testdir\testsubdir\LibarchiveAddingTest2.html", 6194)] {
+        let file = reader.prepare_with_pick(Some(name)).await.unwrap();
+        assert_eq!(file.name, name);
+        assert_eq!(file.size, 20111);
+        let html = contents(&mut reader, &file).await;
+        assert_eq!(html.len(), 20111);
+        assert_eq!(crc32fast::hash(&html), 0x5e05_a663); // File CRC from the final split header.
+        assert!(html.starts_with(b"<!DOCTYPE HTML PUBLIC"));
+        assert!(html.ends_with(b"</HTML>"));
+
+        let mut range = Vec::new();
+        reader
+            .read(&file, boundary - 32, 64, |bytes| {
+                range.extend_from_slice(bytes);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(range, html[boundary as usize - 32..boundary as usize + 32]);
+    }
+}
+
+#[tokio::test]
 async fn rar4_long_blocks_skip_payload_before_video() {
     let mut data = b"Rar!\x1a\x07\0".to_vec();
     data.extend(block(false, 0x73, 0, &[0; 6]));
