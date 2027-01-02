@@ -311,10 +311,10 @@ impl Client {
         let mut pending: Option<(oneshot::Receiver<Instant>, Duration)> = None;
         loop {
             let acquire = async {
-                if let Some((sent, delay)) = &mut pending {
-                    if let Ok(start) = sent.await {
-                        sleep_until(start + *delay).await;
-                    }
+                if let Some((sent, delay)) = &mut pending
+                    && let Ok(start) = sent.await
+                {
+                    sleep_until(start + *delay).await;
                 }
                 let permits = candidates.iter().map(|&i| Box::pin(async move { (i, pools[i].slots.acquire().await) }));
                 futures::future::select_all(permits).await.0

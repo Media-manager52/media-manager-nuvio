@@ -9,14 +9,13 @@ const K: [u32; 64] = [
 ];
 pub(super) fn md5(input: &[u8]) -> [u8; 16] {
     let mut state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
-    let blocks = input.chunks_exact(64);
-    let tail = blocks.remainder();
+    let (blocks, tail) = input.as_chunks::<64>();
     let mut pad = [0; 128];
     pad[..tail.len()].copy_from_slice(tail);
     pad[tail.len()] = 128;
     let n = if tail.len() < 56 { 64 } else { 128 };
     pad[n - 8..n].copy_from_slice(&(input.len() as u64 * 8).to_le_bytes());
-    for block in blocks.chain(pad[..n].chunks_exact(64)) {
+    for block in blocks.iter().chain(pad[..n].as_chunks::<64>().0) {
         let words: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes(block[4 * i..4 * i + 4].try_into().unwrap()));
         let [mut a, mut b, mut c, mut d] = state;
         for i in 0..64 {
@@ -34,7 +33,7 @@ pub(super) fn md5(input: &[u8]) -> [u8; 16] {
         }
     }
     let mut result = [0; 16];
-    for (out, x) in result.chunks_exact_mut(4).zip(state) {
+    for (out, x) in result.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         out.copy_from_slice(&x.to_le_bytes());
     }
     result

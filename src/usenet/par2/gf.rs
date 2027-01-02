@@ -41,7 +41,7 @@ pub(super) fn fold(dst: &mut [u8], src: &[u8], factor: u16) {
         return;
     }
     let offset = f.log[factor as usize];
-    for (out, pair) in dst.chunks_exact_mut(2).zip(src.chunks_exact(2)) {
+    for (out, pair) in dst.as_chunks_mut::<2>().0.iter_mut().zip(src.as_chunks::<2>().0) {
         let x = u16::from_le_bytes([pair[0], pair[1]]);
         if x != 0 {
             let [lo, hi] = f.exp[offset + f.log[x as usize]].to_le_bytes();

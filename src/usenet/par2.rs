@@ -67,10 +67,10 @@ impl Par2Set {
             k if k == MAIN && b.len() >= 12 => {
                 let size = long(b);
                 let n = word(&b[8..]) as usize;
-                if size > 0 && size % 4 == 0 && size <= MAX_PACKET as u64 - 68 && n <= (b.len() - 12) / 16 {
+                if size > 0 && size.is_multiple_of(4) && size <= MAX_PACKET as u64 - 68 && n <= (b.len() - 12) / 16 {
                     self.size = size as usize;
                     // Main already specifies the on-disk recovery order.
-                    self.order = b[12..].chunks_exact(16).take(n).map(id).collect();
+                    self.order = b[12..].as_chunks::<16>().0[..n].to_vec();
                 }
             }
             k if k == DESC && b.len() > 56 => {
@@ -80,8 +80,8 @@ impl Par2Set {
                 f.size = long(&b[48..]);
                 f.name = String::from_utf8_lossy(&b[56..]).trim_end_matches('\0').to_owned();
             }
-            k if k == IFSC && b.len() >= 16 && (b.len() - 16) % 20 == 0 => {
-                self.files.entry(id(b)).or_default().checks = b[16..].chunks_exact(20).map(|p| (id(p), word(&p[16..]))).collect();
+            k if k == IFSC && b.len() >= 16 && (b.len() - 16).is_multiple_of(20) => {
+                self.files.entry(id(b)).or_default().checks = b[16..].as_chunks::<20>().0.iter().map(|p| (id(p), word(&p[16..]))).collect();
             }
             _ => {}
         }
@@ -185,11 +185,11 @@ impl<'a> Stream<'a> {
     async fn magic(&mut self, mut pos: u64) -> Option<(u64, usize)> {
         loop {
             if self.seek(pos).await.is_err() {
-                if let Some(a) = &self.current {
-                    if pos < a.start {
-                        pos = a.start;
-                        continue;
-                    }
+                if let Some(a) = &self.current
+                    && pos < a.start
+                {
+                    pos = a.start;
+                    continue;
                 }
                 self.current = None;
                 loop {
@@ -287,7 +287,7 @@ async fn scan(stream: &mut Stream<'_>, file: usize, sets: &mut Sets, mode: Scan<
         pos = start + 1;
         let Ok(header) = stream.read(start, 64).await else { continue };
         let len = long(&header[8..]) as usize;
-        if len < 64 || len % 4 != 0 || start.checked_add(len as u64).is_none() {
+        if len < 64 || !len.is_multiple_of(4) || start.checked_add(len as u64).is_none() {
             continue;
         }
         let key = id(&header[32..]);
@@ -361,11 +361,12 @@ pub(super) async fn run(nzb: &Nzb, client: &Client, needle: &str, repair: Option
                     continue;
                 }
                 for r in &set.recovery {
-                    if r.len == set.size && tried.insert((r.file, r.offset)) {
-                        if let Ok(data) = payload(client, nzb, key, r).await {
-                            selected = Some((key, data, r.exp));
-                            break 'volumes;
-                        }
+                    if r.len == set.size
+                        && tried.insert((r.file, r.offset))
+                        && let Ok(data) = payload(client, nzb, key, r).await
+                    {
+                        selected = Some((key, data, r.exp));
+                        break 'volumes;
                     }
                 }
             }

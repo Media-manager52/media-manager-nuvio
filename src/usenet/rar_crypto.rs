@@ -61,7 +61,7 @@ pub fn legacy(password: Option<&str>, salt: &[u8]) -> Result<Cipher> {
     }
     let mut key = [0; 32];
     key[..16].copy_from_slice(&digest.finish().as_ref()[..16]);
-    for word in key[..16].chunks_exact_mut(4) {
+    for word in key[..16].as_chunks_mut::<4>().0 {
         word.reverse();
     }
     Ok(Cipher { key, iv, legacy: true })
